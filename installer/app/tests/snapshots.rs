@@ -6,17 +6,43 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use slint::language::ColorScheme;
-use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-use slint::platform::{Platform, WindowAdapter};
-use slint::{ComponentHandle, PhysicalSize, PlatformError, Rgb8Pixel};
+use slint::platform::software_renderer::SoftwareRenderer;
+use slint::platform::{Platform, Renderer, WindowAdapter, WindowProperties};
+use slint::{ComponentHandle, LogicalSize, PhysicalSize, PlatformError, Rgb8Pixel, Window};
 use winosrust_app::ui::{self, Options};
 use winosrust_app::{AppWindow, Palette, Wizard};
 
 const WIDTH: u32 = 1000;
 const HEIGHT: u32 = 680;
 
+struct HeadlessWindow {
+    window: Window,
+    renderer: SoftwareRenderer,
+    size: Cell<PhysicalSize>,
+}
+
+impl WindowAdapter for HeadlessWindow {
+    fn window(&self) -> &Window {
+        &self.window
+    }
+
+    fn renderer(&self) -> &dyn Renderer {
+        &self.renderer
+    }
+
+    fn size(&self) -> PhysicalSize {
+        self.size.get()
+    }
+
+    fn update_window_properties(&self, properties: WindowProperties<'_>) {
+        let preferred = properties.layout_constraints().preferred;
+        self.size
+            .set(preferred.to_physical(self.window.scale_factor()));
+    }
+}
+
 struct Headless {
-    window: Rc<MinimalSoftwareWindow>,
+    window: Rc<HeadlessWindow>,
     clock: Rc<Cell<Duration>>,
 }
 
@@ -31,15 +57,18 @@ impl Platform for Headless {
 }
 
 struct Harness {
-    window: Rc<MinimalSoftwareWindow>,
+    window: Rc<HeadlessWindow>,
     clock: Rc<Cell<Duration>>,
     dir: PathBuf,
 }
 
 impl Harness {
     fn new() -> Self {
-        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-        window.set_size(PhysicalSize::new(WIDTH, HEIGHT));
+        let window = Rc::new_cyclic(|weak| HeadlessWindow {
+            window: Window::new(weak.clone()),
+            renderer: SoftwareRenderer::new(),
+            size: Cell::default(),
+        });
         let clock = Rc::new(Cell::new(Duration::ZERO));
         slint::platform::set_platform(Box::new(Headless {
             window: window.clone(),
@@ -61,11 +90,8 @@ impl Harness {
 
     fn render(&self) -> Vec<Rgb8Pixel> {
         slint::platform::update_timers_and_animations();
-        self.window.request_redraw();
         let mut pixels = vec![Rgb8Pixel::new(0, 0, 0); (WIDTH * HEIGHT) as usize];
-        assert!(self.window.draw_if_needed(|renderer| {
-            renderer.render(&mut pixels, WIDTH as usize);
-        }));
+        self.window.renderer.render(&mut pixels, WIDTH as usize);
         pixels
     }
 
@@ -86,7 +112,12 @@ impl Harness {
     fn open(&self, options: Options) -> AppWindow {
         let app = ui::build(options).unwrap();
         app.show().unwrap();
+        assert_eq!(
+            app.window().size().to_logical(app.window().scale_factor()),
+            LogicalSize::new(WIDTH as f32, HEIGHT as f32)
+        );
         self.window
+            .window
             .dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(true));
         app
     }
