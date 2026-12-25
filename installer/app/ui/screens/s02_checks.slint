@@ -32,6 +32,7 @@ component CheckRow inherits Rectangle {
             StatusLabel {
                 status: root.check.status;
                 show-word: false;
+                accessible-role: none;
             }
         }
         VerticalLayout {
@@ -55,6 +56,7 @@ component CheckRow inherits Rectangle {
             status: root.check.status;
             word: root.check.word != "" ? root.check.word : StatusWords.word(root.check.status);
             show-icon: false;
+            accessible-role: none;
         }
     }
 }

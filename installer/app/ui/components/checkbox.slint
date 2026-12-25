@@ -33,7 +33,7 @@ export component Checkbox inherits Rectangle {
 
     forward-focus: fs;
 
-    min-height: 32px;
+    min-height: max(32px, row.min-height);
     border-radius: 6px;
     accessible-role: checkbox;
     accessible-checkable: true;
@@ -44,7 +44,7 @@ export component Checkbox inherits Rectangle {
         root.toggled();
     }
 
-    HorizontalLayout {
+    row := HorizontalLayout {
         padding-top: 6px;
         padding-bottom: 6px;
         padding-right: 6px;
@@ -83,6 +83,8 @@ export component Checkbox inherits Rectangle {
     }
 
     fs := FocusScope {
+        x: 0;
+        width: 0;
         focus-gained(reason) => {
             root.keyboard-focus = reason != FocusReason.pointer-click;
         }

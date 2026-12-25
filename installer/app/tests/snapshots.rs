@@ -7,18 +7,26 @@ use std::time::Duration;
 
 use slint::language::ColorScheme;
 use slint::platform::software_renderer::SoftwareRenderer;
-use slint::platform::{Platform, Renderer, WindowAdapter, WindowProperties};
-use slint::{ComponentHandle, LogicalSize, PhysicalSize, PlatformError, Rgb8Pixel, Window};
+use slint::platform::{
+    Key, Platform, PointerEventButton, Renderer, WindowAdapter, WindowEvent, WindowProperties,
+};
+use slint::{
+    ComponentHandle, LogicalPosition, LogicalSize, PhysicalSize, PlatformError, Rgb8Pixel, Window,
+};
 use winosrust_app::ui::{self, Options};
 use winosrust_app::{AppWindow, Palette, Wizard};
 
-const WIDTH: u32 = 1000;
-const HEIGHT: u32 = 680;
+const WIDTH: f32 = 1000.0;
+const HEIGHT: f32 = 680.0;
+const MIN_WIDTH: f32 = 800.0;
+const MIN_HEIGHT: f32 = 560.0;
 
 struct HeadlessWindow {
     window: Window,
     renderer: SoftwareRenderer,
     size: Cell<PhysicalSize>,
+    resized: Cell<bool>,
+    min: Cell<Option<LogicalSize>>,
 }
 
 impl WindowAdapter for HeadlessWindow {
@@ -35,9 +43,15 @@ impl WindowAdapter for HeadlessWindow {
     }
 
     fn update_window_properties(&self, properties: WindowProperties<'_>) {
-        let preferred = properties.layout_constraints().preferred;
-        self.size
-            .set(preferred.to_physical(self.window.scale_factor()));
+        let constraints = properties.layout_constraints();
+        self.min.set(constraints.min);
+        if !self.resized.get() {
+            self.size.set(
+                constraints
+                    .preferred
+                    .to_physical(self.window.scale_factor()),
+            );
+        }
     }
 }
 
@@ -62,12 +76,22 @@ struct Harness {
     dir: PathBuf,
 }
 
+thread_local! {
+    static HARNESS: Rc<Harness> = Rc::new(Harness::new());
+}
+
+fn harness() -> Rc<Harness> {
+    HARNESS.with(Rc::clone)
+}
+
 impl Harness {
     fn new() -> Self {
         let window = Rc::new_cyclic(|weak| HeadlessWindow {
             window: Window::new(weak.clone()),
             renderer: SoftwareRenderer::new(),
             size: Cell::default(),
+            resized: Cell::new(false),
+            min: Cell::new(None),
         });
         let clock = Rc::new(Cell::new(Duration::ZERO));
         slint::platform::set_platform(Box::new(Headless {
@@ -88,17 +112,51 @@ impl Harness {
         slint::platform::update_timers_and_animations();
     }
 
-    fn render(&self) -> Vec<Rgb8Pixel> {
+    fn dispatch(&self, event: WindowEvent) {
+        self.window.window.dispatch_event(event);
         slint::platform::update_timers_and_animations();
-        let mut pixels = vec![Rgb8Pixel::new(0, 0, 0); (WIDTH * HEIGHT) as usize];
-        self.window.renderer.render(&mut pixels, WIDTH as usize);
-        pixels
+    }
+
+    fn key(&self, key: Key) {
+        self.dispatch(WindowEvent::KeyPressed { text: key.into() });
+        self.dispatch(WindowEvent::KeyReleased { text: key.into() });
+    }
+
+    fn key_repeat(&self, key: Key) {
+        self.dispatch(WindowEvent::KeyPressRepeated { text: key.into() });
+    }
+
+    fn click(&self, x: f32, y: f32) {
+        let position = LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        self.dispatch(WindowEvent::PointerMoved { position });
+        self.dispatch(WindowEvent::PointerPressed { position, button });
+        self.dispatch(WindowEvent::PointerReleased { position, button });
+    }
+
+    fn resize(&self, width: f32, height: f32) {
+        let size = LogicalSize::new(width, height);
+        self.window.resized.set(true);
+        self.window
+            .size
+            .set(size.to_physical(self.window.window.scale_factor()));
+        self.dispatch(WindowEvent::Resized { size });
+    }
+
+    fn render(&self) -> (PhysicalSize, Vec<Rgb8Pixel>) {
+        slint::platform::update_timers_and_animations();
+        let size = self.window.size.get();
+        let mut pixels = vec![Rgb8Pixel::new(0, 0, 0); (size.width * size.height) as usize];
+        self.window
+            .renderer
+            .render(&mut pixels, size.width as usize);
+        (size, pixels)
     }
 
     fn snapshot(&self, name: &str) {
-        let pixels = self.render();
+        let (size, pixels) = self.render();
         let file = File::create(self.dir.join(format!("{name}.png"))).unwrap();
-        let mut encoder = png::Encoder::new(BufWriter::new(file), WIDTH, HEIGHT);
+        let mut encoder = png::Encoder::new(BufWriter::new(file), size.width, size.height);
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
         let bytes: Vec<u8> = pixels.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
@@ -110,15 +168,27 @@ impl Harness {
     }
 
     fn open(&self, options: Options) -> AppWindow {
+        self.window.resized.set(false);
         let app = ui::build(options).unwrap();
         app.show().unwrap();
         assert_eq!(
             app.window().size().to_logical(app.window().scale_factor()),
-            LogicalSize::new(WIDTH as f32, HEIGHT as f32)
+            LogicalSize::new(WIDTH, HEIGHT)
         );
-        self.window
-            .window
-            .dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(true));
+        assert_eq!(
+            self.window.min.get(),
+            Some(LogicalSize::new(MIN_WIDTH, MIN_HEIGHT))
+        );
+        self.dispatch(WindowEvent::WindowActiveChanged(true));
+        app
+    }
+
+    fn open_past_splash(&self, options: Options) -> AppWindow {
+        let app = self.open(options);
+        self.advance(ms(50));
+        self.advance(ui::SPLASH);
+        self.advance(ms(400));
+        assert_eq!(app.global::<Wizard>().get_screen(), 1);
         app
     }
 }
@@ -127,9 +197,22 @@ fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
 }
 
+fn flag() -> Rc<Cell<bool>> {
+    Rc::new(Cell::new(false))
+}
+
+fn region(size: PhysicalSize, pixels: &[Rgb8Pixel], x: u32, y0: u32, y1: u32) -> Vec<Rgb8Pixel> {
+    (y0..y1)
+        .flat_map(|y| {
+            let row = (y * size.width) as usize;
+            pixels[row + x as usize..row + size.width as usize].to_vec()
+        })
+        .collect()
+}
+
 #[test]
 fn screens() {
-    let h = Harness::new();
+    let h = harness();
 
     let app = h.open(Options::default());
     let wizard = app.global::<Wizard>();
@@ -181,6 +264,7 @@ fn screens() {
     h.snapshot("s02-dark");
     wizard.invoke_next();
     h.snapshot("s03-dark");
+    app.global::<Palette>().set_color_scheme(ColorScheme::Light);
     drop(app);
 
     let app = h.open(Options {
@@ -188,9 +272,133 @@ fn screens() {
         reduce_motion: true,
     });
     let wizard = app.global::<Wizard>();
-    app.global::<Palette>().set_color_scheme(ColorScheme::Light);
     h.snapshot("s00-static");
     h.advance(ui::SPLASH);
     assert_eq!(wizard.get_screen(), 1);
     h.snapshot("s01-startup");
+}
+
+#[test]
+fn splash_ignores_input() {
+    let h = harness();
+    let app = h.open(Options::default());
+    let wizard = app.global::<Wizard>();
+    h.advance(ms(50));
+    h.advance(ms(600));
+    h.click(100.0, 440.0);
+    h.key(Key::Return);
+    h.key(Key::Tab);
+    h.key(Key::Space);
+    assert_eq!(wizard.get_screen(), 0);
+    h.advance(ui::SPLASH);
+    assert_eq!(wizard.get_screen(), 1);
+}
+
+#[test]
+fn keyboard_and_pointer() {
+    let h = harness();
+    let app = h.open_past_splash(Options::default());
+    let wizard = app.global::<Wizard>();
+
+    h.key_repeat(Key::Return);
+    assert_eq!(wizard.get_screen(), 1);
+    h.key(Key::Return);
+    assert_eq!(wizard.get_screen(), 2);
+
+    let about = flag();
+    let seen = about.clone();
+    wizard.on_about(move || seen.set(true));
+    h.render();
+    h.key(Key::Tab);
+    h.key(Key::Return);
+    assert!(about.get());
+    assert_eq!(wizard.get_screen(), 2);
+
+    wizard.invoke_next();
+    assert_eq!(wizard.get_screen(), 3);
+    h.render();
+    assert_eq!(wizard.get_level(), 2);
+    h.key(Key::RightArrow);
+    assert_eq!(wizard.get_level(), 3);
+    h.key(Key::RightArrow);
+    assert_eq!(wizard.get_level(), 3);
+    h.key(Key::LeftArrow);
+    h.key(Key::UpArrow);
+    assert_eq!(wizard.get_level(), 1);
+    h.key(Key::DownArrow);
+    assert_eq!(wizard.get_level(), 2);
+
+    let (size, before) = h.render();
+    let before = region(size, &before, 214, 250, 600);
+    h.key(Key::Tab);
+    h.key(Key::Tab);
+    h.key(Key::Space);
+    let (_, collapsed) = h.render();
+    assert_ne!(region(size, &collapsed, 214, 250, 600), before);
+    h.click(875.0, 170.0);
+    assert_eq!(wizard.get_level(), 3);
+    h.click(690.0, 200.0);
+    assert_eq!(wizard.get_level(), 2);
+    h.render();
+    let (_, after) = h.render();
+    assert_eq!(region(size, &after, 214, 250, 600), before);
+
+    for _ in 0..4 {
+        h.key(Key::Tab);
+    }
+    assert_eq!(wizard.get_appx_checked(), 0);
+    h.key(Key::Space);
+    assert_eq!(wizard.get_appx_checked(), 7);
+    h.key(Key::Space);
+    assert_eq!(wizard.get_appx_checked(), 0);
+    h.key(Key::Return);
+    assert_eq!(wizard.get_screen(), 3);
+}
+
+#[test]
+fn startup_buttons() {
+    let h = harness();
+    let app = h.open_past_splash(Options {
+        startup: true,
+        reduce_motion: true,
+    });
+    let wizard = app.global::<Wizard>();
+    let quit = flag();
+    let seen = quit.clone();
+    wizard.on_quit(move || seen.set(true));
+    let never = flag();
+    let seen = never.clone();
+    wizard.on_never_show(move || seen.set(true));
+
+    h.key(Key::Tab);
+    h.key(Key::Tab);
+    h.key(Key::Return);
+    assert!(never.get());
+    assert!(!quit.get());
+}
+
+#[test]
+fn minimum_size_reaches_the_foot() {
+    let h = harness();
+    let app = h.open_past_splash(Options {
+        startup: true,
+        reduce_motion: true,
+    });
+    let wizard = app.global::<Wizard>();
+    let about = flag();
+    let seen = about.clone();
+    wizard.on_about(move || seen.set(true));
+
+    h.resize(MIN_WIDTH, MIN_HEIGHT);
+    h.snapshot("s01-min");
+    h.click(MIN_WIDTH - 70.0, MIN_HEIGHT - 24.0);
+    assert!(about.get());
+
+    wizard.invoke_next();
+    h.snapshot("s02-min");
+    h.click(MIN_WIDTH - 60.0, MIN_HEIGHT - 28.0);
+    assert_eq!(wizard.get_screen(), 3);
+    h.snapshot("s03-min");
+    h.click(MIN_WIDTH - 160.0, MIN_HEIGHT - 28.0);
+    assert_eq!(wizard.get_screen(), 2);
 }

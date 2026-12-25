@@ -12,15 +12,17 @@ export { Theme, Status, Wizard, Check, Level, Appx, Palette }
 export component AppWindow inherits Window {
     title: "WinOSRust";
     icon: @image-url("../assets/winosrust.png");
-    width: 1000px;
-    height: 680px;
+    preferred-width: 1000px;
+    min-width: 800px;
+    preferred-height: 680px;
+    min-height: 560px;
     default-font-family: Theme.font;
     default-font-size: 14px;
     background: Theme.page;
 
     Mica { }
 
-    if Wizard.screen == 1 || Wizard.screen == 0: Welcome { }
+    if Wizard.screen == 1: Welcome { }
     if Wizard.screen == 2: Checks { }
     if Wizard.screen == 3: Tweaks { }
 

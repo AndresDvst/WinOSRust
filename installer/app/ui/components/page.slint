@@ -34,7 +34,7 @@ export component Page inherits Rectangle {
                 focus-on-click: false;
                 focus-on-tab-navigation: false;
                 key-pressed(event) => {
-                    if event.text == Key.Return {
+                    if event.text == Key.Return && !event.repeat {
                         root.primary();
                         return accept;
                     }

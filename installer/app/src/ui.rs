@@ -50,6 +50,9 @@ pub fn build(options: Options) -> Result<AppWindow, PlatformError> {
     wizard.on_quit(|| {
         let _ = slint::quit_event_loop();
     });
+    wizard.on_never_show(|| {
+        let _ = slint::quit_event_loop();
+    });
 
     let weak = app.as_weak();
     let model = appx.clone();

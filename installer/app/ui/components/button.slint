@@ -53,11 +53,13 @@ export component Button inherits Rectangle {
     }
 
     fs := FocusScope {
+        x: 0;
+        width: 0;
         focus-gained(reason) => {
             root.keyboard-focus = reason != FocusReason.pointer-click;
         }
         key-pressed(event) => {
-            if event.text == Key.Return || event.text == Key.Space {
+            if (event.text == Key.Return || event.text == Key.Space) && !event.repeat {
                 root.clicked();
                 return accept;
             }

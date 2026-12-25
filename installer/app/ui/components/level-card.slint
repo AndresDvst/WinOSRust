@@ -75,18 +75,15 @@ export component LevelCard inherits Rectangle {
         padding: 14px;
         spacing: 0px;
         HorizontalLayout {
-            spacing: 8px;
+            padding-right: 26px;
             Text {
-                horizontal-stretch: 1;
+                min-width: 0;
                 text: root.name;
                 font-family: Theme.display;
                 font-size: 17px;
                 font-weight: 600;
                 color: Theme.text;
-            }
-            Radio {
-                checked: root.checked;
-                focused: root.focused;
+                overflow: elide;
             }
         }
         Text {
@@ -105,6 +102,13 @@ export component LevelCard inherits Rectangle {
             vertical-stretch: 1;
             vertical-alignment: top;
         }
+    }
+
+    Radio {
+        x: parent.width - self.width - 14px;
+        y: 14px;
+        checked: root.checked;
+        focused: root.focused;
     }
 
     touch := TouchArea {

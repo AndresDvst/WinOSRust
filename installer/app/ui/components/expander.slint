@@ -61,6 +61,8 @@ export component Expander inherits Rectangle {
                 }
             }
             fs := FocusScope {
+                x: 0;
+                width: 0;
                 focus-gained(reason) => {
                     root.keyboard-focus = reason != FocusReason.pointer-click;
                 }
@@ -96,15 +98,16 @@ export component BulletColumns inherits Rectangle {
     in property <[string]> items;
     in property <[string]> notes;
     in property <length> line: 20px;
-    property <int> per-column: Math.ceil(items.length / 2);
+    property <int> columns: root.width >= 640px ? 2 : 1;
+    property <int> per-column: Math.ceil(items.length / columns);
     height: per-column * line;
     accessible-role: list;
 
     for item[i] in root.items: Rectangle {
         property <int> column: Math.floor(i / root.per-column);
-        x: column * (root.width + 28px) / 2;
+        x: column * (root.width + 28px) / root.columns;
         y: Math.mod(i, root.per-column) * root.line;
-        width: (root.width - 28px) / 2;
+        width: (root.width - 28px * (root.columns - 1)) / root.columns;
         height: root.line;
         accessible-role: list-item;
         accessible-label: root.notes[i] == "" ? item : item + " (" + root.notes[i] + ")";

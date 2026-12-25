@@ -169,7 +169,11 @@ export component Tweaks inherits Rectangle {
                         Expander {
                             title: level.name;
                             meta: i == 1 ? @tr("{n} ajuste" | "{n} ajustes" % level.count) : @tr("{} + {} ajustes", Wizard.levels[i - 1].name, level.count - Wizard.levels[i - 1].count);
-                            expanded: i == Wizard.level;
+                            property <bool> current: i == Wizard.level;
+                            expanded: self.current;
+                            changed current => {
+                                self.expanded = self.current;
+                            }
                             BulletColumns {
                                 items: level.items;
                                 notes: level.notes;
