@@ -1,0 +1,461 @@
+use std::collections::BTreeSet;
+
+use winosrust_core::catalog::{Catalog, Hardware, Role};
+use winosrust_core::hw::vendors;
+use winosrust_core::plan::{HotkeyOwner, Plan};
+use winosrust_core::rules::{
+    Avail, Env, Question, Reason, Resolution, RuleError, Selection, availability, fallback_text,
+    next_screen, resolve,
+};
+use winosrust_core::text::fold;
+
+fn sel(ids: &[&str]) -> Selection {
+    Selection {
+        picked: ids.iter().map(|id| id.to_string()).collect(),
+        ..Selection::default()
+    }
+}
+
+fn avail(cat: &Catalog, sel: &Selection, env: &Env, id: &str) -> Avail {
+    availability(cat, sel, env)
+        .remove(id)
+        .unwrap_or_else(|| panic!("{id} has no availability"))
+}
+
+fn plan(cat: &Catalog, sel: &Selection) -> Plan {
+    match resolve(cat, sel, &Env::default()) {
+        Ok(Resolution::Plan(plan)) => plan,
+        other => panic!("expected a plan, got {other:?}"),
+    }
+}
+
+fn errors(cat: &Catalog, sel: &Selection) -> Vec<RuleError> {
+    match resolve(cat, sel, &Env::default()) {
+        Err(errors) => errors,
+        other => panic!("expected errors, got {other:?}"),
+    }
+}
+
+fn step_ids(plan: &Plan) -> Vec<&str> {
+    plan.steps.iter().map(|s| s.id.as_str()).collect()
+}
+
+fn role<'c>(cat: &'c Catalog, id: &str) -> &'c Role {
+    cat.roles.iter().find(|r| r.id == id).expect("role")
+}
+
+fn hotkey<'p>(plan: &'p Plan, key: &str) -> &'p HotkeyOwner {
+    let owners: Vec<_> = plan.hotkeys.iter().filter(|h| h.key == key).collect();
+    assert_eq!(owners.len(), 1, "{key}: {owners:?}");
+    owners[0]
+}
+
+fn ids(list: &[&str]) -> Vec<String> {
+    list.iter().map(|id| id.to_string()).collect()
+}
+
+#[test]
+fn only_winrust_as_interface_forces_topbar() {
+    let cat = Catalog::embedded();
+    let s = sel(&["winrust"]);
+    let topbar = avail(&cat, &s, &Env::default(), "topbar");
+    assert_eq!(topbar, Avail::Forced(Reason::RequiredBy(ids(&["winrust"]))));
+    if let Avail::Forced(reason) = topbar {
+        assert_eq!(reason.text(&cat), "Lo necesita WinRust.");
+    }
+    assert!(step_ids(&plan(&cat, &s)).contains(&"winrust:topbar"));
+}
+
+#[test]
+fn forced_by_two_lists_both_in_catalogue_order() {
+    let cat = Catalog::embedded();
+    let s = sel(&["rust-explorer", "winrust"]);
+    let Avail::Forced(reason) = avail(&cat, &s, &Env::default(), "topbar") else {
+        panic!("topbar is not forced");
+    };
+    assert_eq!(
+        reason,
+        Reason::RequiredBy(ids(&["winrust", "rust-explorer"]))
+    );
+    assert_eq!(reason.text(&cat), "Lo necesitan WinRust y rust-explorer.");
+}
+
+#[test]
+fn norbanner_with_winrust_explorer_installs_the_app() {
+    let cat = Catalog::embedded();
+    let s = sel(&["norbanner", "rust-explorer"]);
+    let env = Env::default();
+    let topbar = avail(&cat, &s, &env, "topbar");
+    assert_eq!(
+        topbar,
+        Avail::Off(Reason::Conflict {
+            item: "topbar".into(),
+            with: "norbanner".into()
+        })
+    );
+    if let Avail::Off(reason) = topbar {
+        assert_eq!(
+            reason.text(&cat),
+            "No se puede con Norbanner: las dos quieren la barra y la tecla Win."
+        );
+    }
+    assert_eq!(
+        avail(&cat, &s, &env, "rust-explorer"),
+        Avail::Off(Reason::Needs("topbar".into()))
+    );
+    assert_eq!(
+        avail(&cat, &s, &env, "rust-explorer-app"),
+        Avail::Forced(Reason::Replaces("rust-explorer".into()))
+    );
+    let p = plan(&cat, &s);
+    let steps = step_ids(&p);
+    assert!(steps.contains(&"winrust:rust-explorer-app"), "{steps:?}");
+    assert!(!steps.contains(&"winrust:rust-explorer"), "{steps:?}");
+    assert!(!steps.contains(&"winrust:topbar"), "{steps:?}");
+}
+
+#[test]
+fn norbanner_alone_offers_the_explorer_app() {
+    let cat = Catalog::embedded();
+    let s = sel(&["norbanner"]);
+    let env = Env::default();
+    assert_eq!(avail(&cat, &s, &env, "rust-explorer-app"), Avail::On);
+    assert_eq!(
+        avail(&cat, &s, &env, "rust-explorer"),
+        Avail::Off(Reason::Needs("topbar".into()))
+    );
+}
+
+#[test]
+fn conflicts_switch_off_both_ways() {
+    let cat = Catalog::embedded();
+    let env = Env::default();
+    let s = sel(&["topbar"]);
+    assert_eq!(
+        avail(&cat, &s, &env, "smooth"),
+        Avail::Off(Reason::Conflict {
+            item: "smooth".into(),
+            with: "topbar".into()
+        })
+    );
+    let s = sel(&["rust-explorer"]);
+    assert_eq!(
+        avail(&cat, &s, &env, "rust-explorer-app"),
+        Avail::Off(Reason::Conflict {
+            item: "rust-explorer-app".into(),
+            with: "rust-explorer".into()
+        })
+    );
+    let errs = errors(&cat, &sel(&["topbar", "smooth"]));
+    assert!(
+        errs.contains(&RuleError::Conflict {
+            a: "smooth".into(),
+            b: "topbar".into()
+        }),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn starship_and_oh_my_posh_are_exclusive() {
+    let cat = Catalog::embedded();
+    let errs = errors(&cat, &sel(&["starship", "oh-my-posh"]));
+    assert!(
+        errs.contains(&RuleError::Exclusive {
+            role: "prompt".into(),
+            items: ids(&["oh-my-posh", "starship"]),
+        }),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn three_terminals_exceed_the_maximum() {
+    let cat = Catalog::embedded();
+    let s = sel(&["alacritty", "wezterm", "rio"]);
+    let errs = errors(&cat, &s);
+    assert!(
+        errs.contains(&RuleError::Max {
+            role: "terminal".into(),
+            max: 2,
+            items: ids(&["alacritty", "wezterm", "rio"]),
+        }),
+        "{errs:?}"
+    );
+    let env = Env::default();
+    let rio = avail(&cat, &s, &env, "rio");
+    assert_eq!(rio, Avail::Off(Reason::Max(2)));
+    if let Avail::Off(reason) = rio {
+        assert_eq!(reason.text(&cat), "Ya tienes 2. Desmarca una.");
+    }
+    assert_eq!(avail(&cat, &s, &env, "alacritty"), Avail::On);
+}
+
+#[test]
+fn two_terminals_lock_the_rest() {
+    let cat = Catalog::embedded();
+    let s = sel(&["alacritty", "wezterm"]);
+    let env = Env::default();
+    assert_eq!(avail(&cat, &s, &env, "warp"), Avail::Off(Reason::Max(2)));
+    assert_eq!(
+        avail(&cat, &s, &env, "windows-terminal"),
+        Avail::Off(Reason::Max(2))
+    );
+    assert_eq!(avail(&cat, &s, &env, "wezterm"), Avail::On);
+}
+
+#[test]
+fn one_candidate_owns_the_hotkey_without_asking() {
+    let cat = Catalog::embedded();
+    let p = plan(&cat, &sel(&["argus"]));
+    assert_eq!(
+        hotkey(&p, "ctrl-shift-esc"),
+        &HotkeyOwner {
+            key: "ctrl-shift-esc".into(),
+            role: "task-manager".into(),
+            owner: "argus".into(),
+            released: vec![],
+        }
+    );
+}
+
+#[test]
+fn two_candidates_ask_and_the_answer_releases_the_rest() {
+    let cat = Catalog::embedded();
+    let mut s = sel(&["rustyfiles", "glint"]);
+    assert_eq!(
+        resolve(&cat, &s, &Env::default()),
+        Ok(Resolution::Questions(vec![Question {
+            role: "explorer".into(),
+            candidates: ids(&["glint", "rustyfiles"]),
+            default: "glint".into(),
+        }]))
+    );
+    s.answers.insert("explorer".into(), "rustyfiles".into());
+    let p = plan(&cat, &s);
+    let win_e = hotkey(&p, "win-e");
+    assert_eq!(win_e.owner, "rustyfiles");
+    assert_eq!(win_e.released, ids(&["glint"]));
+    assert!(p.assoc.contains(&("folders".into(), "rustyfiles".into())));
+}
+
+#[test]
+fn a_stale_answer_asks_again() {
+    let cat = Catalog::embedded();
+    let mut s = sel(&["rustyfiles", "glint"]);
+    s.answers
+        .insert("explorer".into(), "rust-explorer-app".into());
+    assert!(matches!(
+        resolve(&cat, &s, &Env::default()),
+        Ok(Resolution::Questions(_))
+    ));
+}
+
+#[test]
+fn git_is_always_forced_and_in_phase_five() {
+    let cat = Catalog::embedded();
+    let s = sel(&[]);
+    let git = avail(&cat, &s, &Env::default(), "git");
+    assert_eq!(git, Avail::Forced(Reason::Always));
+    if let Avail::Forced(reason) = git {
+        assert_eq!(
+            reason.text(&cat),
+            "Se instala siempre: lo necesitan otras herramientas."
+        );
+    }
+    let p = plan(&cat, &s);
+    let step = p.steps.iter().find(|s| s.id == "install:git").expect("git");
+    assert_eq!(step.phase, 5);
+}
+
+#[test]
+fn rust_search_and_glint_index_share_one_owner() {
+    let cat = Catalog::embedded();
+    let mut s = sel(&["rust-search", "glint-index"]);
+    let Ok(Resolution::Questions(questions)) = resolve(&cat, &s, &Env::default()) else {
+        panic!("expected a question");
+    };
+    assert_eq!(questions.len(), 1);
+    assert_eq!(questions[0].role, "search");
+    assert_eq!(questions[0].default, "rust-search");
+    assert_eq!(
+        avail(&cat, &s, &Env::default(), "glint"),
+        Avail::Forced(Reason::RequiredBy(ids(&["glint-index"])))
+    );
+    s.answers.insert("search".into(), "rust-search".into());
+    let p = plan(&cat, &s);
+    for key in ["win-s", "alt-space"] {
+        let owner = hotkey(&p, key);
+        assert_eq!(owner.owner, "rust-search");
+        assert_eq!(owner.released, ids(&["glint-index"]));
+    }
+}
+
+#[test]
+fn smooth_search_only_with_smooth_as_interface() {
+    let cat = Catalog::embedded();
+    let env = Env::default();
+    for picked in [&[][..], &["winrust"][..], &["norbanner"][..]] {
+        let a = avail(&cat, &sel(picked), &env, "smooth-search");
+        assert_eq!(
+            a,
+            Avail::Off(Reason::OnlyWith {
+                item: "smooth".into(),
+                role: "interface".into()
+            }),
+            "{picked:?}"
+        );
+        if let Avail::Off(reason) = a {
+            assert_eq!(reason.text(&cat), "Solo con Smooth como interfaz.");
+        }
+    }
+    assert_eq!(
+        avail(&cat, &sel(&["smooth"]), &env, "smooth-search"),
+        Avail::On
+    );
+    let errs = errors(&cat, &sel(&["smooth-search"]));
+    assert!(matches!(
+        errs.as_slice(),
+        [RuleError::Unavailable { item, .. }] if item == "smooth-search"
+    ));
+}
+
+#[test]
+fn amd_is_off_without_vendor_1002() {
+    let cat = Catalog::embedded();
+    let s = sel(&[]);
+    let none = Env::default();
+    let amd = avail(&cat, &s, &none, "amd-software");
+    assert_eq!(amd, Avail::Off(Reason::NoHardware(Hardware::Amd)));
+    if let Avail::Off(reason) = amd {
+        assert_eq!(reason.text(&cat), "No hay hardware AMD.");
+    }
+    let env = Env {
+        vendors: vendors(["PCI\\VEN_1002&DEV_73BF", "PCI\\VEN_8086&DEV_A780"]),
+        ..Env::default()
+    };
+    assert_eq!(
+        avail(&cat, &s, &env, "amd-software"),
+        Avail::Off(Reason::Waiting("amd-software".into()))
+    );
+    assert_eq!(avail(&cat, &s, &env, "intel-dsa"), Avail::On);
+    assert_eq!(
+        avail(&cat, &s, &none, "intel-dsa"),
+        Avail::Off(Reason::NoHardware(Hardware::Intel))
+    );
+}
+
+#[test]
+fn waiting_items_are_off_with_their_reason() {
+    let cat = Catalog::embedded();
+    let s = sel(&[]);
+    for (id, text) in [
+        ("rustyrar", "En espera: 5 días y 13 versiones."),
+        ("bolttorrent", "En espera: 9 días y sin firmar."),
+        ("rowel", "En espera: contraseñas sin auditar."),
+    ] {
+        let a = avail(&cat, &s, &Env::default(), id);
+        assert_eq!(a, Avail::Off(Reason::Waiting(id.into())));
+        if let Avail::Off(reason) = a {
+            assert_eq!(reason.text(&cat), text);
+        }
+    }
+    let errs = errors(&cat, &sel(&["rustyrar"]));
+    assert_eq!(
+        errs,
+        vec![RuleError::Unavailable {
+            item: "rustyrar".into(),
+            reason: Reason::Waiting("rustyrar".into())
+        }]
+    );
+}
+
+#[test]
+fn unknown_items_are_rejected() {
+    let cat = Catalog::embedded();
+    assert_eq!(
+        errors(&cat, &sel(&["not-in-catalogue"])),
+        vec![RuleError::UnknownItem("not-in-catalogue".into())]
+    );
+}
+
+#[test]
+fn every_item_has_an_availability() {
+    let cat = Catalog::embedded();
+    let map = availability(&cat, &sel(&[]), &Env::default());
+    assert_eq!(map.len(), cat.apps.len());
+    assert_eq!(map["windows-shell"], Avail::On);
+    assert_eq!(map["alacritty"], Avail::On);
+}
+
+#[test]
+fn fallback_text_follows_the_base_and_planned_removals() {
+    let cat = Catalog::embedded();
+    let notes = role(&cat, "notes");
+    let with_notepad = Env {
+        appx: BTreeSet::from(["Microsoft.WindowsNotepad".to_string()]),
+        ..Env::default()
+    };
+    let none = BTreeSet::new();
+    assert_eq!(
+        fallback_text(notes, &with_notepad, &none).as_deref(),
+        Some("Si no eliges nada: Bloc de notas de Windows.")
+    );
+    let removing = BTreeSet::from(["Microsoft.WindowsNotepad".to_string()]);
+    assert_eq!(
+        fallback_text(notes, &with_notepad, &removing).as_deref(),
+        Some("No se instala nada.")
+    );
+    assert_eq!(
+        fallback_text(notes, &Env::default(), &none).as_deref(),
+        Some("No se instala nada.")
+    );
+    assert_eq!(
+        fallback_text(role(&cat, "explorer"), &Env::default(), &none).as_deref(),
+        Some("Si no eliges nada: Explorador de archivos de Windows.")
+    );
+    assert_eq!(
+        fallback_text(role(&cat, "interface"), &Env::default(), &none),
+        None
+    );
+}
+
+#[test]
+fn next_screen_skips_questions_when_there_are_none() {
+    let questions = Resolution::Questions(vec![Question {
+        role: "explorer".into(),
+        candidates: ids(&["glint", "rustyfiles"]),
+        default: "glint".into(),
+    }]);
+    let plan = Resolution::Plan(Plan::default());
+    assert_eq!(next_screen(7, &plan), 9);
+    assert_eq!(next_screen(7, &questions), 8);
+    assert_eq!(next_screen(8, &plan), 9);
+    assert_eq!(next_screen(6, &plan), 7);
+    assert_eq!(next_screen(11, &plan), 11);
+}
+
+#[test]
+fn fold_ignores_case_and_accents() {
+    assert_eq!(fold("Búsqueda"), "busqueda");
+    assert_eq!(fold("ÑANDÚ Pingüino Ç"), "nandu pinguino c");
+    assert_eq!(fold("Administrador de Tareas"), "administrador de tareas");
+}
+
+#[test]
+fn vendors_read_pci_vendor_ids() {
+    assert_eq!(
+        vendors([
+            "PCI\\VEN_10DE&DEV_2484&SUBSYS_146B10DE",
+            "pci\\ven_8086&dev_a780",
+            "USB\\VID_1002&PID_0001",
+            "PCI\\VEN_1022&DEV_1480",
+        ]),
+        BTreeSet::from([Hardware::Nvidia, Hardware::Intel])
+    );
+    assert_eq!(
+        vendors(vec!["PCI\\VEN_1002&DEV_73BF".to_string()]),
+        BTreeSet::from([Hardware::Amd])
+    );
+    assert!(vendors(Vec::<String>::new()).is_empty());
+}
