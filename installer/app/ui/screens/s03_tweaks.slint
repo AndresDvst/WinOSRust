@@ -11,6 +11,7 @@ import { Page, Content } from "../components/page.slint";
 
 component Levels inherits Rectangle {
     property <bool> keyboard-focus: true;
+    property <bool> pointer-focus;
     property <int> last: Wizard.levels.length - 1;
 
     forward-focus: fs;
@@ -21,7 +22,10 @@ component Levels inherits Rectangle {
 
     fs := FocusScope {
         focus-gained(reason) => {
-            root.keyboard-focus = reason != FocusReason.pointer-click;
+            root.keyboard-focus = !root.pointer-focus && reason != FocusReason.pointer-click;
+        }
+        focus-lost => {
+            root.pointer-focus = false;
         }
         key-pressed(event) => {
             if (event.text == Key.LeftArrow || event.text == Key.UpArrow) && Wizard.level > 0 {
@@ -48,6 +52,7 @@ component Levels inherits Rectangle {
                 focused: i == Wizard.level && fs.has-focus && root.keyboard-focus;
                 select => {
                     Wizard.level = i;
+                    root.pointer-focus = true;
                     fs.focus();
                 }
             }

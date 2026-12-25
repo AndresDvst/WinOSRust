@@ -25,11 +25,20 @@ export global StatusWords {
     }
 }
 
+component Word inherits Text {
+    in property <Status> status;
+    font-size: 13px;
+    font-weight: status == Status.pend ? 400 : 600;
+    color: Theme.status-color(status);
+    vertical-alignment: center;
+}
+
 export component StatusLabel inherits HorizontalLayout {
     in property <Status> status;
     in property <string> word: StatusWords.word(status);
     in property <bool> show-icon: true;
     in property <bool> show-word: true;
+    in property <bool> announce-word: true;
     spacing: 6px;
     alignment: start;
     accessible-role: AccessibleRole.text;
@@ -39,11 +48,13 @@ export component StatusLabel inherits HorizontalLayout {
         alignment: center;
         StatusIcon { status: root.status; }
     }
-    if root.show-word: Text {
+    if root.show-word && root.announce-word: Word {
+        status: root.status;
         text: root.word;
-        font-size: 13px;
-        font-weight: root.status == Status.pend ? 400 : 600;
-        color: Theme.status-color(root.status);
-        vertical-alignment: center;
+    }
+    if root.show-word && !root.announce-word: Word {
+        status: root.status;
+        text: root.word;
+        accessible-role: none;
     }
 }

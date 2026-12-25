@@ -57,6 +57,7 @@ component CheckRow inherits Rectangle {
             word: root.check.word != "" ? root.check.word : StatusWords.word(root.check.status);
             show-icon: false;
             accessible-role: none;
+            announce-word: false;
         }
     }
 }

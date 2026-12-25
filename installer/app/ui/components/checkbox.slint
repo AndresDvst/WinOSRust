@@ -30,6 +30,7 @@ export component Checkbox inherits Rectangle {
     in property <bool> strong;
     callback toggled();
     property <bool> keyboard-focus: true;
+    property <bool> pointer-focus;
 
     forward-focus: fs;
 
@@ -76,24 +77,26 @@ export component Checkbox inherits Rectangle {
         }
     }
 
-    TouchArea {
-        clicked => {
-            root.toggled();
-        }
-    }
-
     fs := FocusScope {
-        x: 0;
-        width: 0;
         focus-gained(reason) => {
-            root.keyboard-focus = reason != FocusReason.pointer-click;
+            root.keyboard-focus = !root.pointer-focus && reason != FocusReason.pointer-click;
+        }
+        focus-lost => {
+            root.pointer-focus = false;
         }
         key-pressed(event) => {
-            if event.text == Key.Space {
+            if (event.text == Key.Space) && !event.repeat {
                 root.toggled();
                 return accept;
             }
             return reject;
+        }
+        TouchArea {
+            clicked => {
+                root.pointer-focus = true;
+                fs.focus();
+                root.toggled();
+            }
         }
     }
 

@@ -12,6 +12,7 @@ export component Button inherits Rectangle {
     callback clicked();
 
     property <bool> keyboard-focus: true;
+    property <bool> pointer-focus;
     property <length> pad: size == ButtonSize.small ? 10px : size == ButtonSize.big ? 24px : 16px;
 
     forward-focus: fs;
@@ -46,17 +47,12 @@ export component Button inherits Rectangle {
         }
     }
 
-    ta := TouchArea {
-        clicked => {
-            root.clicked();
-        }
-    }
-
     fs := FocusScope {
-        x: 0;
-        width: 0;
         focus-gained(reason) => {
-            root.keyboard-focus = reason != FocusReason.pointer-click;
+            root.keyboard-focus = !root.pointer-focus && reason != FocusReason.pointer-click;
+        }
+        focus-lost => {
+            root.pointer-focus = false;
         }
         key-pressed(event) => {
             if (event.text == Key.Return || event.text == Key.Space) && !event.repeat {
@@ -64,6 +60,13 @@ export component Button inherits Rectangle {
                 return accept;
             }
             return reject;
+        }
+        ta := TouchArea {
+            clicked => {
+                root.pointer-focus = true;
+                fs.focus();
+                root.clicked();
+            }
         }
     }
 

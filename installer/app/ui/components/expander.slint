@@ -8,6 +8,7 @@ export component Expander inherits Rectangle {
     in property <string> meta;
     in-out property <bool> expanded;
     property <bool> keyboard-focus: true;
+    property <bool> pointer-focus;
     border-radius: 10px;
     border-width: 1px;
     border-color: Theme.stroke;
@@ -55,23 +56,26 @@ export component Expander inherits Rectangle {
                     vertical-alignment: center;
                 }
             }
-            TouchArea {
-                clicked => {
-                    root.expanded = !root.expanded;
-                }
-            }
             fs := FocusScope {
-                x: 0;
-                width: 0;
                 focus-gained(reason) => {
-                    root.keyboard-focus = reason != FocusReason.pointer-click;
+                    root.keyboard-focus = !root.pointer-focus && reason != FocusReason.pointer-click;
+                }
+                focus-lost => {
+                    root.pointer-focus = false;
                 }
                 key-pressed(event) => {
-                    if event.text == Key.Return || event.text == Key.Space {
+                    if (event.text == Key.Return || event.text == Key.Space) && !event.repeat {
                         root.expanded = !root.expanded;
                         return accept;
                     }
                     return reject;
+                }
+                TouchArea {
+                    clicked => {
+                        root.pointer-focus = true;
+                        fs.focus();
+                        root.expanded = !root.expanded;
+                    }
                 }
             }
             if fs.has-focus && root.keyboard-focus: FocusRing {

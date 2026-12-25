@@ -19,7 +19,7 @@ use winosrust_app::{AppWindow, Palette, Wizard};
 const WIDTH: f32 = 1000.0;
 const HEIGHT: f32 = 680.0;
 const MIN_WIDTH: f32 = 800.0;
-const MIN_HEIGHT: f32 = 560.0;
+const MIN_HEIGHT: f32 = 500.0;
 
 struct HeadlessWindow {
     window: Window,
@@ -353,6 +353,14 @@ fn keyboard_and_pointer() {
     assert_eq!(wizard.get_appx_checked(), 0);
     h.key(Key::Return);
     assert_eq!(wizard.get_screen(), 3);
+
+    h.click(690.0, 200.0);
+    h.click(268.0, 532.0);
+    assert_eq!(wizard.get_appx_checked(), 7);
+    h.key(Key::Space);
+    assert_eq!(wizard.get_appx_checked(), 0);
+    h.key_repeat(Key::Space);
+    assert_eq!(wizard.get_appx_checked(), 0);
 }
 
 #[test]
@@ -371,6 +379,11 @@ fn startup_buttons() {
     wizard.on_never_show(move || seen.set(true));
 
     h.key(Key::Tab);
+    h.key(Key::Return);
+    assert!(quit.get());
+    assert!(!never.get());
+
+    quit.set(false);
     h.key(Key::Tab);
     h.key(Key::Return);
     assert!(never.get());
