@@ -32,4 +32,4 @@ screen = "drivers"
 group = "vendor"
 rust = false
 requires_hw = "amd"
-source = { kind = "vendor", url = "https://drivers.amd.com/drivers/installer/26.20/whql/amd-software-adrenalin-edition-26.12.1-minimalsetup-261214_web.exe", publisher = "Advanced Micro Devices", args = ["COMPROBAR"] }
+source = { kind = "vendor", url = "https://drivers.amd.com/drivers/installer/26.20/whql/amd-software-adrenalin-edition-26.12.1-minimalsetup-261214_web.exe", publisher = "Advanced Micro Devices", args = ["COMPROBAR"], headers = { Referer = "https://www.amd.com/" } }

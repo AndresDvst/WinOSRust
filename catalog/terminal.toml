@@ -109,7 +109,7 @@ mono = "Ca"
 screen = "terminal"
 group = "fonts"
 rust = false
-source = { kind = "github", url = "https://github.com/microsoft/cascadia-code/releases/download/v2407.24/CascadiaCode-2407.24.zip", sha256 = "e67a68ee3386db63f48b9054bd196ea752bc6a4ebb4df35adce6733da50c8474", format = "zip" }
+source = { kind = "github", url = "https://github.com/microsoft/cascadia-code/releases/download/v2407.24/CascadiaCode-2407.24.zip", sha256 = "e67a68ee3386db63f48b9054bd196ea752bc6a4ebb4df35adce6733da50c8474", format = "font" }
 
 [[app]]
 id = "fastfetch"

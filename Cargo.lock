@@ -5315,6 +5315,10 @@ dependencies = [
 [[package]]
 name = "winosrust-core"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "toml",
+]
 
 [[package]]
 name = "winresource"

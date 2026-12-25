@@ -196,7 +196,7 @@ mono = "CL"
 screen = "opcionales"
 group = "craft"
 rust = true
-flags = ["joven"]
+flags = ["opcional", "joven"]
 source = { kind = "winget", id = "ArtCraft.CraftLauncher" }
 
 [[app]]
