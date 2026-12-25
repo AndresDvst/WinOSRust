@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::{App, Catalog, Hardware, Role, RoleMode, Status};
+use crate::catalog::{App, Catalog, Hardware, Role, RoleMode, Source, Status};
 use crate::plan::{self, Plan, RoleOwner};
 
 const INTERFACE: &str = "interface";
@@ -18,6 +19,7 @@ pub enum TweakLevel {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Selection {
     #[serde(default)]
     pub picked: BTreeSet<ItemId>,
@@ -76,7 +78,64 @@ pub enum RuleError {
         a: ItemId,
         b: ItemId,
     },
+    BadAppx(String),
 }
+
+impl RuleError {
+    pub fn text(&self, cat: &Catalog) -> String {
+        let names = |ids: &[ItemId]| {
+            let names: Vec<String> = ids.iter().map(|id| name(cat, id).to_owned()).collect();
+            join(&names)
+        };
+        match self {
+            RuleError::UnknownItem(id) => format!("No se reconoce «{id}»."),
+            RuleError::Unavailable { item, reason } => {
+                format!("{}: {}", name(cat, item), reason.text(cat))
+            }
+            RuleError::Exclusive { items, .. } => {
+                format!("{} no pueden ir juntos: elige uno.", names(items))
+            }
+            RuleError::Max { role, max, .. } => {
+                let role = cat
+                    .roles
+                    .iter()
+                    .find(|r| &r.id == role)
+                    .map_or_else(|| role.clone(), |r| r.name.to_lowercase());
+                let plural = if role.ends_with(['a', 'e', 'i', 'o', 'u']) {
+                    "s"
+                } else {
+                    "es"
+                };
+                format!("Ya tienes {max} {role}{plural}. Desmarca una.")
+            }
+            RuleError::Conflict { a, b } => {
+                format!("{} no se puede con {}.", name(cat, a), name(cat, b))
+            }
+            RuleError::BadAppx(appx) => format!("«{appx}» no es un nombre de paquete válido."),
+        }
+    }
+}
+
+impl fmt::Display for RuleError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RuleError::UnknownItem(id) => write!(f, "unknown item {id:?}"),
+            RuleError::Unavailable { item, reason } => {
+                write!(f, "{item} is unavailable: {reason:?}")
+            }
+            RuleError::Exclusive { role, items } => {
+                write!(f, "{role}: only one of {items:?}")
+            }
+            RuleError::Max { role, max, items } => {
+                write!(f, "{role}: at most {max} of {items:?}")
+            }
+            RuleError::Conflict { a, b } => write!(f, "{a} conflicts with {b}"),
+            RuleError::BadAppx(appx) => write!(f, "{appx:?} is not a plain package name"),
+        }
+    }
+}
+
+impl std::error::Error for RuleError {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question {
@@ -91,15 +150,22 @@ pub enum Resolution {
     Plan(Plan),
 }
 
+fn name<'a>(cat: &'a Catalog, id: &'a str) -> &'a str {
+    cat.apps
+        .iter()
+        .find(|a| a.id == id)
+        .map_or(id, |a| a.name.as_str())
+}
+
+fn is_package_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
 impl Reason {
     pub fn text(&self, cat: &Catalog) -> String {
-        let name = |id: &str| {
-            cat.apps
-                .iter()
-                .find(|a| a.id == id)
-                .map_or(id, |a| a.name.as_str())
-                .to_owned()
-        };
+        let name = |id: &str| name(cat, id).to_owned();
         match self {
             Reason::Waiting(id) => cat
                 .apps
@@ -211,29 +277,49 @@ impl<'c> Ctx<'c> {
         })
     }
 
-    fn conflict_off(&self, a: &App) -> Option<Reason> {
-        if self.sources.iter().any(|s| s.id == a.id) {
-            return None;
-        }
-        self.sources
-            .iter()
-            .find(|s| conflicts(a, s))
-            .map(|s| Reason::Conflict {
-                item: a.id.clone(),
-                with: s.id.clone(),
-            })
+    fn block(&self, a: &App) -> Option<Reason> {
+        self.block_with(a, &self.sources)
     }
 
-    fn block(&self, a: &App) -> Option<Reason> {
+    fn block_with(&self, a: &App, sources: &[&App]) -> Option<Reason> {
         self.fixed_off(a)
-            .or_else(|| self.conflict_off(a))
+            .or_else(|| conflict_off(a, sources))
             .or_else(|| {
                 a.requires
                     .iter()
                     .filter(|r| self.exclusive_role(r).is_none())
-                    .find_map(|r| self.block(self.app(r)?).map(|_| Reason::Needs(r.clone())))
+                    .find_map(|r| {
+                        self.block_with(self.app(r)?, sources)
+                            .map(|_| Reason::Needs(r.clone()))
+                    })
             })
     }
+
+    fn block_unpicked(&self, a: &App) -> Option<Reason> {
+        let Some(role) = self.exclusive_role(&a.id) else {
+            return self.block(a);
+        };
+        let rivals_out: Vec<&App> = self
+            .sources
+            .iter()
+            .filter(|s| !s.roles.contains(&role.id))
+            .copied()
+            .collect();
+        self.block_with(a, &rivals_out)
+    }
+}
+
+fn conflict_off(a: &App, sources: &[&App]) -> Option<Reason> {
+    if sources.iter().any(|s| s.id == a.id) {
+        return None;
+    }
+    sources
+        .iter()
+        .find(|s| conflicts(a, s))
+        .map(|s| Reason::Conflict {
+            item: a.id.clone(),
+            with: s.id.clone(),
+        })
 }
 
 fn conflicts(a: &App, b: &App) -> bool {
@@ -250,6 +336,7 @@ fn members<'c>(apps: &[&'c App], role: &Role) -> Vec<&'c App> {
 struct Eval<'c> {
     avail: BTreeMap<ItemId, Avail>,
     selected: Vec<&'c App>,
+    forced: BTreeSet<&'c str>,
     errors: Vec<RuleError>,
 }
 
@@ -260,6 +347,12 @@ fn evaluate<'c>(cat: &'c Catalog, sel: &Selection, env: &'c Env) -> Eval<'c> {
         .iter()
         .filter(|id| !by_id.contains_key(id.as_str()))
         .map(|id| RuleError::UnknownItem(id.clone()))
+        .chain(
+            sel.appx_remove
+                .iter()
+                .filter(|n| !is_package_name(n))
+                .map(|n| RuleError::BadAppx(n.clone())),
+        )
         .collect();
     let picked = |a: &App| sel.picked.contains(&a.id);
 
@@ -296,6 +389,7 @@ fn evaluate<'c>(cat: &'c Catalog, sel: &Selection, env: &'c Env) -> Eval<'c> {
     }
 
     let mut origin: BTreeMap<&str, Origin> = BTreeMap::new();
+    let mut rivals: BTreeSet<&str> = BTreeSet::new();
     for a in cat.apps.iter().filter(|a| picked(a) || a.always) {
         match ctx.block(a) {
             None => {
@@ -318,6 +412,9 @@ fn evaluate<'c>(cat: &'c Catalog, sel: &Selection, env: &'c Env) -> Eval<'c> {
                         origin
                             .entry(e.id.as_str())
                             .or_insert_with(|| Origin::Replaces(a.id.clone()));
+                    }
+                    None if picked(a) && ctx.block_unpicked(a).is_none() => {
+                        rivals.insert(a.id.as_str());
                     }
                     None if picked(a) => errors.push(RuleError::Unavailable {
                         item: a.id.clone(),
@@ -361,16 +458,23 @@ fn evaluate<'c>(cat: &'c Catalog, sel: &Selection, env: &'c Env) -> Eval<'c> {
         .filter(|a| origin.contains_key(a.id.as_str()))
         .collect();
     let ids = |apps: &[&App]| apps.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+    let contenders: Vec<&App> = cat
+        .apps
+        .iter()
+        .filter(|a| origin.contains_key(a.id.as_str()) || rivals.contains(a.id.as_str()))
+        .collect();
 
     let mut over_max: BTreeMap<&str, u8> = BTreeMap::new();
     let mut full: Vec<(&Role, u8)> = Vec::new();
     for role in &cat.roles {
         let inside = members(&selected, role);
         match (role.mode, role.max) {
-            (RoleMode::Exclusive, _) if inside.len() > 1 => errors.push(RuleError::Exclusive {
-                role: role.id.clone(),
-                items: ids(&inside),
-            }),
+            (RoleMode::Exclusive, _) if members(&contenders, role).len() > 1 => {
+                errors.push(RuleError::Exclusive {
+                    role: role.id.clone(),
+                    items: ids(&members(&contenders, role)),
+                })
+            }
             (RoleMode::UpTo, Some(max)) => {
                 if inside.len() > usize::from(max) {
                     errors.push(RuleError::Max {
@@ -418,7 +522,7 @@ fn evaluate<'c>(cat: &'c Catalog, sel: &Selection, env: &'c Env) -> Eval<'c> {
                         .map(|s| s.id.clone())
                         .collect(),
                 )),
-                None => match ctx.block(a) {
+                None => match ctx.block_unpicked(a) {
                     Some(reason) => Avail::Off(reason),
                     None => full
                         .iter()
@@ -430,9 +534,16 @@ fn evaluate<'c>(cat: &'c Catalog, sel: &Selection, env: &'c Env) -> Eval<'c> {
         })
         .collect();
 
+    let forced = selected
+        .iter()
+        .filter(|a| origin[a.id.as_str()] == Origin::Required && !a.owns_when_required)
+        .map(|a| a.id.as_str())
+        .collect();
+
     Eval {
         avail,
         selected,
+        forced,
         errors,
     }
 }
@@ -449,10 +560,17 @@ pub fn resolve(cat: &Catalog, sel: &Selection, env: &Env) -> Result<Resolution, 
     let mut questions = Vec::new();
     let mut owners = Vec::new();
     for role in cat.roles.iter().filter(|r| !r.owns.is_empty()) {
-        let candidates = members(&eval.selected, role);
+        let candidates: Vec<&App> = members(&eval.selected, role)
+            .into_iter()
+            .filter(|a| !eval.forced.contains(a.id.as_str()))
+            .collect();
         let Some(first) = candidates.first() else {
             continue;
         };
+        let default = candidates
+            .iter()
+            .find(|a| !matches!(a.source, Some(Source::Winrust { .. })))
+            .unwrap_or(first);
         let answer = sel
             .answers
             .get(&role.id)
@@ -464,7 +582,7 @@ pub fn resolve(cat: &Catalog, sel: &Selection, env: &Env) -> Result<Resolution, 
                 questions.push(Question {
                     role: role.id.clone(),
                     candidates: candidates.iter().map(|a| a.id.clone()).collect(),
-                    default: first.id.clone(),
+                    default: default.id.clone(),
                 });
                 continue;
             }

@@ -1336,3 +1336,22 @@ fn embedded_files_are_all_loaded() {
     assert!(catalog.roles.iter().any(|role| role.id == "terminal"));
     assert!(!catalog.groups.is_empty() && !catalog.tabs.is_empty());
 }
+
+#[test]
+fn owns_when_required_needs_an_owning_role_and_a_requirer() {
+    let topbar = "source = { kind = \"winrust\", component = \"topbar\" }\n";
+    assert_only(
+        apps_errors(topbar, &format!("{topbar}owns_when_required = true\n")),
+        CatalogError::BadOwnsWhenRequired { id: id("topbar") },
+    );
+    let alacritty = "source = { kind = \"winget\", id = \"Alacritty.Alacritty\" }\n";
+    assert_only(
+        apps_errors(
+            alacritty,
+            &format!("{alacritty}owns_when_required = true\n"),
+        ),
+        CatalogError::BadOwnsWhenRequired {
+            id: id("alacritty"),
+        },
+    );
+}

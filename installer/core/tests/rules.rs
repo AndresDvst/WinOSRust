@@ -277,7 +277,7 @@ fn rust_search_and_glint_index_share_one_owner() {
     };
     assert_eq!(questions.len(), 1);
     assert_eq!(questions[0].role, "search");
-    assert_eq!(questions[0].default, "rust-search");
+    assert_eq!(questions[0].default, "glint-index");
     assert_eq!(
         avail(&cat, &s, &Env::default(), "glint"),
         Avail::Forced(Reason::RequiredBy(ids(&["glint-index"])))
@@ -440,6 +440,9 @@ fn fold_ignores_case_and_accents() {
     assert_eq!(fold("Búsqueda"), "busqueda");
     assert_eq!(fold("ÑANDÚ Pingüino Ç"), "nandu pinguino c");
     assert_eq!(fold("Administrador de Tareas"), "administrador de tareas");
+    assert_eq!(fold("Bu\u{301}squeda"), "busqueda");
+    assert_eq!(fold("N\u{303}andu\u{301}"), "nandu");
+    assert_eq!(fold("İstanbul"), "istanbul");
 }
 
 #[test]
@@ -458,4 +461,141 @@ fn vendors_read_pci_vendor_ids() {
         BTreeSet::from([Hardware::Amd])
     );
     assert!(vendors(Vec::<String>::new()).is_empty());
+}
+
+#[test]
+fn a_winrust_piece_is_not_the_default_answer() {
+    let cat = Catalog::embedded();
+    let s = sel(&["argus", "rtaskmgr-win32"]);
+    assert_eq!(
+        resolve(&cat, &s, &Env::default()),
+        Ok(Resolution::Questions(vec![Question {
+            role: "task-manager".into(),
+            candidates: ids(&["rtaskmgr-win32", "argus"]),
+            default: "argus".into(),
+        }]))
+    );
+}
+
+#[test]
+fn forced_dependencies_do_not_own_hotkeys_or_folders() {
+    let cat = Catalog::embedded();
+    let alone = plan(&cat, &sel(&["glint-index"]));
+    assert!(alone.steps.iter().any(|s| s.id == "install:glint"));
+    assert!(alone.hotkeys.iter().all(|h| h.key != "win-e"), "{alone:?}");
+    assert!(alone.assoc.iter().all(|(k, _)| k != "folders"), "{alone:?}");
+    assert_eq!(hotkey(&alone, "win-s").owner, "glint-index");
+    let both = plan(&cat, &sel(&["glint-index", "rustyfiles"]));
+    let win_e = hotkey(&both, "win-e");
+    assert_eq!(win_e.owner, "rustyfiles");
+    assert!(win_e.released.is_empty(), "{win_e:?}");
+    assert!(
+        both.assoc
+            .contains(&("folders".into(), "rustyfiles".into()))
+    );
+}
+
+#[test]
+fn topbar_forced_by_winrust_keeps_print_screen() {
+    let cat = Catalog::embedded();
+    assert!(
+        cat.apps
+            .iter()
+            .any(|a| a.id == "topbar" && a.owns_when_required)
+    );
+    let p = plan(&cat, &sel(&["winrust"]));
+    assert_eq!(hotkey(&p, "print-screen").owner, "topbar");
+}
+
+#[test]
+fn another_interface_picked_leaves_winrust_on() {
+    let cat = Catalog::embedded();
+    let env = Env::default();
+    for other in ["smooth", "norbanner"] {
+        assert_eq!(
+            avail(&cat, &sel(&[other]), &env, "winrust"),
+            Avail::On,
+            "{other}"
+        );
+        assert_eq!(
+            avail(&cat, &sel(&[other]), &env, "topbar"),
+            Avail::Off(Reason::Conflict {
+                item: "topbar".into(),
+                with: other.into()
+            }),
+            "{other}"
+        );
+    }
+}
+
+#[test]
+fn selection_rejects_unknown_fields() {
+    assert!(toml::from_str::<Selection>("picked = [\"argus\"]\n").is_ok());
+    assert!(toml::from_str::<Selection>("picked = []\nrun_as = \"system\"\n").is_err());
+}
+
+#[test]
+fn appx_removals_must_be_plain_package_names() {
+    let cat = Catalog::embedded();
+    for bad in ["*", "Microsoft.*", "", "Microsoft Bing", "a;b"] {
+        let mut s = sel(&[]);
+        s.appx_remove = BTreeSet::from([bad.to_string()]);
+        assert_eq!(
+            errors(&cat, &s),
+            vec![RuleError::BadAppx(bad.into())],
+            "{bad:?}"
+        );
+    }
+    let mut s = sel(&[]);
+    s.appx_remove = BTreeSet::from(["Microsoft.Bing_News-1".to_string()]);
+    assert!(plan(&cat, &s).steps.iter().any(|s| s.id == "appx-remove"));
+}
+
+#[test]
+fn rule_errors_read_well_for_the_gui() {
+    let cat = Catalog::embedded();
+    let first = |s: &Selection| errors(&cat, s).remove(0);
+    let prompt = first(&sel(&["starship", "oh-my-posh"]));
+    assert_eq!(
+        prompt.text(&cat),
+        "Oh My Posh y Starship no pueden ir juntos: elige uno."
+    );
+    let max = first(&sel(&["alacritty", "wezterm", "rio"]));
+    assert_eq!(max.text(&cat), "Ya tienes 2 terminales. Desmarca una.");
+    let conflict = RuleError::Conflict {
+        a: "smooth".into(),
+        b: "topbar".into(),
+    };
+    assert_eq!(conflict.text(&cat), "Smooth no se puede con topbar.");
+    assert_eq!(first(&sel(&["nada"])).text(&cat), "No se reconoce «nada».");
+    assert_eq!(
+        first(&sel(&["smooth-search"])).text(&cat),
+        "Búsqueda de Smooth: Solo con Smooth como interfaz."
+    );
+    assert_eq!(
+        RuleError::BadAppx("Microsoft.*".into()).text(&cat),
+        "«Microsoft.*» no es un nombre de paquete válido."
+    );
+    let err: &dyn std::error::Error = &conflict;
+    assert_eq!(err.to_string(), "smooth conflicts with topbar");
+}
+
+#[test]
+fn winrust_with_another_interface_is_an_exclusive_choice() {
+    let cat = Catalog::embedded();
+    for (other, name) in [("smooth", "Smooth"), ("norbanner", "Norbanner")] {
+        let errs = errors(&cat, &sel(&[other, "winrust"]));
+        assert_eq!(
+            errs,
+            vec![RuleError::Exclusive {
+                role: "interface".into(),
+                items: ids(&["winrust", other]),
+            }],
+            "{other}"
+        );
+        assert_eq!(
+            errs[0].text(&cat),
+            format!("WinRust y {name} no pueden ir juntos: elige uno.")
+        );
+    }
 }

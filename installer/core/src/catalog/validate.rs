@@ -105,6 +105,9 @@ pub enum CatalogError {
         id: String,
         icon: String,
     },
+    BadOwnsWhenRequired {
+        id: String,
+    },
 }
 
 impl fmt::Display for CatalogError {
@@ -159,6 +162,10 @@ impl fmt::Display for CatalogError {
             CatalogError::EmptyThemeList { list } => write!(f, "no {list} themes"),
             CatalogError::Placeholder { path } => write!(f, "{path}: still {PLACEHOLDER}"),
             CatalogError::UnknownIcon { id, icon } => write!(f, "{id}: unknown icon {icon:?}"),
+            CatalogError::BadOwnsWhenRequired { id } => write!(
+                f,
+                "{id}: owns_when_required without a role that owns keys or an app that requires it"
+            ),
         }
     }
 }
@@ -171,6 +178,8 @@ struct Index<'a> {
     groups: BTreeMap<&'a str, Screen>,
     tabs: BTreeMap<&'a str, Screen>,
     waiting: BTreeSet<&'a str>,
+    owning: BTreeSet<&'a str>,
+    required: BTreeSet<&'a str>,
 }
 
 pub(super) fn validate(cat: &Catalog) -> Vec<CatalogError> {
@@ -218,6 +227,17 @@ pub(super) fn validate(cat: &Catalog) -> Vec<CatalogError> {
             .iter()
             .filter(|a| a.status == Status::EnEspera)
             .map(|a| a.id.as_str())
+            .collect(),
+        owning: cat
+            .roles
+            .iter()
+            .filter(|r| !r.owns.is_empty())
+            .map(|r| r.id.as_str())
+            .collect(),
+        required: cat
+            .apps
+            .iter()
+            .flat_map(|a| a.requires.iter().map(String::as_str))
             .collect(),
     };
 
@@ -355,6 +375,12 @@ fn check_app(app: &App, index: &Index<'_>, errs: &mut Vec<CatalogError>) {
     }
     if let Some(group) = &app.group {
         placed(id, "group", group, app.screen, &index.groups, errs);
+    }
+    if app.owns_when_required
+        && !(index.required.contains(id)
+            && app.roles.iter().any(|r| index.owning.contains(r.as_str())))
+    {
+        errs.push(CatalogError::BadOwnsWhenRequired { id: id.to_owned() });
     }
 
     if !(1..=2).contains(&app.mono.chars().count()) {

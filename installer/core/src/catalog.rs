@@ -104,6 +104,8 @@ pub struct App {
     pub always: bool,
     #[serde(default)]
     pub requires: Vec<String>,
+    #[serde(default)]
+    pub owns_when_required: bool,
     #[serde(rename = "else")]
     pub otherwise: Option<String>,
     #[serde(default)]

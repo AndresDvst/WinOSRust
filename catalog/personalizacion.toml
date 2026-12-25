@@ -62,6 +62,7 @@ rust = true
 savings = "ahorra"
 flags = ["sin-firmar", "joven"]
 source = { kind = "winrust", component = "topbar" }
+owns_when_required = true
 conflicts = ["smooth", "norbanner"]
 
 [[app]]

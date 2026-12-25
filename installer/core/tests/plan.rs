@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use winosrust_core::catalog::{Action, Catalog, Flag, Hardware, Hive, RegType};
 use winosrust_core::plan::{Plan, Process, Step, StepAction, Warning};
-use winosrust_core::rules::{Env, Resolution, Selection, TweakLevel, availability, resolve};
+use winosrust_core::rules::{
+    Env, Resolution, RuleError, Selection, TweakLevel, availability, resolve,
+};
 
 fn sel(ids: &[&str]) -> Selection {
     Selection {
@@ -212,6 +214,69 @@ fn warnings_group_flags_in_catalogue_order() {
     );
 }
 
+fn reg(hive: Hive, name: &str) -> Action {
+    Action::Registry {
+        hive,
+        key: "Software\\Argus".into(),
+        name: name.into(),
+        value_type: RegType::Dword,
+        value: "1".into(),
+    }
+}
+
+#[test]
+fn hklm_actions_go_to_the_worker_and_the_rest_to_the_user() {
+    let mut cat = Catalog::embedded();
+    let argus = cat
+        .apps
+        .iter_mut()
+        .find(|a| a.id == "argus")
+        .expect("argus");
+    let env = Action::Env {
+        name: "ARGUS".into(),
+        value: "1".into(),
+    };
+    argus.claim = vec![reg(Hive::Hklm, "Claim")];
+    argus.post = vec![
+        reg(Hive::Hklm, "Machine"),
+        reg(Hive::Hkcu, "User"),
+        env.clone(),
+    ];
+    let p = plan(&cat, &sel(&["argus"]));
+    let deps = strings(&["install:argus"]);
+    let config = |actions| StepAction::Config {
+        item: "argus".into(),
+        actions,
+    };
+    for (id, process, actions) in [
+        (
+            "claim-hklm:argus",
+            Process::Worker,
+            vec![reg(Hive::Hklm, "Claim")],
+        ),
+        (
+            "post:argus",
+            Process::User,
+            vec![reg(Hive::Hkcu, "User"), env],
+        ),
+        (
+            "post-hklm:argus",
+            Process::Worker,
+            vec![reg(Hive::Hklm, "Machine")],
+        ),
+    ] {
+        let s = step(&p, id);
+        assert_eq!((s.phase, s.process), (8, process), "{id}");
+        assert_eq!(s.action, config(actions), "{id}");
+        assert_eq!(s.deps, deps, "{id}");
+    }
+    assert!(
+        p.steps.iter().all(|s| s.id != "claim:argus"),
+        "{:?}",
+        p.steps
+    );
+}
+
 fn subsets(items: &[String]) -> Vec<Vec<String>> {
     let mut out = vec![vec![]];
     for (i, a) in items.iter().enumerate() {
@@ -250,6 +315,64 @@ fn check_plan(plan: &Plan, picked: &BTreeSet<String>) {
     }
 }
 
+fn check_errors(errors: &[RuleError], picked: &BTreeSet<String>) {
+    assert!(!errors.is_empty(), "{picked:?}");
+    let has = |id: &String| picked.contains(id);
+    for e in errors {
+        let cause = match e {
+            RuleError::Exclusive { items, .. } | RuleError::Max { items, .. } => {
+                items.iter().all(has)
+            }
+            RuleError::Conflict { a, b } => has(a) || has(b),
+            RuleError::Unavailable { item, .. } => has(item),
+            RuleError::UnknownItem(_) | RuleError::BadAppx(_) => false,
+        };
+        assert!(cause, "{picked:?}: {e:?}");
+    }
+}
+
+fn check_selection(cat: &Catalog, env: &Env, picked: BTreeSet<String>) -> bool {
+    let mut s = Selection {
+        picked: picked.clone(),
+        ..Selection::default()
+    };
+    assert_eq!(availability(cat, &s, env).len(), cat.apps.len());
+    let first = resolve(cat, &s, env);
+    let resolved = match first {
+        Ok(Resolution::Questions(questions)) => {
+            s.answers = questions
+                .into_iter()
+                .map(|q| (q.role, q.default))
+                .collect::<BTreeMap<_, _>>();
+            let again = resolve(cat, &s, env);
+            assert_eq!(again, resolve(cat, &s, env), "{picked:?}");
+            again
+        }
+        other => other,
+    };
+    match resolved {
+        Ok(Resolution::Plan(p)) => {
+            check_plan(&p, &picked);
+            true
+        }
+        Ok(Resolution::Questions(q)) => panic!("{picked:?}: answered but still asks {q:?}"),
+        Err(errors) => {
+            check_errors(&errors, &picked);
+            false
+        }
+    }
+}
+
+fn role_subsets(cat: &Catalog, role: &str) -> Vec<Vec<String>> {
+    let members: Vec<String> = cat
+        .apps
+        .iter()
+        .filter(|a| a.roles.iter().any(|r| r == role))
+        .map(|a| a.id.clone())
+        .collect();
+    subsets(&members)
+}
+
 #[test]
 fn every_pair_of_roles_gives_one_owner_per_hotkey_and_a_stable_plan() {
     let cat = Catalog::embedded();
@@ -260,15 +383,7 @@ fn every_pair_of_roles_gives_one_owner_per_hotkey_and_a_stable_plan() {
     let per_role: Vec<Vec<Vec<String>>> = cat
         .roles
         .iter()
-        .map(|role| {
-            let members: Vec<String> = cat
-                .apps
-                .iter()
-                .filter(|a| a.roles.contains(&role.id))
-                .map(|a| a.id.clone())
-                .collect();
-            subsets(&members)
-        })
+        .map(|role| role_subsets(&cat, &role.id))
         .collect();
     let mut plans = 0;
     let mut checked = 0;
@@ -277,36 +392,9 @@ fn every_pair_of_roles_gives_one_owner_per_hotkey_and_a_stable_plan() {
             for a in &per_role[i] {
                 let others: &[Vec<String>] = if i == j { &[vec![]] } else { &per_role[j] };
                 for b in others {
-                    let picked: BTreeSet<String> = a.iter().chain(b).cloned().collect();
-                    let mut s = Selection {
-                        picked: picked.clone(),
-                        ..Selection::default()
-                    };
                     checked += 1;
-                    assert_eq!(availability(&cat, &s, &env), availability(&cat, &s, &env));
-                    let first = resolve(&cat, &s, &env);
-                    assert_eq!(first, resolve(&cat, &s, &env), "{picked:?}");
-                    let resolved = match first {
-                        Ok(Resolution::Questions(questions)) => {
-                            s.answers = questions
-                                .into_iter()
-                                .map(|q| (q.role, q.default))
-                                .collect::<BTreeMap<_, _>>();
-                            let again = resolve(&cat, &s, &env);
-                            assert_eq!(again, resolve(&cat, &s, &env), "{picked:?}");
-                            again
-                        }
-                        other => other,
-                    };
-                    match resolved {
-                        Ok(Resolution::Plan(p)) => {
-                            plans += 1;
-                            check_plan(&p, &picked);
-                        }
-                        Ok(Resolution::Questions(q)) => {
-                            panic!("{picked:?}: answered but still asks {q:?}")
-                        }
-                        Err(_) => {}
+                    if check_selection(&cat, &env, a.iter().chain(b).cloned().collect()) {
+                        plans += 1;
                     }
                 }
             }
@@ -314,4 +402,27 @@ fn every_pair_of_roles_gives_one_owner_per_hotkey_and_a_stable_plan() {
     }
     assert!(checked > 7_000, "{checked}");
     assert!(plans > checked / 4, "{plans} of {checked}");
+}
+
+#[test]
+fn interface_screenshot_and_explorer_cross_cleanly() {
+    let cat = Catalog::embedded();
+    let env = Env::default();
+    let [interface, screenshot, explorer] =
+        ["interface", "screenshot", "explorer"].map(|r| role_subsets(&cat, r));
+    let mut plans = 0;
+    let mut checked = 0;
+    for a in &interface {
+        for b in &screenshot {
+            for c in &explorer {
+                checked += 1;
+                let picked = a.iter().chain(b).chain(c).cloned().collect();
+                if check_selection(&cat, &env, picked) {
+                    plans += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(checked, 484);
+    assert!(plans > checked / 6, "{plans} of {checked}");
 }

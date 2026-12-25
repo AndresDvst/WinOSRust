@@ -230,12 +230,9 @@ pub(crate) fn build(sel: &Selection, selected: &[&App], owners: &[RoleOwner<'_>]
                 Action::Manual { text } => Some(text),
                 _ => None,
             }));
-            if actions.is_empty() {
-                continue;
-            }
             let mut deps: Vec<String> = installed(&a.id).into_iter().collect();
             extra.into_iter().for_each(|d| push_unique(&mut deps, d));
-            let process = if actions.iter().any(|x| {
+            let (machine, user): (Vec<Action>, Vec<Action>) = actions.into_iter().partition(|x| {
                 matches!(
                     x,
                     Action::Registry {
@@ -243,16 +240,20 @@ pub(crate) fn build(sel: &Selection, selected: &[&App], owners: &[RoleOwner<'_>]
                         ..
                     }
                 )
-            }) {
-                Process::Worker
-            } else {
-                Process::User
-            };
-            let action = StepAction::Config {
-                item: a.id.clone(),
-                actions,
-            };
-            steps.push(step(&format!("{kind}:{}", a.id), 8, process, action, deps));
+            });
+            for (id, process, actions) in [
+                (format!("{kind}:{}", a.id), Process::User, user),
+                (format!("{kind}-hklm:{}", a.id), Process::Worker, machine),
+            ] {
+                if actions.is_empty() {
+                    continue;
+                }
+                let action = StepAction::Config {
+                    item: a.id.clone(),
+                    actions,
+                };
+                steps.push(step(&id, 8, process, action, deps.clone()));
+            }
         }
     }
 
