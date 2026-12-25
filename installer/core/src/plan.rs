@@ -5,6 +5,7 @@ use crate::rules::{ItemId, Selection, TweakLevel, join};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Plan {
+    pub items: Vec<ItemId>,
     pub steps: Vec<Step>,
     pub hotkeys: Vec<HotkeyOwner>,
     pub assoc: Vec<(String, ItemId)>,
@@ -21,6 +22,16 @@ pub struct Step {
     pub deps: Vec<String>,
 }
 
+impl Step {
+    pub fn item(&self) -> Option<&str> {
+        match &self.action {
+            StepAction::Install(id) | StepAction::Uninstall(id) => Some(id),
+            StepAction::Config { item, .. } => Some(item),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Process {
     Worker,
@@ -35,6 +46,7 @@ pub enum StepAction {
     Drivers(Vec<String>),
     Scoop,
     Install(ItemId),
+    Uninstall(ItemId),
     Config { item: ItemId, actions: Vec<Action> },
     Assoc(Vec<(String, ItemId)>),
     Summary,
@@ -62,7 +74,7 @@ pub(crate) struct RoleOwner<'c> {
 
 const WARN_FLAGS: [Flag; 4] = [Flag::SinFirmar, Flag::Joven, Flag::Privacidad, Flag::DePago];
 
-fn is_assoc(key: &str) -> bool {
+pub(crate) fn is_assoc(key: &str) -> bool {
     key.starts_with('.') || matches!(key, "http" | "https" | "magnet" | "folders")
 }
 
@@ -86,7 +98,7 @@ fn key_label(key: &str) -> String {
     }
 }
 
-fn release_note(keys: &[String], loser: &App, owner: &App) -> String {
+pub(crate) fn release_note(keys: &[String], loser: &str, owner: &str) -> String {
     let labels: Vec<String> = keys.iter().map(|k| key_label(k)).collect();
     let (what, it) = if labels.len() > 1 {
         ("los atajos", "los")
@@ -96,12 +108,12 @@ fn release_note(keys: &[String], loser: &App, owner: &App) -> String {
     format!(
         "Desactiva {what} {} en {}: ahora {it} usa {}.",
         join(&labels),
-        loser.name,
-        owner.name
+        loser,
+        owner
     )
 }
 
-fn in_order(mut pending: Vec<Step>) -> Vec<Step> {
+pub(crate) fn in_order(mut pending: Vec<Step>) -> Vec<Step> {
     pending.sort_by_key(|s| s.phase);
     let mut out = Vec::with_capacity(pending.len());
     while let Some(phase) = pending.first().map(|s| s.phase) {
@@ -114,7 +126,13 @@ fn in_order(mut pending: Vec<Step>) -> Vec<Step> {
     out
 }
 
-fn step(id: &str, phase: u8, process: Process, action: StepAction, deps: Vec<String>) -> Step {
+pub(crate) fn step(
+    id: &str,
+    phase: u8,
+    process: Process,
+    action: StepAction,
+    deps: Vec<String>,
+) -> Step {
     Step {
         id: id.to_owned(),
         phase,
@@ -124,7 +142,7 @@ fn step(id: &str, phase: u8, process: Process, action: StepAction, deps: Vec<Str
     }
 }
 
-fn installable(a: &App) -> bool {
+pub(crate) fn installable(a: &App) -> bool {
     !matches!(
         a.source,
         None | Some(Source::Builtin {}) | Some(Source::Feature {})
@@ -168,6 +186,45 @@ fn install_deps(id: &str, by_id: &BTreeMap<&str, &App>, out: &mut Vec<String>) {
 fn push_unique(list: &mut Vec<String>, item: String) {
     if !list.contains(&item) {
         list.push(item);
+    }
+}
+
+pub(crate) fn config_steps(
+    kind: &str,
+    item: &str,
+    actions: Vec<Action>,
+    deps: &[String],
+    steps: &mut Vec<Step>,
+    manual: &mut Vec<String>,
+) {
+    let (texts, actions): (Vec<Action>, Vec<Action>) = actions
+        .into_iter()
+        .partition(|x| matches!(x, Action::Manual { .. }));
+    manual.extend(texts.into_iter().filter_map(|x| match x {
+        Action::Manual { text } => Some(text),
+        _ => None,
+    }));
+    let (machine, user): (Vec<Action>, Vec<Action>) = actions.into_iter().partition(|x| {
+        matches!(
+            x,
+            Action::Registry {
+                hive: Hive::Hklm,
+                ..
+            }
+        )
+    });
+    for (id, process, actions) in [
+        (format!("{kind}:{item}"), Process::User, user),
+        (format!("{kind}-hklm:{item}"), Process::Worker, machine),
+    ] {
+        if actions.is_empty() {
+            continue;
+        }
+        let action = StepAction::Config {
+            item: item.to_owned(),
+            actions,
+        };
+        steps.push(step(&id, 8, process, action, deps.to_vec()));
     }
 }
 
@@ -271,37 +328,9 @@ pub(crate) fn build(sel: &Selection, selected: &[&App], owners: &[RoleOwner<'_>]
             ("post", post, post_deps),
         ];
         for (kind, actions, extra) in kinds {
-            let (texts, actions): (Vec<Action>, Vec<Action>) = actions
-                .into_iter()
-                .partition(|x| matches!(x, Action::Manual { .. }));
-            manual.extend(texts.into_iter().filter_map(|x| match x {
-                Action::Manual { text } => Some(text),
-                _ => None,
-            }));
             let mut deps: Vec<String> = installed(&a.id).into_iter().collect();
             extra.into_iter().for_each(|d| push_unique(&mut deps, d));
-            let (machine, user): (Vec<Action>, Vec<Action>) = actions.into_iter().partition(|x| {
-                matches!(
-                    x,
-                    Action::Registry {
-                        hive: Hive::Hklm,
-                        ..
-                    }
-                )
-            });
-            for (id, process, actions) in [
-                (format!("{kind}:{}", a.id), Process::User, user),
-                (format!("{kind}-hklm:{}", a.id), Process::Worker, machine),
-            ] {
-                if actions.is_empty() {
-                    continue;
-                }
-                let action = StepAction::Config {
-                    item: a.id.clone(),
-                    actions,
-                };
-                steps.push(step(&id, 8, process, action, deps.clone()));
-            }
+            config_steps(kind, &a.id, actions, &deps, &mut steps, &mut manual);
         }
     }
 
@@ -318,7 +347,7 @@ pub(crate) fn build(sel: &Selection, selected: &[&App], owners: &[RoleOwner<'_>]
             .collect();
         if !keys.is_empty() {
             for loser in o.others.iter().filter(|x| x.release.is_empty()) {
-                manual.push(release_note(&keys, loser, o.owner));
+                manual.push(release_note(&keys, &loser.name, &o.owner.name));
             }
         }
         for key in &o.role.owns {
@@ -368,6 +397,7 @@ pub(crate) fn build(sel: &Selection, selected: &[&App], owners: &[RoleOwner<'_>]
         .collect();
 
     Plan {
+        items: selected.iter().map(|a| a.id.clone()).collect(),
         steps,
         hotkeys,
         assoc,

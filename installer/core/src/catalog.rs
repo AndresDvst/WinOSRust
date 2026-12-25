@@ -221,6 +221,21 @@ pub enum WinrustComponent {
     Wintools,
 }
 
+impl WinrustComponent {
+    pub fn id(self) -> &'static str {
+        match self {
+            WinrustComponent::Topbar => "topbar",
+            WinrustComponent::RustExplorer => "rust-explorer",
+            WinrustComponent::RustExplorerApp => "rust-explorer-app",
+            WinrustComponent::RustSearch => "rust-search",
+            WinrustComponent::RtaskmgrWin32 => "rtaskmgr-win32",
+            WinrustComponent::Wiztree => "wiztree",
+            WinrustComponent::RustSettings => "rust-settings",
+            WinrustComponent::Wintools => "wintools",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Format {

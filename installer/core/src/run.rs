@@ -1,0 +1,149 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::plan::{Plan, Process, Step};
+use crate::rules::ItemId;
+use crate::state::UndoEntry;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StepStatus {
+    Started,
+    Ok,
+    AlreadyDone,
+    Failed,
+    Skipped,
+    RebootNeeded,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Event {
+    pub t: u64,
+    pub boot: String,
+    pub step: String,
+    pub status: StepStatus,
+    pub code: Option<i64>,
+    #[serde(default)]
+    pub ms: u64,
+    #[serde(default)]
+    pub tail: Vec<String>,
+    #[serde(default)]
+    pub undo: Vec<UndoEntry>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Log {
+    last: BTreeMap<String, (StepStatus, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Next {
+    Run(String),
+    Skip { step: String, because: String },
+    Wait,
+    NeedReboot,
+    Done,
+}
+
+impl StepStatus {
+    fn finished(self) -> bool {
+        self != StepStatus::Started
+    }
+
+    pub(crate) fn succeeded(self) -> bool {
+        matches!(
+            self,
+            StepStatus::Ok | StepStatus::AlreadyDone | StepStatus::RebootNeeded
+        )
+    }
+}
+
+impl Log {
+    pub fn from_events<'e, I: IntoIterator<Item = &'e Event>>(events: I) -> Log {
+        let mut last = BTreeMap::new();
+        for e in events {
+            last.insert(e.step.clone(), (e.status, e.boot.clone()));
+        }
+        Log { last }
+    }
+
+    pub fn status(&self, step: &str) -> Option<StepStatus> {
+        self.last.get(step).map(|(status, _)| *status)
+    }
+
+    fn finished(&self, step: &str) -> bool {
+        self.status(step).is_some_and(StepStatus::finished)
+    }
+
+    pub fn progress(&self, plan: &Plan) -> (usize, usize) {
+        let done = plan.steps.iter().filter(|s| self.finished(&s.id)).count();
+        (done, plan.steps.len())
+    }
+
+    pub fn retry(&mut self, plan: &Plan, items: &[ItemId]) {
+        for s in &plan.steps {
+            let status = self.status(&s.id);
+            let again = s.phase == 9
+                || status == Some(StepStatus::Skipped)
+                || (status == Some(StepStatus::Failed)
+                    && s.item().is_some_and(|i| items.iter().any(|x| x == i)));
+            if again {
+                self.last.remove(&s.id);
+            }
+        }
+    }
+
+    fn reboot_pending(&self, boot_id: &str) -> bool {
+        self.last
+            .values()
+            .any(|(status, boot)| *status == StepStatus::RebootNeeded && boot == boot_id)
+    }
+}
+
+pub fn next_action(plan: &Plan, log: &Log, me: Process, boot_id: &str) -> Next {
+    let reboot = log.reboot_pending(boot_id);
+    let held = |s: &Step| reboot && (7..=8).contains(&s.phase);
+    let by_id: BTreeMap<&str, &Step> = plan.steps.iter().map(|s| (s.id.as_str(), s)).collect();
+    let mut wait = false;
+    let mut pending = false;
+    for s in plan.steps.iter().filter(|s| s.process == me) {
+        if log.finished(&s.id) {
+            continue;
+        }
+        pending = true;
+        let deps: Vec<&Step> = if s.phase == 9 {
+            plan.steps.iter().filter(|o| o.phase < 9).collect()
+        } else {
+            s.deps
+                .iter()
+                .filter_map(|d| by_id.get(d.as_str()).copied())
+                .collect()
+        };
+        if s.phase < 9
+            && let Some(bad) = deps.iter().find(|d| {
+                log.status(&d.id)
+                    .is_some_and(|st| st.finished() && !st.succeeded())
+            })
+        {
+            return Next::Skip {
+                step: s.id.clone(),
+                because: bad.id.clone(),
+            };
+        }
+        let open: Vec<&&Step> = deps.iter().filter(|d| !log.finished(&d.id)).collect();
+        if open.is_empty() {
+            if held(s) {
+                continue;
+            }
+            return Next::Run(s.id.clone());
+        }
+        wait |= open.iter().any(|d| d.process != me && !held(d));
+    }
+    match (pending, wait) {
+        (false, _) => Next::Done,
+        (true, true) => Next::Wait,
+        (true, false) => Next::NeedReboot,
+    }
+}

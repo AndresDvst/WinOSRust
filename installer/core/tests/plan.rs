@@ -422,7 +422,9 @@ fn check_errors(errors: &[RuleError], picked: &BTreeSet<String>) {
             }
             RuleError::Conflict { a, b } => has(a) || has(b),
             RuleError::Unavailable { item, .. } => has(item),
-            RuleError::UnknownItem(_) | RuleError::BadAppx(_) => false,
+            RuleError::UnknownItem(_) | RuleError::BadAppx(_) | RuleError::UnknownTheme { .. } => {
+                false
+            }
         };
         assert!(cause, "{picked:?}: {e:?}");
     }

@@ -10,7 +10,7 @@ const INTERFACE: &str = "interface";
 
 pub type ItemId = String;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TweakLevel {
     Basico,
@@ -18,9 +18,24 @@ pub enum TweakLevel {
     Extremo,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Prompt {
+    Omp(String),
+    Starship(String),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Themes {
+    pub prompt: Option<Prompt>,
+    pub fastfetch: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
+    pub catalog_version: Option<String>,
     #[serde(default)]
     pub picked: BTreeSet<ItemId>,
     #[serde(default)]
@@ -30,6 +45,10 @@ pub struct Selection {
     pub drivers: Vec<String>,
     #[serde(default)]
     pub appx_remove: BTreeSet<String>,
+    #[serde(default)]
+    pub themes: Themes,
+    #[serde(default)]
+    pub retry: Vec<ItemId>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -79,6 +98,10 @@ pub enum RuleError {
         b: ItemId,
     },
     BadAppx(String),
+    UnknownTheme {
+        list: String,
+        id: String,
+    },
 }
 
 impl RuleError {
@@ -112,6 +135,7 @@ impl RuleError {
                 format!("{} no se puede con {}.", name(cat, a), name(cat, b))
             }
             RuleError::BadAppx(appx) => format!("«{appx}» no es un nombre de paquete válido."),
+            RuleError::UnknownTheme { id, .. } => format!("No se reconoce el tema «{id}»."),
         }
     }
 }
@@ -131,6 +155,7 @@ impl fmt::Display for RuleError {
             }
             RuleError::Conflict { a, b } => write!(f, "{a} conflicts with {b}"),
             RuleError::BadAppx(appx) => write!(f, "{appx:?} is not a plain package name"),
+            RuleError::UnknownTheme { list, id } => write!(f, "unknown {list} theme {id:?}"),
         }
     }
 }
@@ -340,11 +365,33 @@ struct Eval<'c> {
     errors: Vec<RuleError>,
 }
 
+fn unknown_themes(cat: &Catalog, themes: &Themes) -> Vec<RuleError> {
+    let prompt = match &themes.prompt {
+        Some(Prompt::Omp(id)) => Some(("omp", &cat.themes.omp, id)),
+        Some(Prompt::Starship(id)) => Some(("starship", &cat.themes.starship, id)),
+        None => None,
+    };
+    let fastfetch = themes
+        .fastfetch
+        .as_ref()
+        .map(|id| ("fastfetch", &cat.themes.fastfetch, id));
+    prompt
+        .into_iter()
+        .chain(fastfetch)
+        .filter(|(_, list, id)| !list.iter().any(|t| &t.id == *id))
+        .map(|(list, _, id)| RuleError::UnknownTheme {
+            list: list.to_owned(),
+            id: id.clone(),
+        })
+        .collect()
+}
+
 fn evaluate<'c>(cat: &'c Catalog, sel: &Selection, env: &'c Env) -> Eval<'c> {
     let by_id: BTreeMap<&str, &App> = cat.apps.iter().map(|a| (a.id.as_str(), a)).collect();
     let mut errors: Vec<RuleError> = sel
         .picked
         .iter()
+        .chain(&sel.retry)
         .filter(|id| !by_id.contains_key(id.as_str()))
         .map(|id| RuleError::UnknownItem(id.clone()))
         .chain(
@@ -353,6 +400,7 @@ fn evaluate<'c>(cat: &'c Catalog, sel: &Selection, env: &'c Env) -> Eval<'c> {
                 .filter(|n| !is_package_name(n))
                 .map(|n| RuleError::BadAppx(n.clone())),
         )
+        .chain(unknown_themes(cat, &sel.themes))
         .collect();
     let picked = |a: &App| sel.picked.contains(&a.id);
 

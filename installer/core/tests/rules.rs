@@ -837,3 +837,69 @@ fn torrent_links_are_associations_applied_by_the_worker() {
     let assoc = p.steps.iter().find(|s| s.id == "assoc").expect("assoc");
     assert_eq!(assoc.process, Process::Worker);
 }
+
+const PROFILE: &str = r#"
+catalog_version = "0.1.0"
+picked = ["starship"]
+retry = ["argus"]
+tweak_level = "medio"
+
+[themes]
+prompt = { starship = "tokyo-night" }
+fastfetch = "examples/13"
+"#;
+
+#[test]
+fn an_exported_profile_loads() {
+    use winosrust_core::rules::{Prompt, Themes};
+    let s: Selection = toml::from_str(PROFILE).expect("profile");
+    assert_eq!(s.catalog_version.as_deref(), Some("0.1.0"));
+    assert_eq!(s.retry, ids(&["argus"]));
+    assert_eq!(
+        s.themes,
+        Themes {
+            prompt: Some(Prompt::Starship("tokyo-night".into())),
+            fastfetch: Some("examples/13".into()),
+        }
+    );
+    assert!(toml::from_str::<Selection>(&PROFILE.replace("fastfetch =", "fastfech =")).is_err());
+    assert!(matches!(
+        resolve(&Catalog::embedded(), &s, &Env::default()),
+        Ok(Resolution::Plan(_))
+    ));
+}
+
+#[test]
+fn theme_ids_and_retry_items_come_from_the_catalogue() {
+    use winosrust_core::rules::Prompt;
+    let cat = Catalog::embedded();
+    let mut s = sel(&["oh-my-posh"]);
+    s.themes.prompt = Some(Prompt::Omp("tokyo-night".into()));
+    s.themes.fastfetch = Some("examples/99".into());
+    s.retry = ids(&["no-such-app"]);
+    assert_eq!(
+        errors(&cat, &s),
+        vec![
+            RuleError::UnknownItem("no-such-app".into()),
+            RuleError::UnknownTheme {
+                list: "omp".into(),
+                id: "tokyo-night".into()
+            },
+            RuleError::UnknownTheme {
+                list: "fastfetch".into(),
+                id: "examples/99".into()
+            },
+        ]
+    );
+    assert_eq!(
+        errors(&cat, &s)[1].text(&cat),
+        "No se reconoce el tema «tokyo-night»."
+    );
+    s.themes.prompt = Some(Prompt::Omp("pure".into()));
+    s.themes.fastfetch = Some("examples/13".into());
+    s.retry = ids(&["oh-my-posh"]);
+    assert!(matches!(
+        resolve(&cat, &s, &Env::default()),
+        Ok(Resolution::Plan(_))
+    ));
+}

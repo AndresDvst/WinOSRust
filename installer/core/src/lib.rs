@@ -1,5 +1,11 @@
+pub mod args;
 pub mod catalog;
+pub mod cli;
+pub mod diff;
 pub mod hw;
 pub mod plan;
 pub mod rules;
+pub mod run;
+pub mod state;
 pub mod text;
+pub mod winget_codes;
