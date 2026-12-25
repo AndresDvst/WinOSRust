@@ -1,0 +1,226 @@
+import { Theme } from "../theme.slint";
+import { Wizard, Level } from "../wizard.slint";
+import { Icon, Icons } from "../components/icons.slint";
+import { Button, ButtonKind, ButtonSize } from "../components/button.slint";
+import { Foot } from "../components/foot.slint";
+import { InfoBar, InfoKind } from "../components/infobar.slint";
+import { LevelCard } from "../components/level-card.slint";
+import { Expander, BulletColumns } from "../components/expander.slint";
+import { Checkbox } from "../components/checkbox.slint";
+import { Page, Content } from "../components/page.slint";
+
+component Levels inherits Rectangle {
+    property <bool> keyboard-focus: true;
+    property <int> last: Wizard.levels.length - 1;
+
+    forward-focus: fs;
+
+    accessible-role: radio-group;
+    accessible-label: @tr("Nivel de ajustes");
+    accessible-value: Wizard.levels[Wizard.level].name;
+
+    fs := FocusScope {
+        focus-gained(reason) => {
+            root.keyboard-focus = reason != FocusReason.pointer-click;
+        }
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow || event.text == Key.UpArrow) && Wizard.level > 0 {
+                Wizard.level -= 1;
+                return accept;
+            }
+            if (event.text == Key.RightArrow || event.text == Key.DownArrow) && Wizard.level < root.last {
+                Wizard.level += 1;
+                return accept;
+            }
+            return reject;
+        }
+
+        HorizontalLayout {
+            spacing: 10px;
+            for level[i] in Wizard.levels: LevelCard {
+                horizontal-stretch: 1;
+                preferred-width: 100px;
+                name: level.name;
+                count: @tr("{n} ajuste" | "{n} ajustes" % level.count);
+                bars: i;
+                blurb: level.blurb;
+                checked: i == Wizard.level;
+                focused: i == Wizard.level && fs.has-focus && root.keyboard-focus;
+                select => {
+                    Wizard.level = i;
+                    fs.focus();
+                }
+            }
+        }
+    }
+}
+
+component AppxBlock inherits VerticalLayout {
+    property <int> total: Wizard.appx.length;
+    property <bool> all: total > 0 && Wizard.appx-checked == total;
+    property <length> line: 48px;
+    spacing: 10px;
+
+    Text {
+        text: @tr("Apps preinstaladas de Windows");
+        font-size: 16px;
+        font-weight: 600;
+        color: Theme.text;
+    }
+    Rectangle {
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.stroke;
+        background: Theme.card;
+        VerticalLayout {
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 10px;
+                padding-top: 4px;
+                padding-bottom: 4px;
+                spacing: 12px;
+                Checkbox {
+                    horizontal-stretch: 1;
+                    text: @tr("Quitar las apps preinstaladas");
+                    detail: @tr("Noticias, Clima, juegos y otras que trae Windows.");
+                    strong: true;
+                    checked: root.all;
+                    partial: Wizard.appx-checked > 0;
+                    accessible-value: @tr("{} de {} marcadas", Wizard.appx-checked, root.total);
+                    toggled => {
+                        Wizard.appx-set-all(!root.all);
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: Wizard.appx-expanded ? @tr("Ocultar la lista") : @tr("Ver la lista ({})", root.total);
+                        kind: ButtonKind.subtle;
+                        size: ButtonSize.small;
+                        clicked => {
+                            Wizard.appx-expanded = !Wizard.appx-expanded;
+                        }
+                    }
+                }
+            }
+            if Wizard.appx-expanded: Rectangle {
+                height: Math.ceil(root.total / 2) * root.line + 44px;
+                accessible-role: list;
+                accessible-label: @tr("Apps preinstaladas de Windows");
+                Rectangle {
+                    y: 0;
+                    height: 1px;
+                    background: Theme.stroke;
+                }
+                Text {
+                    x: 14px;
+                    y: 12px;
+                    width: parent.width - 28px;
+                    text: @tr("Desmarca las que quieras conservar. Se pueden volver a instalar desde la Microsoft Store.");
+                    font-size: 12px;
+                    color: Theme.text2;
+                }
+                for app[i] in Wizard.appx: Checkbox {
+                    x: 14px + Math.mod(i, 2) * ((parent.width - 56px) / 2 + 28px);
+                    y: 36px + Math.floor(i / 2) * root.line;
+                    width: (parent.width - 56px) / 2;
+                    height: root.line;
+                    text: app.name;
+                    detail: app.package;
+                    checked: app.checked;
+                    toggled => {
+                        Wizard.appx-toggled(i);
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component Tweaks inherits Rectangle {
+    init => {
+        levels.focus();
+    }
+
+    Page {
+        step: 3;
+        icon: Icons.tune;
+        title: @tr("Nivel de ajustes");
+        subtitle: @tr("Telemetría y optimización. Se aplican una vez, con un punto de restauración antes.");
+        about => {
+            Wizard.about();
+        }
+        primary => {
+            Wizard.next();
+        }
+
+        Content {
+            scroll <=> Wizard.scroll;
+            VerticalLayout {
+                padding-left: 32px;
+                padding-right: 32px;
+                padding-top: 18px;
+                padding-bottom: 28px;
+                alignment: start;
+                levels := Levels { }
+                for level[i] in Wizard.levels: VerticalLayout {
+                    if i > 0: VerticalLayout {
+                        padding-top: 8px;
+                        Expander {
+                            title: level.name;
+                            meta: i == 1 ? @tr("{n} ajuste" | "{n} ajustes" % level.count) : @tr("{} + {} ajustes", Wizard.levels[i - 1].name, level.count - Wizard.levels[i - 1].count);
+                            expanded: i == Wizard.level;
+                            BulletColumns {
+                                items: level.items;
+                                notes: level.notes;
+                            }
+                        }
+                    }
+                }
+                Rectangle { height: 20px; }
+                AppxBlock { }
+                Rectangle { height: 12px; }
+                InfoBar {
+                    kind: InfoKind.ok;
+                    icon: Icons.shield;
+                    lead: @tr("Nunca se tocan:");
+                    text: @tr("Microsoft Defender, Windows Update (tampoco los drivers que trae) y Edge con WebView2. Los ajustes se pueden deshacer desde el Resumen, salvo los marcados.");
+                }
+                HorizontalLayout {
+                    padding-top: 8px;
+                    padding-left: 2px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            commands: Icons.info;
+                            color: Theme.text2;
+                        }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: @tr("Ajustes de WinUtil (Chris Titus Tech, licencia MIT), copia fija comprobada por hash.");
+                        font-size: 13px;
+                        color: Theme.text2;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+        Foot {
+            Button {
+                text: @tr("Atrás");
+                clicked => {
+                    Wizard.back();
+                }
+            }
+            Button {
+                text: @tr("Siguiente");
+                kind: ButtonKind.primary;
+                clicked => {
+                    Wizard.next();
+                }
+            }
+        }
+    }
+}

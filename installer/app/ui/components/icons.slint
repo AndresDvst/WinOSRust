@@ -1,0 +1,83 @@
+import { Theme, Status } from "../theme.slint";
+
+export global Icons {
+    out property <string> circle: "M1.5 8a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0 -13 0z";
+    out property <string> ok: circle + "M5 8.3l2 2 4-4.3";
+    out property <string> warn: "M8 1.8l6.5 12H1.5zM8 6.3v3.4M8 11.7v.1";
+    out property <string> fail: circle + "M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8";
+    out property <string> skip: circle + "M5 8h6";
+    out property <string> reboot: "M13.2 8.5A5.2 5.2 0 1 1 11.6 4M12.4 1.6v3h-3";
+    out property <string> run-arc: "M8 1.5A6.5 6.5 0 0 1 14.5 8";
+    out property <string> lock: "M4.5 7h7a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1 -1.5 1.5h-7a1.5 1.5 0 0 1 -1.5 -1.5v-4a1.5 1.5 0 0 1 1.5 -1.5zM5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7";
+    out property <string> info: circle + "M8 7.3v4M8 4.8v.1";
+    out property <string> shield: "M8 1.5l5.5 2v4.2c0 3.3-2.4 5.7-5.5 6.8-3.1-1.1-5.5-3.5-5.5-6.8V3.5zM5.6 8.2l1.7 1.7 3.2-3.4";
+    out property <string> tune: "M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6M8.5 4.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0zM4.5 11.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0z";
+    out property <string> win: "M3 2.5h10a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1 -1.5 1.5h-10a1.5 1.5 0 0 1 -1.5 -1.5v-8a1.5 1.5 0 0 1 1.5 -1.5zM1.5 5.5h13";
+    out property <string> check: "M4.2 8.4l2.6 2.6 5-5.4";
+    out property <string> dash: "M4.5 8h7";
+    out property <string> disclosure-closed: "M5 3.5l6 4.5-6 4.5z";
+    out property <string> disclosure-open: "M3.5 5h9l-4.5 6z";
+}
+
+export component Icon inherits Path {
+    in property <length> size: 16px;
+    in property <float> weight: 1.5;
+    in property <color> color: Theme.text;
+    width: size;
+    height: size;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    stroke: color;
+    stroke-width: weight * size / 16;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    fill: transparent;
+    accessible-role: none;
+}
+
+export component StatusIcon inherits Rectangle {
+    in property <Status> status;
+    in property <length> size: 16px;
+    in property <color> tint: Theme.status-color(status);
+    width: size;
+    height: size;
+    accessible-role: none;
+
+    if status == Status.ok: Icon { commands: Icons.ok; size: root.size; color: root.tint; }
+    if status == Status.warn: Icon { commands: Icons.warn; size: root.size; color: root.tint; }
+    if status == Status.fail: Icon { commands: Icons.fail; size: root.size; color: root.tint; }
+    if status == Status.skip: Icon { commands: Icons.skip; size: root.size; color: root.tint; }
+    if status == Status.reboot: Icon { commands: Icons.reboot; size: root.size; color: root.tint; }
+    if status == Status.pend: Icon {
+        commands: Icons.circle;
+        size: root.size;
+        color: root.tint;
+        stroke-dash-array: [2px, 2.2px];
+    }
+    if status == Status.run: Rectangle {
+        Icon { commands: Icons.circle; size: root.size; color: root.tint.with-alpha(0.3); }
+        Icon { commands: Icons.run-arc; size: root.size; color: root.tint; }
+    }
+}
+
+export component Logo inherits Rectangle {
+    in property <length> size: 24px;
+    width: size;
+    height: size;
+    border-radius: size / 4;
+    background: Theme.logo-fill;
+    accessible-role: none;
+
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M5.5 7.5l2.6 9 3.9-6.6 3.9 6.6 2.6-9";
+        stroke: white;
+        stroke-width: 2.2 * root.size / 24;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        fill: transparent;
+    }
+}

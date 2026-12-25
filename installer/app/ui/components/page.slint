@@ -1,0 +1,77 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Rail } from "rail.slint";
+import { Band } from "band.slint";
+
+export component Page inherits Rectangle {
+    in property <int> step;
+    in property <string> icon;
+    in property <string> title;
+    in property <string> subtitle;
+    callback about();
+    callback primary();
+
+    HorizontalLayout {
+        Rail {
+            current: root.step;
+            about => {
+                root.about();
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            Rectangle {
+                x: 0;
+                y: 0;
+                width: parent.width + 12px;
+                height: parent.height + 12px;
+                background: Theme.layer;
+                border-width: 1px;
+                border-color: Theme.stroke;
+                border-top-left-radius: 8px;
+            }
+            keys := FocusScope {
+                focus-on-click: false;
+                focus-on-tab-navigation: false;
+                key-pressed(event) => {
+                    if event.text == Key.Return {
+                        root.primary();
+                        return accept;
+                    }
+                    return reject;
+                }
+                VerticalLayout {
+                    padding-top: 1px;
+                    padding-left: 1px;
+                    Band {
+                        step: root.step;
+                        icon: root.icon;
+                        title: root.title;
+                        subtitle: root.subtitle;
+                    }
+                    @children
+                }
+            }
+        }
+    }
+}
+
+export component Content inherits ScrollView {
+    in-out property <length> scroll <=> self.content-y;
+    vertical-stretch: 1;
+    accessible-role: none;
+
+    function clamp-scroll() {
+        let lowest = Math.min(0px, self.visible-height - self.content-height);
+        if self.content-y < lowest || self.content-y > 0px {
+            self.content-y = Math.max(lowest, Math.min(0px, self.content-y));
+        }
+    }
+
+    changed content-y => {
+        clamp-scroll();
+    }
+    changed content-height => {
+        clamp-scroll();
+    }
+}

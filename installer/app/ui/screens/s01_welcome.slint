@@ -1,0 +1,342 @@
+import { ComboBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Wizard } from "../wizard.slint";
+import { Icons, Logo } from "../components/icons.slint";
+import { Button, ButtonKind, ButtonSize } from "../components/button.slint";
+import { Foot } from "../components/foot.slint";
+
+component Art inherits Rectangle {
+    width: 380px;
+    height: 340px;
+    accessible-role: none;
+
+    Rectangle {
+        x: 130px;
+        y: 30px;
+        width: 240px;
+        height: 240px;
+        border-radius: 120px;
+        background: #d9622b.with-alpha(0.12);
+    }
+    Path {
+        x: 0;
+        y: 0;
+        width: 380px;
+        height: 340px;
+        viewbox-width: 380;
+        viewbox-height: 340;
+        commands: "M166 150a84 84 0 1 0 168 0a84 84 0 1 0 -168 0z";
+        stroke: #b7410e.with-alpha(0.5);
+        stroke-width: 2px;
+        stroke-dash-array: [6px, 10px];
+        fill: transparent;
+    }
+    Rectangle {
+        x: 40px;
+        y: 70px;
+        width: 230px;
+        height: 170px;
+        border-radius: 16px;
+        background: @linear-gradient(135deg, #ffffff.with-alpha(0.9) 0%, #ffffff.with-alpha(0.55) 100%);
+        border-width: 1px;
+        border-color: #1d1a18.with-alpha(0.18);
+        Rectangle {
+            y: 34px;
+            height: 1px;
+            background: #1d1a18.with-alpha(0.14);
+        }
+        for o[i] in [0.25, 0.18, 0.12]: Rectangle {
+            x: 16px + i * 14px;
+            y: 13px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: #1d1a18.with-alpha(o);
+        }
+        Rectangle {
+            x: 22px;
+            y: 54px;
+            width: 84px;
+            height: 12px;
+            border-radius: 6px;
+            background: #1d1a18.with-alpha(0.14);
+        }
+        Rectangle {
+            x: 22px;
+            y: 76px;
+            width: 140px;
+            height: 10px;
+            border-radius: 5px;
+            background: #1d1a18.with-alpha(0.08);
+        }
+        Rectangle {
+            x: 22px;
+            y: 94px;
+            width: 116px;
+            height: 10px;
+            border-radius: 5px;
+            background: #1d1a18.with-alpha(0.08);
+        }
+        Rectangle {
+            x: 22px;
+            y: 122px;
+            width: 64px;
+            height: 24px;
+            border-radius: 8px;
+            background: #b7410e;
+        }
+    }
+    Rectangle {
+        x: 214px;
+        y: 134px;
+        width: 124px;
+        height: 124px;
+        border-radius: 62px;
+        background: Theme.logo-fill;
+        Path {
+            width: 124px;
+            height: 124px;
+            viewbox-x: -62;
+            viewbox-y: -62;
+            viewbox-width: 124;
+            viewbox-height: 124;
+            commands: "M-22 0a22 22 0 1 0 44 0a22 22 0 1 0 -44 0zM0 -44v10M0 34v10M-44 0h10M34 0h10M-31 -31l7 7M24 24l7 7M-31 31l7 -7M24 -24l7 -7";
+            stroke: white;
+            stroke-width: 7px;
+            stroke-line-cap: round;
+            fill: transparent;
+        }
+    }
+    Rectangle {
+        x: 196px;
+        y: 54px;
+        width: 54px;
+        height: 54px;
+        border-radius: 14px;
+        background: #1d1a18;
+        Path {
+            width: 54px;
+            height: 54px;
+            viewbox-x: 196;
+            viewbox-y: 54;
+            viewbox-width: 54;
+            viewbox-height: 54;
+            commands: "M208 70l5 18 7.5-12.5 7.5 12.5 5-18";
+            stroke: #ff9a66;
+            stroke-width: 4px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            fill: transparent;
+        }
+    }
+}
+
+component Explain inherits GridLayout {
+    spacing-horizontal: 10px;
+    spacing-vertical: 2px;
+    accessible-role: list;
+    Row {
+        Text {
+            text: @tr("Ahora no");
+            font-size: 12px;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        Text {
+            text: @tr("Se cierra y vuelve a abrirse en el próximo inicio de sesión.");
+            font-size: 12px;
+            color: Theme.text2;
+            wrap: word-wrap;
+        }
+    }
+    Row {
+        Text {
+            text: @tr("No volver a mostrar");
+            font-size: 12px;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        VerticalLayout {
+            Text {
+                text: @tr("Se quita del inicio. Puedes abrirlo desde");
+                font-size: 12px;
+                color: Theme.text2;
+                wrap: word-wrap;
+            }
+            Text {
+                text: "C:\\Program Files\\WinOSRust.";
+                font-family: Theme.mono;
+                font-size: 12px;
+                color: Theme.text2;
+            }
+        }
+    }
+}
+
+export component Welcome inherits Rectangle {
+    init => {
+        use-button.focus();
+    }
+
+    Rectangle {
+        background: Theme.layer;
+    }
+
+    Rectangle {
+        background: @radial-gradient(ellipse 700px 571px at 850px 254px, #d9622b.with-alpha(0.20) 0%, transparent 70%);
+    }
+
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if event.text == Key.Return {
+                Wizard.next();
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            HorizontalLayout {
+                vertical-stretch: 1;
+                padding-top: 24px;
+                padding-bottom: 24px;
+                padding-left: 56px;
+                padding-right: 48px;
+                spacing: 24px;
+                VerticalLayout {
+                    width: 458px;
+                    alignment: center;
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        Logo { size: 28px; }
+                        Text {
+                            text: "WINOSRUST";
+                            font-size: 12px;
+                            font-weight: 600;
+                            letter-spacing: 0.96px;
+                            color: Theme.accent;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle { height: 14px; }
+                    Text {
+                        text: @tr("Tu Windows,");
+                        font-family: Theme.display;
+                        font-size: 40px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        accessible-role: none;
+                    }
+                    Text {
+                        text: @tr("más ligero.");
+                        font-family: Theme.display;
+                        font-size: 40px;
+                        font-weight: 700;
+                        color: Theme.rust-bar;
+                        accessible-role: none;
+                    }
+                    Rectangle {
+                        height: 10px;
+                        accessible-role: AccessibleRole.text;
+                        accessible-label: @tr("Tu Windows, más ligero.");
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Text {
+                            max-width: 440px;
+                            text: @tr("Cambia programas de Windows por alternativas más ligeras, ajusta la telemetría y pon los drivers al día. Todo es opcional: no se instala nada hasta que lo confirmes.");
+                            font-size: 15px;
+                            color: Theme.text2;
+                            wrap: word-wrap;
+                        }
+                    }
+                    Rectangle { height: 20px; }
+                    HorizontalLayout {
+                        alignment: start;
+                        VerticalLayout {
+                            width: 260px;
+                            spacing: 6px;
+                            Text {
+                                text: @tr("Idioma");
+                                font-weight: 600;
+                                color: Theme.text;
+                            }
+                            ComboBox {
+                                model: [@tr("Español")];
+                                current-index: 0;
+                                accessible-label: @tr("Idioma");
+                            }
+                        }
+                    }
+                    Rectangle { height: 18px; }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        use-button := Button {
+                            text: @tr("Usar");
+                            kind: ButtonKind.primary;
+                            size: ButtonSize.big;
+                            clicked => {
+                                Wizard.next();
+                            }
+                        }
+                        if Wizard.startup: Button {
+                            text: @tr("Ahora no");
+                            size: ButtonSize.big;
+                            clicked => {
+                                Wizard.quit();
+                            }
+                        }
+                        if Wizard.startup: VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: @tr("No volver a mostrar");
+                                kind: ButtonKind.subtle;
+                                clicked => {
+                                    Wizard.quit();
+                                }
+                            }
+                        }
+                        if !Wizard.startup: VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: @tr("Salir");
+                                kind: ButtonKind.subtle;
+                                clicked => {
+                                    Wizard.quit();
+                                }
+                            }
+                        }
+                    }
+                    if Wizard.startup: VerticalLayout {
+                        padding-top: 14px;
+                        Explain { }
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    HorizontalLayout {
+                        alignment: center;
+                        Art { }
+                    }
+                }
+            }
+            Foot {
+                note-icon: Icons.info;
+                note: @tr("WinOSRust no es un proyecto de Microsoft ni está afiliado a Microsoft.");
+                Button {
+                    text: @tr("Acerca de y licencias");
+                    kind: ButtonKind.subtle;
+                    size: ButtonSize.small;
+                    clicked => {
+                        Wizard.about();
+                    }
+                }
+            }
+        }
+    }
+}

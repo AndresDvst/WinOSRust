@@ -1,0 +1,135 @@
+import { Theme } from "../theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { FocusRing } from "focus-ring.slint";
+import { Chip, ChipKind } from "chip.slint";
+
+export component Expander inherits Rectangle {
+    in property <string> title;
+    in property <string> meta;
+    in-out property <bool> expanded;
+    property <bool> keyboard-focus: true;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    background: Theme.card;
+
+    VerticalLayout {
+        header := Rectangle {
+            height: 42px;
+            accessible-role: button;
+            accessible-label: root.title + ", " + root.meta;
+            accessible-expandable: true;
+            accessible-expanded: root.expanded;
+            accessible-action-default => {
+                root.expanded = !root.expanded;
+            }
+            accessible-action-expand => {
+                root.expanded = !root.expanded;
+            }
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 6px;
+                VerticalLayout {
+                    alignment: center;
+                    Path {
+                        width: 10px;
+                        height: 10px;
+                        viewbox-width: 16;
+                        viewbox-height: 16;
+                        commands: root.expanded ? Icons.disclosure-open : Icons.disclosure-closed;
+                        fill: Theme.text;
+                        stroke: transparent;
+                    }
+                }
+                Text {
+                    text: root.title;
+                    font-weight: 600;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.meta;
+                    color: Theme.text2;
+                    vertical-alignment: center;
+                }
+            }
+            TouchArea {
+                clicked => {
+                    root.expanded = !root.expanded;
+                }
+            }
+            fs := FocusScope {
+                focus-gained(reason) => {
+                    root.keyboard-focus = reason != FocusReason.pointer-click;
+                }
+                key-pressed(event) => {
+                    if event.text == Key.Return || event.text == Key.Space {
+                        root.expanded = !root.expanded;
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+            if fs.has-focus && root.keyboard-focus: FocusRing {
+                target-width: parent.width;
+                target-height: parent.height;
+                radius: 10px;
+            }
+        }
+        Rectangle {
+            height: root.expanded ? body.preferred-height : 0px;
+            visible: root.expanded;
+            body := VerticalLayout {
+                padding-left: 34px;
+                padding-right: 14px;
+                padding-top: 2px;
+                padding-bottom: 12px;
+                @children
+            }
+        }
+    }
+}
+
+export component BulletColumns inherits Rectangle {
+    in property <[string]> items;
+    in property <[string]> notes;
+    in property <length> line: 20px;
+    property <int> per-column: Math.ceil(items.length / 2);
+    height: per-column * line;
+    accessible-role: list;
+
+    for item[i] in root.items: Rectangle {
+        property <int> column: Math.floor(i / root.per-column);
+        x: column * (root.width + 28px) / 2;
+        y: Math.mod(i, root.per-column) * root.line;
+        width: (root.width - 28px) / 2;
+        height: root.line;
+        accessible-role: list-item;
+        accessible-label: root.notes[i] == "" ? item : item + " (" + root.notes[i] + ")";
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Text {
+                text: "•";
+                font-size: 13px;
+                color: Theme.text2;
+                vertical-alignment: center;
+            }
+            Text {
+                text: item;
+                font-size: 13px;
+                color: Theme.text2;
+                vertical-alignment: center;
+            }
+            if root.notes[i] != "": VerticalLayout {
+                alignment: center;
+                Chip {
+                    text: root.notes[i];
+                    kind: ChipKind.warn;
+                }
+            }
+        }
+    }
+}

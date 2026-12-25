@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-slint::include_modules!();
+use winosrust_app::ui;
 
 fn main() -> Result<(), slint::PlatformError> {
-    AppWindow::new()?.run()
+    ui::run(ui::Options::from_args(std::env::args().skip(1)))
 }

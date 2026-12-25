@@ -1,0 +1,73 @@
+import { Theme } from "../theme.slint";
+import { FocusRing } from "focus-ring.slint";
+
+export enum ButtonKind { standard, primary, subtle }
+export enum ButtonSize { normal, small, big }
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <ButtonKind> kind: ButtonKind.standard;
+    in property <ButtonSize> size: ButtonSize.normal;
+    out property <bool> has-focus: fs.has-focus;
+    callback clicked();
+
+    property <bool> keyboard-focus: true;
+    property <length> pad: size == ButtonSize.small ? 10px : size == ButtonSize.big ? 24px : 16px;
+
+    forward-focus: fs;
+
+    min-height: size == ButtonSize.small ? 26px : size == ButtonSize.big ? 40px : 32px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: 6px;
+    border-width: kind == ButtonKind.subtle ? 0px : 1px;
+    border-color: kind == ButtonKind.primary ? rgba(0, 0, 0, 0.15) : Theme.stroke2;
+    background: kind == ButtonKind.primary ? Theme.rust-fill : kind == ButtonKind.subtle ? (ta.has-hover ? Theme.hover : transparent) : (ta.has-hover ? Theme.hover.mix(Theme.card, 0.5) : Theme.card);
+    drop-shadow-color: kind == ButtonKind.primary ? rgba(120, 40, 0, 0.3) : transparent;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-blur: 2px;
+    opacity: ta.pressed ? 0.85 : 1;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    HorizontalLayout {
+        padding-left: root.pad;
+        padding-right: root.pad;
+        alignment: center;
+        Text {
+            text: root.text;
+            vertical-alignment: center;
+            font-size: root.size == ButtonSize.small ? 13px : root.size == ButtonSize.big ? 15px : 14px;
+            font-weight: root.kind == ButtonKind.primary ? 600 : 400;
+            color: root.kind == ButtonKind.primary ? #ffffff : root.kind == ButtonKind.subtle ? Theme.accent : Theme.text;
+        }
+    }
+
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    fs := FocusScope {
+        focus-gained(reason) => {
+            root.keyboard-focus = reason != FocusReason.pointer-click;
+        }
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if fs.has-focus && root.keyboard-focus: FocusRing {
+        target-width: parent.width;
+        target-height: parent.height;
+        radius: root.border-radius;
+    }
+}

@@ -1,0 +1,25 @@
+import { Theme } from "../theme.slint";
+
+export component FocusRing inherits Rectangle {
+    in property <length> radius;
+    in property <length> target-width;
+    in property <length> target-height;
+    x: -3px;
+    y: -3px;
+    width: target-width + 6px;
+    height: target-height + 6px;
+    border-width: 2px;
+    border-color: Theme.focus-outer;
+    border-radius: radius + 3px;
+    accessible-role: none;
+
+    Rectangle {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        border-width: 1px;
+        border-color: Theme.focus-inner;
+        border-radius: root.radius + 1px;
+    }
+}

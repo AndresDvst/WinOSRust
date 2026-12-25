@@ -1,0 +1,45 @@
+import { Status } from "theme.slint";
+
+export struct Check {
+    title: string,
+    detail: string,
+    status: Status,
+    word: string,
+}
+
+export struct Level {
+    name: string,
+    count: int,
+    blurb: string,
+    items: [string],
+    notes: [string],
+}
+
+export struct Appx {
+    name: string,
+    package: string,
+    checked: bool,
+}
+
+export global Wizard {
+    in-out property <int> screen: 0;
+    in property <bool> startup;
+    in property <bool> splash-started;
+    in-out property <length> scroll;
+
+    in property <[Check]> checks;
+    in property <int> notices;
+    in-out property <int> level: 2;
+    in property <[Level]> levels;
+    in property <[Appx]> appx;
+    in property <int> appx-checked;
+    in-out property <bool> appx-expanded;
+
+    callback next();
+    callback back();
+    callback quit();
+    callback about();
+    callback recheck();
+    callback appx-toggled(int);
+    callback appx-set-all(bool);
+}

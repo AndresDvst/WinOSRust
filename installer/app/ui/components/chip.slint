@@ -1,0 +1,30 @@
+import { Theme } from "../theme.slint";
+
+export enum ChipKind { plain, rec, warn, wr }
+
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <ChipKind> kind: ChipKind.plain;
+    property <color> ink: kind == ChipKind.rec || kind == ChipKind.wr ? Theme.accent : kind == ChipKind.warn ? Theme.warn : Theme.text2;
+    height: 18px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: 9px;
+    border-width: kind == ChipKind.rec ? 0px : 1px;
+    border-color: kind == ChipKind.plain ? Theme.stroke2 : ink;
+    background: kind == ChipKind.rec ? Theme.accent-soft : transparent;
+    accessible-role: AccessibleRole.text;
+    accessible-label: text;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: root.kind == ChipKind.rec ? 600 : 400;
+            color: root.ink;
+            vertical-alignment: center;
+        }
+    }
+}

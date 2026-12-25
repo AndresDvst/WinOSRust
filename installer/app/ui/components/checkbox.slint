@@ -1,0 +1,103 @@
+import { Theme } from "../theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { FocusRing } from "focus-ring.slint";
+
+export component CheckMark inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> partial;
+    property <bool> filled: checked || partial;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    border-width: filled ? 0px : 1px;
+    border-color: Theme.text2;
+    background: filled ? Theme.accent-strong : Theme.card;
+    accessible-role: none;
+
+    if root.filled: Icon {
+        commands: root.checked ? Icons.check : Icons.dash;
+        size: 18px;
+        weight: 1.8;
+        color: Theme.dark ? Theme.on-accent : #ffffff;
+    }
+}
+
+export component Checkbox inherits Rectangle {
+    in property <string> text;
+    in property <string> detail;
+    in property <bool> checked;
+    in property <bool> partial;
+    in property <bool> strong;
+    callback toggled();
+    property <bool> keyboard-focus: true;
+
+    forward-focus: fs;
+
+    min-height: 32px;
+    border-radius: 6px;
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-label: text;
+    accessible-description: detail;
+    accessible-action-default => {
+        root.toggled();
+    }
+
+    HorizontalLayout {
+        padding-top: 6px;
+        padding-bottom: 6px;
+        padding-right: 6px;
+        spacing: 10px;
+        VerticalLayout {
+            padding-top: 1px;
+            alignment: start;
+            CheckMark {
+                checked: root.checked;
+                partial: root.partial && !root.checked;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.text;
+                font-weight: root.strong ? 600 : 400;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                font-size: 12px;
+                color: Theme.text2;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    TouchArea {
+        clicked => {
+            root.toggled();
+        }
+    }
+
+    fs := FocusScope {
+        focus-gained(reason) => {
+            root.keyboard-focus = reason != FocusReason.pointer-click;
+        }
+        key-pressed(event) => {
+            if event.text == Key.Space {
+                root.toggled();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if fs.has-focus && root.keyboard-focus: FocusRing {
+        target-width: parent.width;
+        target-height: parent.height;
+        radius: 6px;
+    }
+}

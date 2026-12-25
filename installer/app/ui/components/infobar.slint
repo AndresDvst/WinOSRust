@@ -1,0 +1,41 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icons.slint";
+
+export enum InfoKind { info, warn, ok, brand }
+
+export component InfoBar inherits Rectangle {
+    in property <InfoKind> kind: InfoKind.info;
+    in property <string> icon;
+    in property <string> lead;
+    in property <string> text;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: kind == InfoKind.brand ? Theme.accent-strong : Theme.stroke;
+    background: kind == InfoKind.warn ? Theme.warn-bg : kind == InfoKind.ok ? Theme.ok-bg : kind == InfoKind.brand ? @linear-gradient(90deg, Theme.accent-soft 0%, Theme.card 100%) : Theme.info-bg;
+    accessible-role: AccessibleRole.text;
+    accessible-label: lead + " " + text;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 10px;
+        VerticalLayout {
+            padding-top: 2px;
+            alignment: start;
+            Icon {
+                commands: root.icon;
+                color: root.kind == InfoKind.warn ? Theme.warn : root.kind == InfoKind.ok ? Theme.ok : Theme.accent;
+            }
+        }
+        StyledText {
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            default-font-size: 13px;
+            default-color: Theme.text;
+            text: @markdown("**\{root.lead}** \{root.text}");
+        }
+        @children
+    }
+}

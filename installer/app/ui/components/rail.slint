@@ -1,0 +1,135 @@
+import { Theme } from "../theme.slint";
+import { Icon, Icons } from "icons.slint";
+
+component RailItem inherits Rectangle {
+    in property <int> number;
+    in property <string> label;
+    in property <string> extra;
+    in property <int> current;
+    property <bool> done: number < current;
+    property <bool> active: number == current;
+    height: 36px;
+    border-radius: 6px;
+    background: active ? Theme.accent-soft : transparent;
+    accessible-role: list-item;
+    accessible-label: label;
+    accessible-item-index: number - 1;
+    accessible-item-count: 11;
+    accessible-item-selected: active;
+    accessible-description: done ? @tr("hecho") : active ? @tr("paso actual") : "";
+
+    if root.active: Rectangle {
+        x: 0;
+        y: 9px;
+        width: 3px;
+        height: parent.height - 18px;
+        border-radius: 2px;
+        background: Theme.accent-strong;
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        if root.done: VerticalLayout {
+            alignment: center;
+            Icon {
+                commands: Icons.ok;
+                color: Theme.accent;
+            }
+        }
+        if !root.done: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 22px;
+                height: 20px;
+                border-radius: 10px;
+                border-width: root.active ? 0px : 1px;
+                border-color: Theme.stroke2;
+                background: root.active ? Theme.accent-strong : transparent;
+                Text {
+                    text: root.number;
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: root.active ? (Theme.dark ? Theme.on-accent : #ffffff) : Theme.text2;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 5px;
+            alignment: start;
+            Text {
+                text: root.label;
+                color: root.done || root.active ? Theme.text : Theme.text2;
+                font-weight: root.active ? 600 : 400;
+                vertical-alignment: center;
+            }
+            if root.extra != "": Text {
+                text: root.extra;
+                font-size: 11px;
+                color: Theme.text2;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component Rail inherits Rectangle {
+    in property <int> current;
+    callback about();
+    width: 212px;
+    accessible-role: list;
+    accessible-label: @tr("Pasos");
+
+    property <[string]> steps: [
+        @tr("Bienvenida"),
+        @tr("Comprobaciones"),
+        @tr("Ajustes"),
+        @tr("Drivers"),
+        @tr("Personalización"),
+        @tr("Terminal"),
+        @tr("Opcionales"),
+        @tr("Preguntas"),
+        @tr("Vista previa"),
+        @tr("Progreso"),
+        @tr("Resumen"),
+    ];
+
+    VerticalLayout {
+        padding-top: 4px;
+        padding-left: 6px;
+        padding-right: 6px;
+        padding-bottom: 10px;
+        spacing: 2px;
+        for label[i] in root.steps: RailItem {
+            number: i + 1;
+            label: label;
+            extra: i == 7 ? @tr("si hace falta") : "";
+            current: root.current;
+        }
+        Rectangle { vertical-stretch: 1; }
+        about-link := Rectangle {
+            height: 32px;
+            accessible-role: button;
+            accessible-label: about-text.text;
+            accessible-action-default => {
+                root.about();
+            }
+            about-text := Text {
+                x: 12px;
+                text: @tr("Acerca de y licencias");
+                font-size: 12px;
+                color: about-touch.has-hover ? Theme.accent : Theme.text2;
+                vertical-alignment: center;
+                height: parent.height;
+            }
+            about-touch := TouchArea {
+                clicked => {
+                    root.about();
+                }
+            }
+        }
+    }
+}

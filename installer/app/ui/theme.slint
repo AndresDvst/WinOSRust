@@ -1,0 +1,71 @@
+import { Palette } from "std-widgets.slint";
+
+export enum Status { ok, warn, fail, skip, reboot, run, pend }
+
+export global Theme {
+    in-out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    in-out property <bool> reduce-motion: false;
+
+    out property <string> font: "Segoe UI Variable Text";
+    out property <string> display: "Segoe UI Variable Display";
+    out property <string> mono: "Cascadia Mono";
+
+    out property <color> rust: #b7410e;
+    out property <color> rust-2: #d9622b;
+    out property <color> rust-deep: #9c3609;
+    out property <color> ink: #1d1a18;
+
+    out property <color> page: dark ? #100e0d : #e9e3de;
+    out property <color> mica-from: dark ? #1c1816 : #f7f3ef;
+    out property <color> mica-to: dark ? #221b18 : #efe8e2;
+    out property <color> mica-glow-a: dark ? rgba(217, 98, 43, 0.14) : rgba(183, 65, 14, 0.10);
+    out property <color> mica-glow-b: dark ? rgba(183, 65, 14, 0.10) : rgba(217, 98, 43, 0.08);
+    out property <color> layer: dark ? rgba(255, 255, 255, 0.03) : rgba(255, 255, 255, 0.58);
+    out property <color> card: dark ? rgba(255, 255, 255, 0.06) : rgba(255, 255, 255, 0.88);
+    out property <color> card2: dark ? rgba(255, 255, 255, 0.03) : rgba(255, 255, 255, 0.5);
+    out property <color> hover: dark ? rgba(255, 255, 255, 0.06) : rgba(29, 26, 24, 0.05);
+    out property <color> sel: dark ? rgba(255, 140, 90, 0.09) : rgba(183, 65, 14, 0.07);
+    out property <color> stroke: dark ? rgba(255, 255, 255, 0.08) : rgba(29, 26, 24, 0.09);
+    out property <color> stroke2: dark ? rgba(255, 255, 255, 0.2) : rgba(29, 26, 24, 0.2);
+    out property <color> text: dark ? #fbf7f4 : #1d1a18;
+    out property <color> text2: dark ? #cdc3bc : #5f5650;
+    out property <color> disabled: dark ? rgba(255, 255, 255, 0.4) : rgba(29, 26, 24, 0.4);
+    out property <color> accent: dark ? #ff9a66 : #a8390b;
+    out property <color> accent-strong: dark ? #ff9a66 : #b7410e;
+    out property <color> on-accent: dark ? #1d0e06 : #ffffff;
+    out property <color> accent-soft: dark ? rgba(255, 154, 102, 0.15) : rgba(183, 65, 14, 0.11);
+    out property <color> ok: dark ? #6ccb5f : #107c10;
+    out property <color> warn: dark ? #fce100 : #8a5300;
+    out property <color> fail: dark ? #ff99a4 : #c42b1c;
+    out property <color> skip: dark ? #a0a0a0 : #5f5f5f;
+    out property <color> info-bg: dark ? rgba(255, 255, 255, 0.05) : rgba(255, 255, 255, 0.7);
+    out property <color> warn-bg: dark ? #41321a : #fff2d6;
+    out property <color> ok-bg: dark ? #28361f : #e3f4df;
+    out property <color> fail-bg: dark ? #442726 : #fde7e9;
+    out property <color> focus-outer: dark ? #ffffff : #1d1a18;
+    out property <color> focus-inner: dark ? #000000 : #ffffff;
+
+    out property <brush> rust-fill: @linear-gradient(180deg, rust-2 0%, rust 100%);
+    out property <brush> rust-bar: @linear-gradient(90deg, rust-2 0%, rust 100%);
+    out property <brush> rust-tile: @linear-gradient(135deg, rust-2 0%, rust 100%);
+    out property <brush> logo-fill: @linear-gradient(135deg, rust-2 0%, rust-deep 100%);
+
+    public pure function status-color(s: Status) -> color {
+        if (s == Status.ok) {
+            return ok;
+        }
+        if (s == Status.warn) {
+            return warn;
+        }
+        if (s == Status.fail) {
+            return fail;
+        }
+        if (s == Status.skip) {
+            return skip;
+        }
+        if (s == Status.pend) {
+            return text2;
+        }
+        return accent;
+    }
+}

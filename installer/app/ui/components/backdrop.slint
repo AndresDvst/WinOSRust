@@ -1,0 +1,14 @@
+import { Theme } from "../theme.slint";
+
+export component Mica inherits Rectangle {
+    background: @linear-gradient(135deg, Theme.mica-from 0%, Theme.mica-to 100%);
+    accessible-role: none;
+
+    Rectangle {
+        background: @radial-gradient(ellipse 1200px 544px at 0px 0px, Theme.mica-glow-a 0%, transparent 55%);
+    }
+
+    Rectangle {
+        background: @radial-gradient(ellipse 900px 476px at 1000px 680px, Theme.mica-glow-b 0%, transparent 60%);
+    }
+}

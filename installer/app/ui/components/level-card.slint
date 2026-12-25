@@ -1,0 +1,115 @@
+import { Theme } from "../theme.slint";
+import { FocusRing } from "focus-ring.slint";
+
+export component Radio inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> focused;
+    width: 18px;
+    height: 18px;
+    border-radius: 9px;
+    border-width: checked ? 2px : 1px;
+    border-color: checked ? Theme.accent-strong : Theme.text2;
+    background: Theme.card;
+    accessible-role: none;
+
+    if root.checked: Rectangle {
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.accent-strong;
+    }
+
+    if root.focused: FocusRing {
+        target-width: parent.width;
+        target-height: parent.height;
+        radius: 9px;
+    }
+}
+
+export component Meter inherits HorizontalLayout {
+    in property <int> on;
+    in property <int> of: 3;
+    spacing: 3px;
+    accessible-role: none;
+    for i in root.of: Rectangle {
+        height: 6px;
+        border-radius: 3px;
+        horizontal-stretch: 1;
+        background: i < root.on ? Theme.rust-bar : Theme.stroke2;
+    }
+}
+
+export component LevelCard inherits Rectangle {
+    in property <string> name;
+    in property <string> count;
+    in property <int> bars;
+    in property <string> blurb;
+    in property <bool> checked;
+    in property <bool> focused;
+    callback select();
+
+    border-radius: 10px;
+    border-width: checked ? 2px : 1px;
+    border-color: checked ? Theme.accent-strong : touch.has-hover ? Theme.stroke2 : Theme.stroke;
+    background: Theme.card;
+    animate border-color { duration: Theme.reduce-motion ? 0ms : 120ms; }
+    accessible-role: radio-button;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-label: name;
+    accessible-description: count + ". " + blurb;
+    accessible-action-default => {
+        root.select();
+    }
+
+    if root.checked: Rectangle {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        border-radius: 8px;
+        background: @linear-gradient(160deg, Theme.sel 0%, transparent 70%);
+    }
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 0px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                text: root.name;
+                font-family: Theme.display;
+                font-size: 17px;
+                font-weight: 600;
+                color: Theme.text;
+            }
+            Radio {
+                checked: root.checked;
+                focused: root.focused;
+            }
+        }
+        Text {
+            text: root.count;
+            font-size: 12px;
+            color: Theme.text2;
+        }
+        Rectangle { height: 10px; }
+        Meter { on: root.bars; }
+        Rectangle { height: 10px; }
+        Text {
+            text: root.blurb;
+            font-size: 13px;
+            color: Theme.text2;
+            wrap: word-wrap;
+            vertical-stretch: 1;
+            vertical-alignment: top;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.select();
+        }
+    }
+}

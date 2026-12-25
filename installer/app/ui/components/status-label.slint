@@ -1,0 +1,49 @@
+import { Theme, Status } from "../theme.slint";
+import { StatusIcon } from "icons.slint";
+
+export global StatusWords {
+    public pure function word(s: Status) -> string {
+        if (s == Status.ok) {
+            return @tr("Correcto");
+        }
+        if (s == Status.warn) {
+            return @tr("Aviso");
+        }
+        if (s == Status.fail) {
+            return @tr("Fallido");
+        }
+        if (s == Status.skip) {
+            return @tr("Omitido");
+        }
+        if (s == Status.reboot) {
+            return @tr("Reinicio");
+        }
+        if (s == Status.run) {
+            return @tr("En curso");
+        }
+        return @tr("Pendiente");
+    }
+}
+
+export component StatusLabel inherits HorizontalLayout {
+    in property <Status> status;
+    in property <string> word: StatusWords.word(status);
+    in property <bool> show-icon: true;
+    in property <bool> show-word: true;
+    spacing: 6px;
+    alignment: start;
+    accessible-role: AccessibleRole.text;
+    accessible-label: word;
+
+    if root.show-icon: VerticalLayout {
+        alignment: center;
+        StatusIcon { status: root.status; }
+    }
+    if root.show-word: Text {
+        text: root.word;
+        font-size: 13px;
+        font-weight: root.status == Status.pend ? 400 : 600;
+        color: Theme.status-color(root.status);
+        vertical-alignment: center;
+    }
+}
