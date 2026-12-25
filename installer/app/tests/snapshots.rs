@@ -11,10 +11,11 @@ use slint::platform::{
     Key, Platform, PointerEventButton, Renderer, WindowAdapter, WindowEvent, WindowProperties,
 };
 use slint::{
-    ComponentHandle, LogicalPosition, LogicalSize, PhysicalSize, PlatformError, Rgb8Pixel, Window,
+    ComponentHandle, LogicalPosition, LogicalSize, Model, ModelRc, PhysicalSize, PlatformError,
+    Rgb8Pixel, Window,
 };
 use winosrust_app::ui::{self, Options};
-use winosrust_app::{AppWindow, Palette, Wizard};
+use winosrust_app::{AppWindow, Card, CardState, Palette, Wizard};
 
 const WIDTH: f32 = 1000.0;
 const HEIGHT: f32 = 680.0;
@@ -122,6 +123,14 @@ impl Harness {
         self.dispatch(WindowEvent::KeyReleased { text: key.into() });
     }
 
+    fn type_text(&self, text: &str) {
+        for c in text.chars() {
+            let text: slint::SharedString = c.to_string().into();
+            self.dispatch(WindowEvent::KeyPressed { text: text.clone() });
+            self.dispatch(WindowEvent::KeyReleased { text });
+        }
+    }
+
     fn key_repeat(&self, key: Key) {
         self.dispatch(WindowEvent::KeyPressRepeated { text: key.into() });
     }
@@ -193,6 +202,24 @@ impl Harness {
     }
 }
 
+fn quiet() -> Options {
+    Options {
+        startup: false,
+        reduce_motion: true,
+    }
+}
+
+fn card(model: ModelRc<Card>, id: &str) -> Card {
+    model
+        .iter()
+        .find(|c| c.id == id)
+        .unwrap_or_else(|| panic!("no card {id}"))
+}
+
+fn ids(model: ModelRc<Card>) -> Vec<String> {
+    model.iter().map(|c| c.id.to_string()).collect()
+}
+
 fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
 }
@@ -252,18 +279,26 @@ fn screens() {
     wizard.set_scroll(-2000.0);
     h.snapshot("s03-bottom");
 
+    for (screen, name) in [(4, "s04"), (5, "s05"), (6, "s06"), (7, "s07"), (8, "s08")] {
+        wizard.invoke_next();
+        assert_eq!(wizard.get_screen(), screen);
+        assert_eq!(wizard.get_scroll(), 0.0);
+        h.snapshot(name);
+    }
     wizard.invoke_next();
-    assert_eq!(wizard.get_screen(), 3);
-    wizard.invoke_back();
-    wizard.invoke_back();
-    wizard.invoke_back();
+    assert_eq!(wizard.get_screen(), ui::LAST_SCREEN);
+    for _ in 0..7 {
+        wizard.invoke_back();
+    }
     assert_eq!(wizard.get_screen(), 1);
 
     app.global::<Palette>().set_color_scheme(ColorScheme::Dark);
-    wizard.invoke_next();
-    h.snapshot("s02-dark");
-    wizard.invoke_next();
-    h.snapshot("s03-dark");
+    for name in [
+        "s02-dark", "s03-dark", "s04-dark", "s05-dark", "s06-dark", "s07-dark", "s08-dark",
+    ] {
+        wizard.invoke_next();
+        h.snapshot(name);
+    }
     app.global::<Palette>().set_color_scheme(ColorScheme::Light);
     drop(app);
 
@@ -352,7 +387,10 @@ fn keyboard_and_pointer() {
     h.key(Key::Space);
     assert_eq!(wizard.get_appx_checked(), 0);
     h.key(Key::Return);
+    assert_eq!(wizard.get_screen(), 4);
+    wizard.invoke_back();
     assert_eq!(wizard.get_screen(), 3);
+    h.render();
 
     h.click(690.0, 200.0);
     h.click(268.0, 532.0);
@@ -414,4 +452,216 @@ fn minimum_size_reaches_the_foot() {
     h.snapshot("s03-min");
     h.click(MIN_WIDTH - 160.0, MIN_HEIGHT - 28.0);
     assert_eq!(wizard.get_screen(), 2);
+
+    wizard.invoke_go_to(5);
+    h.snapshot("s05-min");
+    h.click(MIN_WIDTH - 60.0, MIN_HEIGHT - 28.0);
+    assert_eq!(wizard.get_screen(), 6);
+}
+
+#[test]
+fn terminal_cards_follow_mouse_keyboard_and_the_limit() {
+    let h = harness();
+    let app = h.open_past_splash(quiet());
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_go_to(6);
+    h.render();
+    let term = |id: &str| card(wizard.get_terminals(), id);
+
+    assert_eq!(wizard.get_terminals_picked(), 2);
+    assert_eq!(term("rio").state, CardState::Off);
+    assert_eq!(term("rio").reason, "Ya tienes 2. Desmarca una.");
+    assert_eq!(term("windows-terminal").state, CardState::Off);
+    assert_eq!(card(wizard.get_always(), "git").state, CardState::Forced);
+
+    h.key(Key::Tab);
+    h.key(Key::Tab);
+    h.key(Key::Space);
+    assert!(!term("alacritty").checked);
+    assert_eq!(wizard.get_terminals_picked(), 1);
+    assert_eq!(term("rio").state, CardState::On);
+    h.key_repeat(Key::Space);
+    assert!(!term("alacritty").checked);
+    h.key(Key::Space);
+    assert!(term("alacritty").checked);
+    assert_eq!(term("rio").state, CardState::Off);
+
+    h.click(850.0, 300.0);
+    assert!(!term("rio").checked);
+    h.click(600.0, 300.0);
+    assert!(!term("wezterm").checked);
+    assert_eq!(wizard.get_terminals_picked(), 1);
+    assert_eq!(term("rio").state, CardState::On);
+    h.click(850.0, 300.0);
+    assert!(term("rio").checked);
+    assert_eq!(wizard.get_terminals_picked(), 2);
+    assert_eq!(term("wezterm").state, CardState::Off);
+    assert_eq!(term("wezterm").reason, "Ya tienes 2. Desmarca una.");
+    h.snapshot("s06-limit");
+    h.key(Key::Return);
+    assert_eq!(wizard.get_screen(), 7);
+}
+
+#[test]
+fn interface_radio_moves_with_arrows_and_unlocks_pieces() {
+    let h = harness();
+    let app = h.open_past_splash(quiet());
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_go_to(5);
+    h.render();
+    let section = |key: &str| {
+        wizard
+            .get_personal()
+            .iter()
+            .find(|s| s.key == key)
+            .unwrap()
+            .cards
+    };
+
+    assert_eq!(wizard.get_interface_id(), "norbanner");
+    assert_eq!(card(section("winrust"), "topbar").state, CardState::Off);
+    assert_eq!(
+        card(section("winrust"), "topbar").reason,
+        "No se puede con Norbanner."
+    );
+    assert!(!ids(section("explorer")).contains(&"rust-explorer".to_owned()));
+    assert_eq!(
+        card(section("search"), "smooth-search").state,
+        CardState::Off
+    );
+    assert!(wizard.get_personal_live().row_data(6).unwrap().nothing_left);
+
+    h.key(Key::Tab);
+    h.key(Key::Tab);
+    h.key(Key::RightArrow);
+    assert_eq!(wizard.get_interface_id(), "norbanner");
+    h.key(Key::LeftArrow);
+    assert_eq!(wizard.get_interface_id(), "smooth");
+    assert_eq!(
+        card(section("search"), "smooth-search").state,
+        CardState::On
+    );
+    h.key(Key::UpArrow);
+    assert_eq!(wizard.get_interface_id(), "winrust");
+    let topbar = card(section("winrust"), "topbar");
+    assert_eq!(topbar.state, CardState::Forced);
+    assert!(topbar.checked);
+    assert_eq!(topbar.reason, "Lo necesita WinRust.");
+    assert!(ids(section("explorer")).contains(&"rust-explorer".to_owned()));
+    h.snapshot("s05-winrust");
+
+    h.click(420.0, 200.0);
+    assert_eq!(wizard.get_interface_id(), "windows-shell");
+    assert_eq!(card(section("winrust"), "topbar").state, CardState::On);
+
+    assert_eq!(wizard.get_scroll(), 0.0);
+    for _ in 0..8 {
+        h.key(Key::Tab);
+    }
+    assert!(wizard.get_scroll() < 0.0);
+    h.snapshot("s05-tabbed");
+}
+
+#[test]
+fn search_folds_accents_across_tabs() {
+    let h = harness();
+    let app = h.open_past_splash(quiet());
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_go_to(7);
+    h.render();
+    let shown = || -> Vec<String> {
+        wizard
+            .get_optional()
+            .iter()
+            .flat_map(|s| ids(s.cards))
+            .collect()
+    };
+    let all = shown().len();
+    let tabs: Vec<i32> = wizard.get_tabs().iter().map(|t| t.picked).collect();
+    assert_eq!(tabs, [2, 0, 2]);
+    assert_eq!(wizard.get_optional_picked(), 4);
+
+    h.click(830.0, 110.0);
+    h.type_text("MUSICA");
+    assert_eq!(wizard.get_query(), "MUSICA");
+    assert_eq!(shown(), ["termusic", "loopcraft"]);
+    assert_eq!(wizard.get_matches(), 2);
+
+    for _ in 0..6 {
+        h.key(Key::Backspace);
+    }
+    h.type_text("cráft");
+    let found = shown();
+    assert!(found.contains(&"photocraft".to_owned()));
+    assert!(found.contains(&"craft-launcher".to_owned()));
+    assert!(!found.contains(&"zed".to_owned()));
+    assert_eq!(wizard.get_tab(), 0);
+    h.snapshot("s07-search");
+
+    for _ in 0..5 {
+        h.key(Key::Backspace);
+    }
+    h.type_text("zzz");
+    assert!(shown().is_empty());
+    assert_eq!(wizard.get_matches(), 0);
+
+    wizard.invoke_search("".into());
+    assert_eq!(shown().len(), all);
+    assert_eq!(
+        wizard
+            .get_tabs()
+            .iter()
+            .map(|t| t.picked)
+            .collect::<Vec<_>>(),
+        tabs
+    );
+}
+
+#[test]
+fn questions_keep_the_default_and_take_an_answer() {
+    let h = harness();
+    let app = h.open_past_splash(quiet());
+    let wizard = app.global::<Wizard>();
+    let answer = |role: &str| {
+        wizard
+            .get_questions()
+            .iter()
+            .find(|q| q.role == role)
+            .and_then(|q| q.cards.iter().find(|c| c.checked))
+            .map(|c| c.id.to_string())
+    };
+    wizard.invoke_go_to(8);
+    h.render();
+    let roles: Vec<String> = wizard
+        .get_questions()
+        .iter()
+        .map(|q| q.role.to_string())
+        .collect();
+    assert_eq!(roles, ["explorer", "task-manager", "terminal"]);
+    assert_eq!(answer("explorer").as_deref(), Some("glint"));
+    assert_eq!(answer("task-manager").as_deref(), Some("argus"));
+    assert_eq!(answer("terminal").as_deref(), Some("alacritty"));
+
+    h.click(780.0, 188.0);
+    assert_eq!(answer("explorer").as_deref(), Some("rustyfiles"));
+    h.key(Key::LeftArrow);
+    assert_eq!(answer("explorer").as_deref(), Some("glint"));
+    h.key(Key::Tab);
+    h.key(Key::RightArrow);
+    assert_eq!(answer("task-manager").as_deref(), Some("rtaskmgr-win32"));
+    h.key(Key::RightArrow);
+    assert_eq!(answer("task-manager").as_deref(), Some("rtaskmgr-win32"));
+    h.snapshot("s08-answered");
+
+    for id in ["rustyfiles", "rtaskmgr-win32", "wezterm"] {
+        wizard.invoke_toggled(id.into());
+    }
+    assert_eq!(wizard.get_questions().row_count(), 0);
+    wizard.invoke_go_to(7);
+    wizard.invoke_next();
+    assert_eq!(wizard.get_screen(), 7);
+    wizard.invoke_toggled("wezterm".into());
+    assert_eq!(wizard.get_questions().row_count(), 1);
+    wizard.invoke_next();
+    assert_eq!(wizard.get_screen(), 8);
 }

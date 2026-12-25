@@ -1,0 +1,292 @@
+import { Theme } from "../theme.slint";
+import { Icon, Icons } from "icons.slint";
+
+export global Cats {
+    public pure function icon(key: string) -> string {
+        if key == "interface" || key == "agents-desktop" {
+            return Icons.ui;
+        }
+        if key == "winrust" {
+            return Icons.gear;
+        }
+        if key == "explorer" {
+            return Icons.folder;
+        }
+        if key == "search" {
+            return Icons.search;
+        }
+        if key == "browser" {
+            return Icons.globe;
+        }
+        if key == "clipboard" {
+            return Icons.clip;
+        }
+        if key == "screenshot" {
+            return Icons.shot;
+        }
+        if key == "task-manager" {
+            return Icons.gauge;
+        }
+        if key == "recorder" || key == "craft-video" {
+            return Icons.rec;
+        }
+        if key == "music" {
+            return Icons.music;
+        }
+        if key == "wallpaper" || key == "craft-image" {
+            return Icons.image;
+        }
+        if key == "archive" {
+            return Icons.archive;
+        }
+        if key == "pdf" || key == "craft-office" {
+            return Icons.doc;
+        }
+        if key == "mail" {
+            return Icons.mail;
+        }
+        if key == "notes" {
+            return Icons.note;
+        }
+        if key == "terminal" || key == "agents-terminal" {
+            return Icons.term;
+        }
+        if key == "prompt" || key == "agents" {
+            return Icons.spark;
+        }
+        if key == "fastfetch" {
+            return Icons.info;
+        }
+        if key == "shell" || key == "vendor" {
+            return Icons.layers;
+        }
+        if key == "cli" || key == "craft-other" {
+            return Icons.wrench;
+        }
+        if key == "editors" {
+            return Icons.code;
+        }
+        if key == "chat" {
+            return Icons.chat;
+        }
+        if key == "git-gui" {
+            return Icons.branch;
+        }
+        if key == "torrents" {
+            return Icons.down;
+        }
+        if key == "craft" {
+            return Icons.palette;
+        }
+        if key == "agents-local" {
+            return Icons.chip;
+        }
+        if key == "updates" {
+            return Icons.reboot;
+        }
+        return Icons.grid;
+    }
+
+    public pure function hue(key: string) -> float {
+        if key == "interface" || key == "terminal" || key == "git-gui" || key == "craft-image" || key == "agents-terminal" {
+            return 20;
+        }
+        if key == "winrust" {
+            return 15;
+        }
+        if key == "explorer" {
+            return 42;
+        }
+        if key == "search" {
+            return 265;
+        }
+        if key == "browser" {
+            return 190;
+        }
+        if key == "clipboard" {
+            return 150;
+        }
+        if key == "screenshot" {
+            return 330;
+        }
+        if key == "task-manager" || key == "craft-other" || key == "agents-local" {
+            return 120;
+        }
+        if key == "music" {
+            return 290;
+        }
+        if key == "wallpaper" {
+            return 225;
+        }
+        if key == "archive" {
+            return 35;
+        }
+        if key == "pdf" {
+            return 355;
+        }
+        if key == "mail" || key == "craft-office" {
+            return 210;
+        }
+        if key == "notes" {
+            return 55;
+        }
+        if key == "prompt" {
+            return 280;
+        }
+        if key == "fastfetch" || key == "agents-desktop" {
+            return 200;
+        }
+        if key == "shell" {
+            return 160;
+        }
+        if key == "cli" {
+            return 95;
+        }
+        if key == "editors" {
+            return 220;
+        }
+        if key == "chat" {
+            return 250;
+        }
+        if key == "torrents" {
+            return 140;
+        }
+        if key == "more" {
+            return 320;
+        }
+        if key == "updates" {
+            return 205;
+        }
+        if key == "vendor" {
+            return 30;
+        }
+        return 0;
+    }
+}
+
+export component CatTile inherits Rectangle {
+    in property <string> key;
+    in property <length> size: 26px;
+    width: size;
+    height: size;
+    border-radius: size * 7 / 26;
+    background: Theme.tile-bg(Cats.hue(key));
+    accessible-role: none;
+
+    Icon {
+        commands: Cats.icon(root.key);
+        size: root.size * 16 / 26;
+        color: Theme.tile-fg(Cats.hue(root.key));
+    }
+}
+
+export component CatHeader inherits HorizontalLayout {
+    in property <string> key;
+    in property <string> title;
+    in property <string> meta;
+    spacing: 10px;
+    padding-bottom: 10px;
+    alignment: start;
+    accessible-role: AccessibleRole.text;
+    accessible-label: meta == "" ? title : title + ". " + meta;
+
+    VerticalLayout {
+        alignment: center;
+        CatTile {
+            key: root.key;
+        }
+    }
+    Text {
+        text: root.title;
+        font-size: 16px;
+        font-weight: 600;
+        color: Theme.text;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    if root.meta != "": Text {
+        text: root.meta;
+        font-size: 12px;
+        color: Theme.text2;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        wrap: word-wrap;
+        accessible-role: none;
+    }
+    @children
+}
+
+export component GroupHeader inherits HorizontalLayout {
+    in property <string> key;
+    in property <string> title;
+    spacing: 8px;
+    padding-top: 18px;
+    padding-bottom: 8px;
+    padding-left: 2px;
+    alignment: start;
+    accessible-role: AccessibleRole.text;
+    accessible-label: title;
+
+    VerticalLayout {
+        alignment: center;
+        CatTile {
+            key: root.key;
+            size: 22px;
+        }
+    }
+    Text {
+        text: root.title.to-uppercase();
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.6px;
+        color: Theme.text2;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+}
+
+export component WinGlyph inherits Rectangle {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Theme.stroke2;
+    background: Theme.card;
+    accessible-role: none;
+
+    Icon {
+        commands: Icons.win;
+        size: 14px;
+        color: Theme.text2;
+    }
+}
+
+export component DefLine inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> strong;
+    in property <bool> windows: true;
+    spacing: 8px;
+    padding-top: 8px;
+    padding-left: 2px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: text;
+
+    VerticalLayout {
+        alignment: center;
+        if root.windows: WinGlyph { }
+        if !root.windows: Icon {
+            commands: Icons.info;
+            color: Theme.text2;
+        }
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.text;
+        font-size: 13px;
+        font-weight: root.strong ? 600 : 400;
+        color: root.strong ? Theme.text : Theme.text2;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        accessible-role: none;
+    }
+}

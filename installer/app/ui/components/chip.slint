@@ -1,6 +1,49 @@
 import { Theme } from "../theme.slint";
+import { Dashed } from "dashed.slint";
 
-export enum ChipKind { plain, rec, warn, wr }
+export enum ChipKind { plain, rec, warn, wr, src }
+
+export global ChipWords {
+    public pure function word(code: string) -> string {
+        if code == "@recomendado" {
+            return @tr("Recomendado");
+        }
+        if code == "@rust" {
+            return @tr("Rust");
+        }
+        if code == "@no-rust" {
+            return @tr("No Rust");
+        }
+        if code == "@ahorra" {
+            return @tr("Ahorra");
+        }
+        if code == "@poco" {
+            return @tr("Ahorra poco");
+        }
+        if code == "@extra" {
+            return @tr("Extra");
+        }
+        if code == "@sin-firmar" {
+            return @tr("Sin firmar");
+        }
+        if code == "@joven" {
+            return @tr("Joven");
+        }
+        if code == "@opcional" {
+            return @tr("Opcional");
+        }
+        if code == "@en-espera" {
+            return @tr("En espera");
+        }
+        if code == "@de-windows" {
+            return @tr("De Windows");
+        }
+        if code == "@fabricante" {
+            return @tr("fabricante");
+        }
+        return code;
+    }
+}
 
 export component Chip inherits Rectangle {
     in property <string> text;
@@ -10,11 +53,18 @@ export component Chip inherits Rectangle {
     horizontal-stretch: 0;
     vertical-stretch: 0;
     border-radius: 9px;
-    border-width: kind == ChipKind.rec ? 0px : 1px;
+    border-width: kind == ChipKind.rec || kind == ChipKind.src ? 0px : 1px;
     border-color: kind == ChipKind.plain ? Theme.stroke2 : ink;
     background: kind == ChipKind.rec ? Theme.accent-soft : transparent;
     accessible-role: AccessibleRole.text;
     accessible-label: text;
+
+    if root.kind == ChipKind.src: Dashed {
+        width: parent.width;
+        height: parent.height;
+        radius: 9px;
+        color: Theme.stroke2;
+    }
 
     HorizontalLayout {
         padding-left: 8px;

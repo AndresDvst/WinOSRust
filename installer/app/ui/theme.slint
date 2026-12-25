@@ -50,6 +50,14 @@ export global Theme {
     out property <brush> rust-tile: @linear-gradient(135deg, rust-2 0%, rust 100%);
     out property <brush> logo-fill: @linear-gradient(135deg, rust-2 0%, rust-deep 100%);
 
+    public pure function tile-bg(hue: float) -> color {
+        return dark ? hsv(hue, 0.551, 0.331) : hsv(hue, 0.1, 0.979);
+    }
+
+    public pure function tile-fg(hue: float) -> color {
+        return dark ? hsv(hue, 0.33, 0.934) : hsv(hue, 0.824, 0.51);
+    }
+
     public pure function status-color(s: Status) -> color {
         if (s == Status.ok) {
             return ok;

@@ -1,0 +1,40 @@
+import { Wizard, Section, SectionLive } from "../wizard.slint";
+import { CatHeader, GroupHeader, DefLine } from "cat.slint";
+import { CardGrid } from "card-grid.slint";
+
+export component SectionView inherits VerticalLayout {
+    in property <Section> section;
+    in property <SectionLive> live;
+    in property <bool> small-header;
+
+    if !root.small-header: CatHeader {
+        key: root.section.key;
+        title: root.section.title;
+        meta: root.section.meta;
+    }
+    if root.small-header && root.section.title != "": GroupHeader {
+        key: root.section.key;
+        title: root.section.title;
+    }
+    @children
+    CardGrid {
+        cards: root.section.cards;
+        columns: root.section.columns;
+        radio: root.section.radio;
+        tiles: root.section.tiles;
+        label: root.section.title;
+        toggled(id) => {
+            Wizard.toggled(id);
+        }
+        chose(id) => {
+            Wizard.pick(root.section.key, id);
+        }
+        step(delta) => {
+            Wizard.step(root.section.key, delta);
+        }
+    }
+    if root.section.fallback != "": DefLine {
+        strong: root.live.nothing-left;
+        text: root.live.nothing-left ? @tr("Se usará {}.", root.section.fallback) : @tr("Si no eliges nada: {}.", root.section.fallback);
+    }
+}

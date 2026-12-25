@@ -1,0 +1,136 @@
+import { Theme } from "../theme.slint";
+import { Wizard } from "../wizard.slint";
+import { Icons } from "../components/icons.slint";
+import { Button, ButtonKind } from "../components/button.slint";
+import { Foot } from "../components/foot.slint";
+import { CatHeader, DefLine } from "../components/cat.slint";
+import { CardGrid } from "../components/card-grid.slint";
+import { Page, Content } from "../components/page.slint";
+
+global Ask {
+    public pure function text(role: string) -> string {
+        if role == "explorer" {
+            return @tr("¿Cuál abre con Win+E y al abrir carpetas?");
+        }
+        if role == "task-manager" {
+            return @tr("¿Cuál abre con Ctrl+Mayús+Esc?");
+        }
+        if role == "terminal" {
+            return @tr("¿Cuál abre con Ctrl+Alt+T?");
+        }
+        if role == "search" {
+            return @tr("¿Cuál se queda Win+S y Alt+Espacio?");
+        }
+        if role == "browser" {
+            return @tr("¿Cuál abre los enlaces y los .html?");
+        }
+        if role == "clipboard" {
+            return @tr("¿Cuál se queda Win+V?");
+        }
+        if role == "screenshot" {
+            return @tr("¿Cuál se queda ImpPant?");
+        }
+        if role == "recorder" {
+            return @tr("¿Cuál se queda los atajos de grabar?");
+        }
+        if role == "music" {
+            return @tr("¿Cuál se queda las teclas multimedia?");
+        }
+        if role == "wallpaper" {
+            return @tr("¿Cuál pone el fondo del escritorio?");
+        }
+        if role == "archive" {
+            return @tr("¿Cuál abre los .zip, .rar y .7z?");
+        }
+        if role == "pdf" {
+            return @tr("¿Cuál abre los .pdf?");
+        }
+        if role == "torrent" {
+            return @tr("¿Cuál abre los enlaces magnet y los .torrent?");
+        }
+        return @tr("¿Cuál va primero?");
+    }
+}
+
+export component Questions inherits Rectangle {
+    Page {
+        step: 8;
+        icon: Icons.help;
+        title: @tr("¿Cuál va primero?");
+        subtitle: @tr("Has elegido varias apps para lo mismo. La primera se queda el atajo; las demás, en «Abrir con».");
+        about => {
+            Wizard.about();
+        }
+        primary => {
+            Wizard.next();
+        }
+
+        Content {
+            scroll <=> Wizard.scroll;
+            VerticalLayout {
+                padding-left: 32px;
+                padding-right: 32px;
+                padding-top: 18px;
+                padding-bottom: 28px;
+                spacing: 12px;
+                alignment: start;
+                for question in Wizard.questions: Rectangle {
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: Theme.stroke;
+                    background: Theme.card;
+                    accessible-role: groupbox;
+                    accessible-label: question.title;
+                    VerticalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        padding-top: 14px;
+                        padding-bottom: 14px;
+                        CatHeader {
+                            key: question.role;
+                            title: question.title;
+                            meta: Ask.text(question.role);
+                        }
+                        CardGrid {
+                            cards: question.cards;
+                            columns: 2;
+                            radio: true;
+                            label: Ask.text(question.role);
+                            chose(id) => {
+                                Wizard.answer(question.role, id);
+                            }
+                            step(delta) => {
+                                Wizard.answer-step(question.role, delta);
+                            }
+                        }
+                        if question.role == "terminal": DefLine {
+                            windows: false;
+                            text: @tr("La «terminal predeterminada» de Windows solo admite Windows Terminal o la consola; el atajo sí puede ser de otra.");
+                        }
+                    }
+                }
+                if Wizard.questions.length == 0: Text {
+                    text: @tr("No hay nada que preguntar: cada cosa tiene una sola app.");
+                    color: Theme.text2;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        Foot {
+            note: @tr("Este paso solo aparece si hace falta.");
+            Button {
+                text: @tr("Atrás");
+                clicked => {
+                    Wizard.back();
+                }
+            }
+            Button {
+                text: @tr("Siguiente");
+                kind: ButtonKind.primary;
+                clicked => {
+                    Wizard.next();
+                }
+            }
+        }
+    }
+}

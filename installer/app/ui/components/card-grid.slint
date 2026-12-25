@@ -1,0 +1,104 @@
+import { Wizard, Card } from "../wizard.slint";
+import { CheckCard, RadioCard } from "app-card.slint";
+
+export component CardGrid inherits Rectangle {
+    in property <[Card]> cards;
+    in property <int> columns: 2;
+    in property <bool> radio;
+    in property <bool> tiles;
+    in property <bool> marks: true;
+    in property <string> label;
+    callback toggled(string);
+    callback chose(string);
+    callback step(int);
+
+    property <bool> narrow: Wizard.view-width < 700px;
+    property <int> cols: root.narrow && root.columns >= 3 ? root.columns - 1 : root.columns;
+    property <int> count: root.cards.length;
+    property <int> rows: Math.ceil(root.count / root.cols);
+    property <length> gap: root.tiles ? 8px : 10px;
+    property <bool> keyboard-focus: true;
+    property <bool> pointer-focus;
+
+    forward-focus: fs;
+    min-width: 0px;
+    accessible-role: none;
+
+    fs := FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: root.radio && root.count > 0;
+        focus-gained(reason) => {
+            root.keyboard-focus = !root.pointer-focus && reason != FocusReason.pointer-click;
+            if root.keyboard-focus {
+                Wizard.reveal(root.absolute-position.y, Math.min(root.height, 160px));
+            }
+        }
+        focus-lost => {
+            root.pointer-focus = false;
+        }
+        key-pressed(event) => {
+            if !root.radio {
+                return reject;
+            }
+            if event.text == Key.LeftArrow || event.text == Key.UpArrow {
+                root.step(-1);
+                return accept;
+            }
+            if event.text == Key.RightArrow || event.text == Key.DownArrow {
+                root.step(1);
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            if root.radio: Rectangle {
+                accessible-role: radio-group;
+                accessible-label: root.label;
+                VerticalLayout {
+                    spacing: root.gap;
+                    for r in root.rows: HorizontalLayout {
+                        spacing: root.gap;
+                        for c in root.cols: RadioCard {
+                            property <int> k: r * root.cols + c;
+                            horizontal-stretch: 1;
+                            preferred-width: 100px;
+                            blank: self.k >= root.count;
+                            card: root.cards[self.k];
+                            tile: root.tiles;
+                            mark: root.marks;
+                            focused: fs.has-focus && root.keyboard-focus && self.card.checked;
+                            activate => {
+                                root.pointer-focus = true;
+                                fs.focus();
+                                root.chose(self.card.id);
+                            }
+                        }
+                    }
+                }
+            }
+            if !root.radio: Rectangle {
+                accessible-role: list;
+                accessible-label: root.label;
+                VerticalLayout {
+                    spacing: root.gap;
+                    for r in root.rows: HorizontalLayout {
+                        spacing: root.gap;
+                        for c in root.cols: CheckCard {
+                            property <int> k: r * root.cols + c;
+                            horizontal-stretch: 1;
+                            preferred-width: 100px;
+                            blank: self.k >= root.count;
+                            card: root.cards[self.k];
+                            tile: root.tiles;
+                            mark: root.marks;
+                            activate => {
+                                root.toggled(self.card.id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

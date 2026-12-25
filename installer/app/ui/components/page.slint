@@ -1,5 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
+import { Wizard } from "../wizard.slint";
 import { Rail } from "rail.slint";
 import { Band } from "band.slint";
 
@@ -73,5 +74,19 @@ export component Content inherits ScrollView {
     }
     changed content-height => {
         clamp-scroll();
+    }
+    changed visible-height => {
+        Wizard.view-height = self.visible-height;
+    }
+    changed visible-width => {
+        Wizard.view-width = self.visible-width;
+    }
+    changed absolute-position => {
+        Wizard.view-top = self.absolute-position.y;
+    }
+    init => {
+        Wizard.view-top = self.absolute-position.y;
+        Wizard.view-height = self.visible-height;
+        Wizard.view-width = self.visible-width;
     }
 }

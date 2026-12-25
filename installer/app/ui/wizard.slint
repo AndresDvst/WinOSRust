@@ -1,4 +1,5 @@
 import { Status } from "theme.slint";
+import { ChipKind } from "components/chip.slint";
 
 export struct Check {
     title: string,
@@ -21,11 +22,78 @@ export struct Appx {
     checked: bool,
 }
 
+export enum CardState { on, off, forced }
+
+export enum LogoKind { mono, image, ink, windows }
+
+export struct ChipData {
+    text: string,
+    kind: ChipKind,
+}
+
+export struct Card {
+    id: string,
+    name: string,
+    desc: string,
+    mono: string,
+    logo: LogoKind,
+    icon: image,
+    chips: [ChipData],
+    checked: bool,
+    state: CardState,
+    reason: string,
+    warn: bool,
+}
+
+export struct Section {
+    key: string,
+    title: string,
+    meta: string,
+    radio: bool,
+    columns: int,
+    tiles: bool,
+    tab: int,
+    fallback: string,
+    cards: [Card],
+}
+
+export struct SectionLive {
+    picked: int,
+    nothing-left: bool,
+}
+
+export struct Hardware {
+    kind: string,
+    name: string,
+    mono: string,
+}
+
+export struct PromptTheme {
+    name: string,
+    colors: [color],
+    inks: [color],
+}
+
+export struct TabInfo {
+    key: string,
+    title: string,
+    picked: int,
+}
+
+export struct Question {
+    role: string,
+    title: string,
+    cards: [Card],
+}
+
 export global Wizard {
     in-out property <int> screen: 0;
     in property <bool> startup;
     in property <bool> splash-started;
     in-out property <length> scroll;
+    in-out property <length> view-top;
+    in-out property <length> view-height;
+    in-out property <length> view-width: 776px;
 
     in property <[Check]> checks;
     in property <int> notices;
@@ -35,6 +103,45 @@ export global Wizard {
     in property <int> appx-checked;
     in-out property <bool> appx-expanded;
 
+    in property <[Hardware]> hardware;
+    in property <[Card]> updates;
+    in property <[Card]> vendor-apps;
+
+    in property <[Section]> personal;
+    in property <[SectionLive]> personal-live;
+    in property <string> interface-id;
+    in property <string> interface-name;
+    in property <int> shared-roles;
+
+    in property <[Card]> always;
+    in property <[Card]> terminals;
+    in property <int> terminals-picked;
+    in property <int> terminals-max: 2;
+    in property <[Card]> prompts;
+    in property <string> prompt-id;
+    in property <[Card]> fastfetch;
+    in property <[Card]> shells;
+    in property <[Card]> cli;
+    in property <[PromptTheme]> omp-themes;
+    in property <[PromptTheme]> starship-themes;
+    in property <[PromptTheme]> fastfetch-themes;
+    in property <[string]> omp-names;
+    in property <[string]> starship-names;
+    in property <[string]> fastfetch-names;
+    in-out property <int> omp-theme;
+    in-out property <int> starship-theme;
+    in-out property <int> fastfetch-theme;
+
+    in property <[TabInfo]> tabs;
+    in-out property <int> tab;
+    in property <[Section]> optional;
+    in property <string> query;
+    in property <int> matches;
+    in property <int> optional-picked;
+    in property <string> personal-summary;
+
+    in property <[Question]> questions;
+
     callback next();
     callback back();
     callback quit();
@@ -43,4 +150,21 @@ export global Wizard {
     callback recheck();
     callback appx-toggled(int);
     callback appx-set-all(bool);
+    callback toggled(string);
+    callback pick(string, string);
+    callback step(string, int);
+    callback answer(string, string);
+    callback answer-step(string, int);
+    callback driver-toggled(string);
+    callback rescan();
+    callback search(string);
+    callback go-to(int);
+
+    public function reveal(y: length, h: length) {
+        if y < self.view-top {
+            self.scroll += self.view-top - y + 12px;
+        } else if y + h > self.view-top + self.view-height {
+            self.scroll -= y + h - self.view-top - self.view-height + 12px;
+        }
+    }
 }

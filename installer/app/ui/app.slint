@@ -1,13 +1,20 @@
 import { Palette } from "std-widgets.slint";
 import { Theme, Status } from "theme.slint";
-import { Wizard, Check, Level, Appx } from "wizard.slint";
+import { Wizard, Check, Level, Appx, Card, CardState, LogoKind, ChipData, Section, SectionLive, Hardware, PromptTheme, TabInfo, Question } from "wizard.slint";
+import { ChipKind } from "components/chip.slint";
+import { Logos } from "components/logos.slint";
 import { Mica } from "components/backdrop.slint";
 import { Splash } from "screens/s00_splash.slint";
 import { Welcome } from "screens/s01_welcome.slint";
 import { Checks } from "screens/s02_checks.slint";
 import { Tweaks } from "screens/s03_tweaks.slint";
+import { Drivers } from "screens/s04_drivers.slint";
+import { Personal } from "screens/s05_personal.slint";
+import { Terminal } from "screens/s06_terminal.slint";
+import { Optional } from "screens/s07_optional.slint";
+import { Questions } from "screens/s08_questions.slint";
 
-export { Theme, Status, Wizard, Check, Level, Appx, Palette }
+export { Theme, Status, Wizard, Check, Level, Appx, Palette, Card, CardState, LogoKind, ChipData, ChipKind, Section, SectionLive, Hardware, PromptTheme, TabInfo, Question, Logos }
 
 export component AppWindow inherits Window {
     title: "WinOSRust";
@@ -25,6 +32,11 @@ export component AppWindow inherits Window {
     if Wizard.screen == 1: Welcome { }
     if Wizard.screen == 2: Checks { }
     if Wizard.screen == 3: Tweaks { }
+    if Wizard.screen == 4: Drivers { }
+    if Wizard.screen == 5: Personal { }
+    if Wizard.screen == 6: Terminal { }
+    if Wizard.screen == 7: Optional { }
+    if Wizard.screen == 8: Questions { }
 
     splash := Splash {
         started: Wizard.splash-started;

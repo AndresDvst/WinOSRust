@@ -5309,6 +5309,7 @@ dependencies = [
  "png",
  "slint",
  "slint-build",
+ "winosrust-core",
  "winresource",
 ]
 

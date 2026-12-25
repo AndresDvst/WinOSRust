@@ -1,0 +1,81 @@
+import { Wizard } from "../wizard.slint";
+import { Icons } from "../components/icons.slint";
+import { Button, ButtonKind } from "../components/button.slint";
+import { Foot } from "../components/foot.slint";
+import { InfoBar, InfoKind } from "../components/infobar.slint";
+import { DefLine } from "../components/cat.slint";
+import { SectionView } from "../components/section.slint";
+import { Page, Content } from "../components/page.slint";
+
+export component Personal inherits Rectangle {
+    property <bool> other-shell: Wizard.interface-id == "norbanner" || Wizard.interface-id == "smooth";
+
+    Page {
+        step: 5;
+        icon: Icons.palette;
+        title: @tr("Personalización");
+        subtitle: @tr("Elige qué programa usas para cada cosa. Si no eliges nada, se queda el de Windows; si eliges varios, luego te preguntamos cuál va primero.");
+        about => {
+            Wizard.about();
+        }
+        primary => {
+            Wizard.next();
+        }
+
+        Content {
+            scroll <=> Wizard.scroll;
+            VerticalLayout {
+                padding-left: 32px;
+                padding-right: 32px;
+                padding-top: 18px;
+                padding-bottom: 28px;
+                alignment: start;
+                for section[i] in Wizard.personal: VerticalLayout {
+                    padding-top: i == 0 ? 4px : 24px;
+                    SectionView {
+                        section: section;
+                        live: Wizard.personal-live[i];
+                        if section.key == "winrust" && root.other-shell: VerticalLayout {
+                            padding-bottom: 8px;
+                            InfoBar {
+                                kind: InfoKind.brand;
+                                icon: Icons.swap;
+                                lead: @tr("Has elegido {}.", Wizard.interface-name);
+                                text: @tr("La barra de WinRust (topbar) no se puede usar con ella, y su explorador se instala como rust-explorer-app: una ventana normal junto a tu barra.");
+                            }
+                        }
+                        if section.key == "winrust" && Wizard.interface-id == "winrust": VerticalLayout {
+                            padding-bottom: 8px;
+                            InfoBar {
+                                kind: InfoKind.brand;
+                                icon: Icons.swap;
+                                lead: @tr("Has elegido WinRust como interfaz.");
+                                text: @tr("topbar se marca solo y rust-explorer pasa a ser el escritorio. Smooth y Norbanner quedan fuera. Si eliges frame-rust, usará el «native desktop mode» de WinRust.");
+                            }
+                        }
+                    }
+                    if section.key == "winrust": DefLine {
+                        windows: false;
+                        text: @tr("No se ofrecen debloat (la telemetría va en el paso 3) ni purge (borra apps de Windows para siempre). Todo WinRust va sin firmar y es muy joven.");
+                    }
+                }
+            }
+        }
+        Foot {
+            note: Wizard.shared-roles > 0 ? @tr("En {n} apartado has elegido varias: luego te preguntamos cuál va primero." | "En {n} apartados has elegido varias: luego te preguntamos cuál va primero." % Wizard.shared-roles) : @tr("Si no eliges nada en un apartado, se queda el de Windows.");
+            Button {
+                text: @tr("Atrás");
+                clicked => {
+                    Wizard.back();
+                }
+            }
+            Button {
+                text: @tr("Siguiente");
+                kind: ButtonKind.primary;
+                clicked => {
+                    Wizard.next();
+                }
+            }
+        }
+    }
+}

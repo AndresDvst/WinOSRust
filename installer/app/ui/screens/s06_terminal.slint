@@ -1,0 +1,338 @@
+import { ComboBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Wizard, PromptTheme } from "../wizard.slint";
+import { Icons } from "../components/icons.slint";
+import { Button, ButtonKind } from "../components/button.slint";
+import { Foot } from "../components/foot.slint";
+import { Chip } from "../components/chip.slint";
+import { CatHeader } from "../components/cat.slint";
+import { CardGrid } from "../components/card-grid.slint";
+import { Page, Content } from "../components/page.slint";
+
+component Term inherits Rectangle {
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: rgba(255, 255, 255, 0.06);
+    background: #14110f;
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 0px;
+        @children
+    }
+}
+
+component Seg inherits Rectangle {
+    in property <string> text;
+    in property <color> ink;
+    horizontal-stretch: 0;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: root.text;
+            font-family: Theme.mono;
+            font-size: 12px;
+            color: root.ink;
+        }
+    }
+}
+
+component PromptPreview inherits Term {
+    in property <PromptTheme> theme;
+    accessible-role: AccessibleRole.text;
+    accessible-label: @tr("Vista previa del prompt: {}", theme.name);
+
+    HorizontalLayout {
+        alignment: start;
+        Seg {
+            text: @tr("usuario");
+            background: root.theme.colors[0];
+            ink: root.theme.inks[0];
+        }
+        Seg {
+            text: "~\\proyectos";
+            background: root.theme.colors[1];
+            ink: root.theme.inks[1];
+        }
+        Seg {
+            text: "main ✓";
+            background: root.theme.colors[2];
+            ink: root.theme.inks[2];
+        }
+    }
+    Text {
+        text: "❯ fastfetch";
+        font-family: Theme.mono;
+        font-size: 12px;
+        color: #ff9a66;
+    }
+}
+
+component FetchLine inherits HorizontalLayout {
+    in property <string> art;
+    in property <string> key;
+    in property <string> value;
+    in property <PromptTheme> theme;
+    spacing: 12px;
+    alignment: start;
+    Text {
+        text: root.art;
+        font-family: Theme.mono;
+        font-size: 12px;
+        color: root.theme.colors[0];
+    }
+    Text {
+        text: root.key;
+        font-family: Theme.mono;
+        font-size: 12px;
+        font-weight: 600;
+        color: root.theme.colors[1];
+    }
+    Text {
+        text: root.value;
+        font-family: Theme.mono;
+        font-size: 12px;
+        color: #e2dbd6;
+    }
+}
+
+component FetchPreview inherits Term {
+    in property <PromptTheme> theme;
+    accessible-role: AccessibleRole.text;
+    accessible-label: @tr("Vista previa de Fastfetch: {}", theme.name);
+
+    FetchLine {
+        art: " ▄▄▄▄ ▄▄▄▄";
+        key: "usuario@PC";
+        theme: root.theme;
+    }
+    FetchLine {
+        art: " ████ ████";
+        key: "SO ";
+        value: "Windows 11 Pro";
+        theme: root.theme;
+    }
+    FetchLine {
+        art: " ████ ████";
+        key: "CPU";
+        value: "Core i5-12400";
+        theme: root.theme;
+    }
+    FetchLine {
+        art: " ▀▀▀▀ ▀▀▀▀";
+        key: "RAM";
+        value: "3,1 / 16 GiB";
+        theme: root.theme;
+    }
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <[string]> names;
+    in-out property <int> current;
+    spacing: 6px;
+    Text {
+        text: root.label;
+        font-weight: 600;
+        color: Theme.text;
+        accessible-role: none;
+    }
+    ComboBox {
+        model: root.names;
+        current-index <=> root.current;
+        accessible-label: root.label;
+    }
+}
+
+component Small inherits Text {
+    font-size: 12px;
+    color: Theme.text2;
+}
+
+export component Terminal inherits Rectangle {
+    Page {
+        step: 6;
+        icon: Icons.term;
+        title: @tr("Terminal");
+        subtitle: @tr("Terminal, prompt y herramientas de consola. Git va siempre.");
+        about => {
+            Wizard.about();
+        }
+        primary => {
+            Wizard.next();
+        }
+
+        Content {
+            scroll <=> Wizard.scroll;
+            VerticalLayout {
+                padding-left: 32px;
+                padding-right: 32px;
+                padding-top: 18px;
+                padding-bottom: 28px;
+                alignment: start;
+                CardGrid {
+                    cards: Wizard.always;
+                    columns: 1;
+                    label: @tr("Se instala siempre");
+                }
+                Rectangle { height: 24px; }
+                CatHeader {
+                    key: "terminal";
+                    title: @tr("Terminal");
+                    meta: @tr("Elige 1 o 2 · {} de {} elegidas", Wizard.terminals-picked, Wizard.terminals-max);
+                }
+                CardGrid {
+                    cards: Wizard.terminals;
+                    columns: 3;
+                    label: @tr("Terminal");
+                    toggled(id) => {
+                        Wizard.toggled(id);
+                    }
+                }
+                Rectangle { height: 24px; }
+                CatHeader {
+                    key: "prompt";
+                    title: @tr("Prompt");
+                    meta: @tr("Uno solo: los dos escriben en el perfil de PowerShell");
+                    VerticalLayout {
+                        alignment: center;
+                        Chip {
+                            text: @tr("Necesita una Nerd Font");
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    CardGrid {
+                        horizontal-stretch: 1;
+                        preferred-width: 100px;
+                        cards: Wizard.prompts;
+                        columns: 1;
+                        radio: true;
+                        label: @tr("Prompt");
+                        chose(id) => {
+                            Wizard.pick("prompt", id);
+                        }
+                        step(delta) => {
+                            Wizard.step("prompt", delta);
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        preferred-width: 100px;
+                        alignment: start;
+                        spacing: 6px;
+                        if Wizard.prompt-id == "oh-my-posh": Field {
+                            label: @tr("Tema de Oh My Posh");
+                            names: Wizard.omp-names;
+                            current <=> Wizard.omp-theme;
+                        }
+                        if Wizard.prompt-id == "starship": Field {
+                            label: @tr("Preset de Starship");
+                            names: Wizard.starship-names;
+                            current <=> Wizard.starship-theme;
+                        }
+                        if Wizard.prompt-id == "oh-my-posh" || Wizard.prompt-id == "starship": VerticalLayout {
+                            padding-top: 6px;
+                            spacing: 4px;
+                            Small {
+                                text: @tr("Vista previa");
+                            }
+                            PromptPreview {
+                                theme: Wizard.prompt-id == "starship" ? Wizard.starship-themes[Wizard.starship-theme] : Wizard.omp-themes[Wizard.omp-theme];
+                            }
+                        }
+                        if Wizard.prompt-id != "oh-my-posh" && Wizard.prompt-id != "starship": Small {
+                            text: @tr("Sin prompt nuevo, PowerShell se queda como está.");
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                Rectangle { height: 24px; }
+                CatHeader {
+                    key: "fastfetch";
+                    title: @tr("Fastfetch");
+                    meta: @tr("Resumen del sistema al abrir la terminal · opcional");
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        preferred-width: 100px;
+                        alignment: start;
+                        spacing: 12px;
+                        CardGrid {
+                            cards: Wizard.fastfetch;
+                            columns: 1;
+                            label: @tr("Fastfetch");
+                            toggled(id) => {
+                                Wizard.toggled(id);
+                            }
+                        }
+                        if Wizard.fastfetch[0].checked: Field {
+                            label: @tr("Preset de Fastfetch");
+                            names: Wizard.fastfetch-names;
+                            current <=> Wizard.fastfetch-theme;
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        preferred-width: 100px;
+                        alignment: start;
+                        FetchPreview {
+                            theme: Wizard.fastfetch-themes[Wizard.fastfetch-theme];
+                            opacity: Wizard.fastfetch[0].checked ? 1 : 0.5;
+                        }
+                    }
+                }
+                Rectangle { height: 24px; }
+                CatHeader {
+                    key: "shell";
+                    title: @tr("Shell y multiplexor");
+                }
+                CardGrid {
+                    cards: Wizard.shells;
+                    columns: 2;
+                    label: @tr("Shell y multiplexor");
+                    toggled(id) => {
+                        Wizard.toggled(id);
+                    }
+                }
+                Rectangle { height: 24px; }
+                CatHeader {
+                    key: "cli";
+                    title: @tr("Herramientas de consola");
+                    meta: @tr("Todas en Rust");
+                }
+                CardGrid {
+                    cards: Wizard.cli;
+                    columns: 4;
+                    tiles: true;
+                    label: @tr("Herramientas de consola");
+                    toggled(id) => {
+                        Wizard.toggled(id);
+                    }
+                }
+            }
+        }
+        Foot {
+            note: Wizard.terminals-picked > 1 ? @tr("Has elegido {} terminales: luego te preguntamos cuál abre con el atajo.", Wizard.terminals-picked) : @tr("La terminal elegida abre con Ctrl+Alt+T.");
+            Button {
+                text: @tr("Atrás");
+                clicked => {
+                    Wizard.back();
+                }
+            }
+            Button {
+                text: @tr("Siguiente");
+                kind: ButtonKind.primary;
+                clicked => {
+                    Wizard.next();
+                }
+            }
+        }
+    }
+}

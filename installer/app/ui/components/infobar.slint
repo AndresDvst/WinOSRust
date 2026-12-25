@@ -13,7 +13,7 @@ export component InfoBar inherits Rectangle {
     border-color: kind == InfoKind.brand ? Theme.accent-strong : Theme.stroke;
     background: kind == InfoKind.warn ? Theme.warn-bg : kind == InfoKind.ok ? Theme.ok-bg : kind == InfoKind.brand ? @linear-gradient(90deg, Theme.accent-soft 0%, Theme.card 100%) : Theme.info-bg;
     accessible-role: AccessibleRole.text;
-    accessible-label: lead + " " + text;
+    accessible-label: lead == "" ? text : lead + " " + text;
 
     HorizontalLayout {
         padding-left: 14px;
@@ -34,7 +34,7 @@ export component InfoBar inherits Rectangle {
             vertical-alignment: center;
             default-font-size: 13px;
             default-color: Theme.text;
-            text: @markdown("**\{root.lead}** \{root.text}");
+            text: root.lead == "" ? @markdown("\{root.text}") : @markdown("**\{root.lead}** \{root.text}");
         }
         @children
     }

@@ -11,6 +11,7 @@ name = "winosrust"
 path = "src/main.rs"
 
 [dependencies]
+winosrust-core = { path = "../core" }
 slint = { version = "1.19.1", default-features = false, features = [
     "std",
     "backend-winit",

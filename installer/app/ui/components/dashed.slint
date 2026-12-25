@@ -1,0 +1,66 @@
+export component Dashed inherits Path {
+    in property <length> radius;
+    in property <color> color;
+    in property <length> line: 1px;
+    property <float> w: self.width / 1px;
+    property <float> h: self.height / 1px;
+    property <float> i: self.line / 2px;
+    property <float> r: Math.max(0, self.radius / 1px - self.i);
+    viewbox-width: self.w;
+    viewbox-height: self.h;
+    stroke: self.color;
+    stroke-width: self.line;
+    stroke-dash-array: [3px, 3px];
+    fill: transparent;
+    accessible-role: none;
+
+    MoveTo {
+        x: root.r + root.i;
+        y: root.i;
+    }
+    LineTo {
+        x: root.w - root.r - root.i;
+        y: root.i;
+    }
+    ArcTo {
+        x: root.w - root.i;
+        y: root.r + root.i;
+        radius-x: root.r;
+        radius-y: root.r;
+        sweep: true;
+    }
+    LineTo {
+        x: root.w - root.i;
+        y: root.h - root.r - root.i;
+    }
+    ArcTo {
+        x: root.w - root.r - root.i;
+        y: root.h - root.i;
+        radius-x: root.r;
+        radius-y: root.r;
+        sweep: true;
+    }
+    LineTo {
+        x: root.r + root.i;
+        y: root.h - root.i;
+    }
+    ArcTo {
+        x: root.i;
+        y: root.h - root.r - root.i;
+        radius-x: root.r;
+        radius-y: root.r;
+        sweep: true;
+    }
+    LineTo {
+        x: root.i;
+        y: root.r + root.i;
+    }
+    ArcTo {
+        x: root.r + root.i;
+        y: root.i;
+        radius-x: root.r;
+        radius-y: root.r;
+        sweep: true;
+    }
+    Close { }
+}

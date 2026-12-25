@@ -1,0 +1,306 @@
+import { Theme } from "../theme.slint";
+import { Wizard, Card, CardState, LogoKind, ChipData } from "../wizard.slint";
+import { Icon, Icons } from "icons.slint";
+import { Chip, ChipWords } from "chip.slint";
+import { CheckMark } from "checkbox.slint";
+import { Radio } from "level-card.slint";
+import { FocusRing } from "focus-ring.slint";
+import { Dashed } from "dashed.slint";
+
+export component AppLogo inherits Rectangle {
+    in property <LogoKind> kind;
+    in property <image> icon;
+    in property <string> mono;
+    in property <length> size: 40px;
+    in property <bool> dim;
+    width: size;
+    height: size;
+    border-radius: size * 9 / 40;
+    border-width: kind == LogoKind.mono ? 0px : 1px;
+    border-color: kind == LogoKind.windows ? Theme.stroke2 : kind == LogoKind.ink ? #1d1a18 : rgba(0, 0, 0, 0.07);
+    background: kind == LogoKind.image ? #ffffff : kind == LogoKind.ink ? #1d1a18 : kind == LogoKind.windows ? Theme.card : @linear-gradient(135deg, #4a423d 0%, #2a2522 100%);
+    opacity: dim ? 0.55 : 1;
+    clip: true;
+    accessible-role: none;
+
+    if root.kind == LogoKind.image || root.kind == LogoKind.ink: Image {
+        width: root.size * 0.8;
+        height: root.size * 0.8;
+        source: root.icon;
+        image-fit: contain;
+    }
+    if root.kind == LogoKind.mono: Text {
+        text: root.mono;
+        font-family: Theme.display;
+        font-size: root.size * 15 / 40;
+        font-weight: 600;
+        color: #ffffff;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.kind == LogoKind.windows: Icon {
+        commands: Icons.win;
+        size: root.size / 2;
+        color: Theme.text2;
+    }
+}
+
+component ChipFlow inherits Rectangle {
+    in property <[ChipData]> chips;
+    property <length> gap: 4px;
+    property <length> line-gap: 22px;
+    property <int> n: chips.length;
+    min-width: 0px;
+    height: n == 0 ? 0px : (n == 1 ? c0.y : n == 2 ? c1.y : n == 3 ? c2.y : n == 4 ? c3.y : n == 5 ? c4.y : c5.y) + 18px;
+    accessible-role: none;
+
+    c0 := Chip {
+        x: 0;
+        y: 0;
+        width: self.preferred-width;
+        visible: root.n > 0;
+        text: ChipWords.word(root.chips[0].text);
+        kind: root.chips[0].kind;
+    }
+    c1 := Chip {
+        property <length> after: c0.x + c0.width + root.gap;
+        property <bool> fits: self.after + self.width <= root.width;
+        x: self.fits ? self.after : 0;
+        y: self.fits ? c0.y : c0.y + root.line-gap;
+        width: self.preferred-width;
+        visible: root.n > 1;
+        text: ChipWords.word(root.chips[1].text);
+        kind: root.chips[1].kind;
+    }
+    c2 := Chip {
+        property <length> after: c1.x + c1.width + root.gap;
+        property <bool> fits: self.after + self.width <= root.width;
+        x: self.fits ? self.after : 0;
+        y: self.fits ? c1.y : c1.y + root.line-gap;
+        width: self.preferred-width;
+        visible: root.n > 2;
+        text: ChipWords.word(root.chips[2].text);
+        kind: root.chips[2].kind;
+    }
+    c3 := Chip {
+        property <length> after: c2.x + c2.width + root.gap;
+        property <bool> fits: self.after + self.width <= root.width;
+        x: self.fits ? self.after : 0;
+        y: self.fits ? c2.y : c2.y + root.line-gap;
+        width: self.preferred-width;
+        visible: root.n > 3;
+        text: ChipWords.word(root.chips[3].text);
+        kind: root.chips[3].kind;
+    }
+    c4 := Chip {
+        property <length> after: c3.x + c3.width + root.gap;
+        property <bool> fits: self.after + self.width <= root.width;
+        x: self.fits ? self.after : 0;
+        y: self.fits ? c3.y : c3.y + root.line-gap;
+        width: self.preferred-width;
+        visible: root.n > 4;
+        text: ChipWords.word(root.chips[4].text);
+        kind: root.chips[4].kind;
+    }
+    c5 := Chip {
+        property <length> after: c4.x + c4.width + root.gap;
+        property <bool> fits: self.after + self.width <= root.width;
+        x: self.fits ? self.after : 0;
+        y: self.fits ? c4.y : c4.y + root.line-gap;
+        width: self.preferred-width;
+        visible: root.n > 5;
+        text: ChipWords.word(root.chips[5].text);
+        kind: root.chips[5].kind;
+    }
+}
+
+component Line inherits HorizontalLayout {
+    in property <string> icon;
+    in property <color> tint;
+    in property <string> text;
+    in property <color> color;
+    spacing: 6px;
+    if root.icon != "": VerticalLayout {
+        padding-top: 1px;
+        alignment: start;
+        Icon {
+            commands: root.icon;
+            size: 14px;
+            color: root.tint;
+        }
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.text;
+        font-size: 12px;
+        color: root.color;
+        wrap: word-wrap;
+    }
+}
+
+component CardBody inherits Rectangle {
+    in property <Card> card;
+    in property <bool> radio;
+    in property <bool> tile;
+    in property <bool> blank;
+    in property <bool> mark: true;
+    in property <bool> hover;
+    in property <bool> ring;
+    callback activate();
+
+    property <bool> off: card.state == CardState.off;
+    property <bool> forced: card.state == CardState.forced;
+    out property <bool> live: !off && !forced;
+
+    visible: !blank;
+    min-width: 0px;
+    border-radius: tile ? 8px : 10px;
+    border-width: off ? 0px : card.checked ? 2px : 1px;
+    border-color: card.checked ? Theme.accent-strong : root.hover && live ? Theme.stroke2 : Theme.stroke;
+    background: off ? Theme.card2 : Theme.card;
+    animate border-color { duration: Theme.reduce-motion ? 0ms : 120ms; }
+    accessible-checkable: true;
+    accessible-checked: card.checked;
+    accessible-enabled: live;
+    accessible-label: card.name;
+    accessible-description: live ? card.desc : card.reason;
+    accessible-action-default => {
+        if root.live {
+            root.activate();
+        }
+    }
+
+    if root.card.checked: Rectangle {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        border-radius: parent.border-radius - 2px;
+        background: @linear-gradient(135deg, Theme.sel 0%, transparent 80%);
+    }
+
+    if root.off: Dashed {
+        width: parent.width;
+        height: parent.height;
+        radius: parent.border-radius;
+        color: Theme.stroke2;
+    }
+
+    HorizontalLayout {
+        padding: root.tile ? 8px : 12px;
+        padding-right: root.mark ? (root.tile ? 34px : 40px) : (root.tile ? 8px : 12px);
+        spacing: root.tile ? 10px : 12px;
+        VerticalLayout {
+            alignment: root.tile ? center : start;
+            AppLogo {
+                kind: root.card.logo;
+                icon: root.card.icon;
+                mono: root.card.mono;
+                size: root.tile ? 28px : 40px;
+                dim: root.off;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: root.tile ? center : start;
+            spacing: 2px;
+            Text {
+                text: root.card.name;
+                font-weight: 600;
+                color: root.off ? Theme.disabled : Theme.text;
+                wrap: word-wrap;
+            }
+            if root.live && root.card.desc != "": Line {
+                icon: root.card.warn ? Icons.warn : "";
+                tint: Theme.warn;
+                text: root.card.desc;
+                color: Theme.text2;
+            }
+            if !root.live && root.card.reason != "": Line {
+                icon: root.tile ? "" : Icons.lock;
+                tint: Theme.text2;
+                text: root.card.reason;
+                color: Theme.text2;
+            }
+            if !root.tile && root.card.chips.length > 0: VerticalLayout {
+                padding-top: 6px;
+                ChipFlow {
+                    chips: root.card.chips;
+                }
+            }
+        }
+    }
+
+    if root.mark && root.radio: Radio {
+        x: parent.width - self.width - (root.tile ? 10px : 12px);
+        y: root.tile ? (parent.height - self.height) / 2 : 12px;
+        checked: root.card.checked;
+        opacity: root.live ? 1 : 0.45;
+    }
+    if root.mark && !root.radio: CheckMark {
+        x: parent.width - self.width - (root.tile ? 10px : 12px);
+        y: root.tile ? (parent.height - self.height) / 2 : 12px;
+        checked: root.card.checked;
+        opacity: root.live ? 1 : 0.45;
+    }
+
+    if root.ring: FocusRing {
+        target-width: parent.width;
+        target-height: parent.height;
+        radius: parent.border-radius;
+    }
+}
+
+export component CheckCard inherits CardBody {
+    property <bool> keyboard-focus: true;
+    property <bool> pointer-focus;
+    forward-focus: fs;
+    hover: ta.has-hover;
+    ring: fs.has-focus && root.keyboard-focus;
+    accessible-role: checkbox;
+
+    ta := TouchArea {
+        enabled: root.live && root.mark && !root.blank;
+        clicked => {
+            root.pointer-focus = true;
+            fs.focus();
+            root.activate();
+        }
+    }
+
+    fs := FocusScope {
+        enabled: root.live && root.mark && !root.blank;
+        focus-on-click: false;
+        focus-gained(reason) => {
+            root.keyboard-focus = !root.pointer-focus && reason != FocusReason.pointer-click;
+            if root.keyboard-focus {
+                Wizard.reveal(root.absolute-position.y, root.height);
+            }
+        }
+        focus-lost => {
+            root.pointer-focus = false;
+        }
+        key-pressed(event) => {
+            if event.text == Key.Space && !event.repeat {
+                root.activate();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+export component RadioCard inherits CardBody {
+    in property <bool> focused;
+    radio: true;
+    hover: ta.has-hover;
+    ring: root.focused;
+    accessible-role: radio-button;
+
+    ta := TouchArea {
+        enabled: root.live && !root.blank;
+        clicked => {
+            root.activate();
+        }
+    }
+}

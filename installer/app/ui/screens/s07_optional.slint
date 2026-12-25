@@ -1,0 +1,107 @@
+import { Theme } from "../theme.slint";
+import { Wizard } from "../wizard.slint";
+import { Icons } from "../components/icons.slint";
+import { Button, ButtonKind, ButtonSize } from "../components/button.slint";
+import { Foot } from "../components/foot.slint";
+import { InfoBar } from "../components/infobar.slint";
+import { SectionView } from "../components/section.slint";
+import { Tabs, SearchBox } from "../components/tabs.slint";
+import { Page, Content } from "../components/page.slint";
+
+export component Optional inherits Rectangle {
+    property <bool> searching: Wizard.query != "";
+
+    Page {
+        step: 7;
+        icon: Icons.grid;
+        title: @tr("Opcionales");
+        subtitle: @tr("Más apps que no cambian atajos de Windows. Elige solo lo que vayas a usar.");
+        about => {
+            Wizard.about();
+        }
+        primary => {
+            Wizard.next();
+        }
+
+        Content {
+            scroll <=> Wizard.scroll;
+            VerticalLayout {
+                padding-left: 32px;
+                padding-right: 32px;
+                padding-top: 18px;
+                padding-bottom: 28px;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Tabs {
+                        horizontal-stretch: 1;
+                        tabs: Wizard.tabs;
+                        current <=> Wizard.tab;
+                        opacity: root.searching ? 0.6 : 1;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        SearchBox {
+                            placeholder: @tr("Buscar en todas");
+                            edited(text) => {
+                                Wizard.search(text);
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.stroke;
+                }
+                Rectangle { height: 14px; }
+                if !root.searching && Wizard.tab == 0: InfoBar {
+                    icon: Icons.palette;
+                    text: @tr("Elegido en Personalización: {}", Wizard.personal-summary);
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Cambiar");
+                            kind: ButtonKind.subtle;
+                            size: ButtonSize.small;
+                            clicked => {
+                                Wizard.go-to(5);
+                            }
+                        }
+                    }
+                }
+                if root.searching && Wizard.matches == 0: Text {
+                    text: @tr("Nada coincide con «{}». Prueba con otra palabra; no hace falta escribir tildes.", Wizard.query);
+                    color: Theme.text2;
+                    wrap: word-wrap;
+                }
+                if root.searching && Wizard.matches > 0: Text {
+                    text: @tr("{n} resultado en todas las pestañas" | "{n} resultados en todas las pestañas" % Wizard.matches);
+                    font-size: 12px;
+                    color: Theme.text2;
+                }
+                for section[i] in Wizard.optional: VerticalLayout {
+                    if (root.searching ? section.cards.length > 0 : section.tab == Wizard.tab): SectionView {
+                        section: section;
+                        small-header: true;
+                    }
+                }
+            }
+        }
+        Foot {
+            note: @tr("{n} elegida en total." | "{n} elegidas en total." % Wizard.optional-picked);
+            Button {
+                text: @tr("Atrás");
+                clicked => {
+                    Wizard.back();
+                }
+            }
+            Button {
+                text: @tr("Siguiente");
+                kind: ButtonKind.primary;
+                clicked => {
+                    Wizard.next();
+                }
+            }
+        }
+    }
+}

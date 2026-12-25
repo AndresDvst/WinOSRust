@@ -1,0 +1,171 @@
+import { Theme } from "../theme.slint";
+import { TabInfo } from "../wizard.slint";
+import { Icon, Icons } from "icons.slint";
+import { Cats } from "cat.slint";
+import { FocusRing } from "focus-ring.slint";
+
+component TabLabel inherits Rectangle {
+    in property <TabInfo> info;
+    in property <bool> selected;
+    in property <bool> focused;
+    in property <int> index;
+    in property <int> count;
+    callback clicked();
+    height: 38px;
+    border-radius: 6px;
+    background: ta.has-hover && !selected ? Theme.hover : transparent;
+    accessible-role: AccessibleRole.tab;
+    accessible-label: info.title;
+    accessible-description: @tr("{n} elegida" | "{n} elegidas" % info.picked);
+    accessible-item-selected: selected;
+    accessible-item-index: index;
+    accessible-item-count: count;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                commands: Cats.icon(root.info.key);
+                color: root.selected ? Theme.text : Theme.text2;
+            }
+        }
+        Text {
+            text: @tr("{} · {}", root.info.title, root.info.picked);
+            font-weight: root.selected ? 600 : 400;
+            color: root.selected ? Theme.text : Theme.text2;
+            vertical-alignment: center;
+        }
+    }
+    if root.selected: Rectangle {
+        x: 12px;
+        y: parent.height - 3px;
+        width: parent.width - 24px;
+        height: 3px;
+        border-radius: 2px;
+        background: Theme.accent-strong;
+    }
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+    if root.focused: FocusRing {
+        target-width: parent.width;
+        target-height: parent.height;
+        radius: 6px;
+    }
+}
+
+export component Tabs inherits Rectangle {
+    in property <[TabInfo]> tabs;
+    in-out property <int> current;
+    property <bool> keyboard-focus: true;
+    property <bool> pointer-focus;
+    forward-focus: fs;
+    accessible-role: tab-list;
+    accessible-label: @tr("Categorías");
+
+    fs := FocusScope {
+        focus-on-click: false;
+        focus-gained(reason) => {
+            root.keyboard-focus = !root.pointer-focus && reason != FocusReason.pointer-click;
+        }
+        focus-lost => {
+            root.pointer-focus = false;
+        }
+        key-pressed(event) => {
+            if event.text == Key.LeftArrow && root.current > 0 {
+                root.current -= 1;
+                return accept;
+            }
+            if event.text == Key.RightArrow && root.current < root.tabs.length - 1 {
+                root.current += 1;
+                return accept;
+            }
+            return reject;
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            for tab[i] in root.tabs: TabLabel {
+                info: tab;
+                index: i;
+                count: root.tabs.length;
+                selected: i == root.current;
+                focused: i == root.current && fs.has-focus && root.keyboard-focus;
+                clicked => {
+                    root.current = i;
+                    root.pointer-focus = true;
+                    fs.focus();
+                }
+            }
+        }
+    }
+}
+
+export component SearchBox inherits Rectangle {
+    in property <string> placeholder;
+    out property <string> text: input.text;
+    callback edited(string);
+    forward-focus: input;
+    min-width: 200px;
+    preferred-width: 270px;
+    height: 32px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Theme.stroke2;
+    background: Theme.card;
+    accessible-role: none;
+
+    Rectangle {
+        x: 0;
+        y: parent.height - 2px;
+        height: 2px;
+        border-bottom-left-radius: 6px;
+        border-bottom-right-radius: 6px;
+        background: input.has-focus ? Theme.accent-strong : Theme.text2;
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                commands: Icons.search;
+                color: Theme.text2;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            if input.text == "": Text {
+                x: 0;
+                width: parent.width;
+                height: parent.height;
+                text: root.placeholder;
+                color: Theme.text2;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            input := TextInput {
+                x: 0;
+                width: parent.width;
+                height: parent.height;
+                color: Theme.text;
+                vertical-alignment: center;
+                single-line: true;
+                accessible-label: root.placeholder;
+                accessible-placeholder-text: root.placeholder;
+                edited => {
+                    root.edited(self.text);
+                }
+            }
+        }
+    }
+}

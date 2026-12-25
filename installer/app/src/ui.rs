@@ -1,12 +1,15 @@
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use slint::{ComponentHandle, Model, ModelRc, PlatformError, Timer, VecModel};
 
+use crate::choices::Choices;
 use crate::sys::fake;
 use crate::{AppWindow, Appx, Status, Theme, Wizard};
 
-pub const LAST_SCREEN: i32 = 3;
+pub const LAST_SCREEN: i32 = 8;
+pub const QUESTIONS: i32 = 8;
 pub const SPLASH: Duration = Duration::from_millis(2000);
 const SPLASH_START: Duration = Duration::from_millis(30);
 
@@ -43,10 +46,21 @@ pub fn build(options: Options) -> Result<AppWindow, PlatformError> {
     wizard.set_appx(ModelRc::from(appx.clone()));
     wizard.set_appx_checked(checked(&appx));
 
+    let choices = Rc::new(RefCell::new(Choices::new(&app)));
+    wire(&app, &choices);
+
     let weak = app.as_weak();
     wizard.on_next(move || go(&weak, 1));
     let weak = app.as_weak();
     wizard.on_back(move || go(&weak, -1));
+    let weak = app.as_weak();
+    wizard.on_go_to(move |screen| {
+        if let Some(app) = weak.upgrade() {
+            let wizard = app.global::<Wizard>();
+            wizard.set_scroll(0.0);
+            wizard.set_screen(screen.clamp(1, LAST_SCREEN));
+        }
+    });
     wizard.on_quit(|| {
         let _ = slint::quit_event_loop();
     });
@@ -110,10 +124,52 @@ fn sync_count(weak: &slint::Weak<AppWindow>, model: &VecModel<Appx>) {
     }
 }
 
+fn wire(app: &AppWindow, choices: &Rc<RefCell<Choices>>) {
+    let wizard = app.global::<Wizard>();
+    let run = {
+        let weak = app.as_weak();
+        let choices = choices.clone();
+        Rc::new(move |change: &dyn Fn(&mut Choices) -> bool| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let mut choices = choices.borrow_mut();
+            if change(&mut choices) {
+                choices.refresh(&app);
+            }
+        })
+    };
+    let r = run.clone();
+    wizard.on_toggled(move |id| r(&|c| c.toggle(&id)));
+    let r = run.clone();
+    wizard.on_pick(move |role, id| r(&|c| c.pick(&role, &id)));
+    let r = run.clone();
+    wizard.on_step(move |role, delta| r(&|c| c.step(&role, delta)));
+    let r = run.clone();
+    wizard.on_answer(move |role, id| r(&|c| c.answer(&role, &id)));
+    let r = run.clone();
+    wizard.on_answer_step(move |role, delta| r(&|c| c.answer_step(&role, delta)));
+    let r = run.clone();
+    wizard.on_search(move |text| {
+        r(&|c| {
+            c.search(&text);
+            true
+        })
+    });
+    let choices = choices.clone();
+    wizard.on_driver_toggled(move |id| choices.borrow_mut().toggle_driver(&id));
+}
+
 fn go(weak: &slint::Weak<AppWindow>, delta: i32) {
     if let Some(app) = weak.upgrade() {
         let wizard = app.global::<Wizard>();
-        let target = (wizard.get_screen() + delta).clamp(1, LAST_SCREEN);
+        let mut target = (wizard.get_screen() + delta).clamp(1, LAST_SCREEN);
+        if target == QUESTIONS && wizard.get_questions().row_count() == 0 {
+            target += delta;
+        }
+        if !(1..=LAST_SCREEN).contains(&target) {
+            return;
+        }
         wizard.set_scroll(0.0);
         wizard.set_screen(target);
     }
