@@ -315,6 +315,27 @@ fn check_plan(plan: &Plan, picked: &BTreeSet<String>) {
     }
 }
 
+fn check_owned(cat: &Catalog, plan: &Plan, picked: &BTreeSet<String>) {
+    for s in &plan.steps {
+        let StepAction::Install(id) = &s.action else {
+            continue;
+        };
+        if !picked.contains(id) {
+            continue;
+        }
+        let app = cat.apps.iter().find(|a| &a.id == id).expect("app");
+        for role in cat.roles.iter().filter(|r| app.roles.contains(&r.id)) {
+            for key in &role.owns {
+                assert!(
+                    plan.hotkeys.iter().any(|h| &h.key == key)
+                        || plan.assoc.iter().any(|(k, _)| k == key),
+                    "{picked:?}: {key} has no owner"
+                );
+            }
+        }
+    }
+}
+
 fn check_errors(errors: &[RuleError], picked: &BTreeSet<String>) {
     assert!(!errors.is_empty(), "{picked:?}");
     let has = |id: &String| picked.contains(id);
@@ -338,6 +359,7 @@ fn check_selection(cat: &Catalog, env: &Env, picked: BTreeSet<String>) -> bool {
     };
     assert_eq!(availability(cat, &s, env).len(), cat.apps.len());
     let first = resolve(cat, &s, env);
+    assert_eq!(first, resolve(cat, &s, env), "{picked:?}");
     let resolved = match first {
         Ok(Resolution::Questions(questions)) => {
             s.answers = questions
@@ -353,6 +375,7 @@ fn check_selection(cat: &Catalog, env: &Env, picked: BTreeSet<String>) -> bool {
     match resolved {
         Ok(Resolution::Plan(p)) => {
             check_plan(&p, &picked);
+            check_owned(cat, &p, &picked);
             true
         }
         Ok(Resolution::Questions(q)) => panic!("{picked:?}: answered but still asks {q:?}"),

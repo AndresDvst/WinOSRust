@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
-use winosrust_core::catalog::{Catalog, Hardware, Role};
+use winosrust_core::catalog::{Action, App, Catalog, Hardware, Role, Source, Status};
 use winosrust_core::hw::vendors;
-use winosrust_core::plan::{HotkeyOwner, Plan};
+use winosrust_core::plan::{HotkeyOwner, Plan, Process};
 use winosrust_core::rules::{
     Avail, Env, Question, Reason, Resolution, RuleError, Selection, availability, fallback_text,
     next_screen, resolve,
@@ -598,4 +598,242 @@ fn winrust_with_another_interface_is_an_exclusive_choice() {
             format!("WinRust y {name} no pueden ir juntos: elige uno.")
         );
     }
+}
+
+fn app_mut<'c>(cat: &'c mut Catalog, id: &str) -> &'c mut App {
+    cat.apps.iter_mut().find(|a| a.id == id).expect("app")
+}
+
+#[test]
+fn a_builtin_meets_a_requirement_until_a_rival_is_picked() {
+    let mut cat = Catalog::embedded();
+    app_mut(&mut cat, "alacritty").requires = ids(&["prompt-none"]);
+    let env = Env::default();
+    assert_eq!(avail(&cat, &sel(&[]), &env, "alacritty"), Avail::On);
+    assert_eq!(
+        avail(&cat, &sel(&["alacritty"]), &env, "prompt-none"),
+        Avail::On
+    );
+    assert_eq!(
+        avail(&cat, &sel(&["starship"]), &env, "alacritty"),
+        Avail::Off(Reason::OnlyWith {
+            item: "prompt-none".into(),
+            role: "prompt".into()
+        })
+    );
+    assert_eq!(hotkey(&plan(&cat, &sel(&[])), "win").owner, "windows-shell");
+}
+
+#[test]
+fn picked_items_keep_their_own_state() {
+    let cat = Catalog::embedded();
+    let env = Env::default();
+    assert_eq!(
+        avail(&cat, &sel(&["winrust", "topbar"]), &env, "topbar"),
+        Avail::On
+    );
+    assert_eq!(
+        avail(&cat, &sel(&["git"]), &env, "git"),
+        Avail::Forced(Reason::Always)
+    );
+    let s = sel(&["norbanner", "rust-explorer", "rust-explorer-app"]);
+    assert_eq!(avail(&cat, &s, &env, "rust-explorer-app"), Avail::On);
+}
+
+#[test]
+fn a_blocked_alternative_or_always_item_is_an_error() {
+    let mut cat = Catalog::embedded();
+    app_mut(&mut cat, "rust-explorer-app").status = Status::EnEspera;
+    app_mut(&mut cat, "git").status = Status::EnEspera;
+    assert_eq!(
+        errors(&cat, &sel(&["norbanner", "rust-explorer"])),
+        vec![RuleError::Unavailable {
+            item: "rust-explorer".into(),
+            reason: Reason::Needs("topbar".into())
+        }]
+    );
+    assert_eq!(
+        errors(&cat, &sel(&["git"])),
+        vec![RuleError::Unavailable {
+            item: "git".into(),
+            reason: Reason::Waiting("git".into())
+        }]
+    );
+}
+
+#[test]
+fn every_blocked_pick_stops_counting_as_a_conflict_source() {
+    let mut cat = Catalog::embedded();
+    app_mut(&mut cat, "zed").requires = ids(&["topbar"]);
+    app_mut(&mut cat, "helix").requires = ids(&["topbar"]);
+    app_mut(&mut cat, "lapce").conflicts = ids(&["zed"]);
+    app_mut(&mut cat, "dorion").conflicts = ids(&["helix"]);
+    let s = sel(&["norbanner", "zed", "helix"]);
+    let env = Env::default();
+    assert_eq!(avail(&cat, &s, &env, "lapce"), Avail::On);
+    assert_eq!(avail(&cat, &s, &env, "dorion"), Avail::On);
+    assert_eq!(
+        errors(&cat, &sel(&["norbanner", "zed"])),
+        vec![RuleError::Unavailable {
+            item: "zed".into(),
+            reason: Reason::Needs("topbar".into())
+        }]
+    );
+}
+
+#[test]
+fn requirements_are_followed_down_the_chain() {
+    let mut cat = Catalog::embedded();
+    app_mut(&mut cat, "lapce").requires = ids(&["helix"]);
+    app_mut(&mut cat, "helix").requires = ids(&["zed"]);
+    let p = plan(&cat, &sel(&["lapce"]));
+    assert!(step_ids(&p).contains(&"install:zed"), "{p:?}");
+    app_mut(&mut cat, "helix").source = Some(Source::Feature {});
+    let p = plan(&cat, &sel(&["lapce"]));
+    let lapce = p
+        .steps
+        .iter()
+        .find(|s| s.id == "install:lapce")
+        .expect("lapce");
+    assert_eq!(lapce.deps, ids(&["install:zed"]));
+}
+
+#[test]
+fn every_terminal_over_the_maximum_is_locked() {
+    let cat = Catalog::embedded();
+    let env = Env::default();
+    let s = sel(&["alacritty", "wezterm", "rio", "warp"]);
+    for id in ["rio", "warp"] {
+        assert_eq!(
+            avail(&cat, &s, &env, id),
+            Avail::Off(Reason::Max(2)),
+            "{id}"
+        );
+    }
+    let s = sel(&["alacritty", "wezterm", "rio"]);
+    assert_eq!(
+        avail(&cat, &s, &env, "windows-terminal"),
+        Avail::Off(Reason::Max(2))
+    );
+}
+
+#[test]
+fn the_owner_claims_and_only_the_losers_release() {
+    let mut cat = Catalog::embedded();
+    let env = |name: &str| Action::Env {
+        name: name.into(),
+        value: "1".into(),
+    };
+    for id in ["glint", "rustyfiles"] {
+        let app = app_mut(&mut cat, id);
+        app.claim = vec![env("CLAIM")];
+        app.release = vec![env("RELEASE")];
+    }
+    let mut s = sel(&["glint", "rustyfiles"]);
+    s.answers.insert("explorer".into(), "rustyfiles".into());
+    let p = plan(&cat, &s);
+    let config: Vec<&str> = step_ids(&p)
+        .into_iter()
+        .filter(|id| id.starts_with("claim") || id.starts_with("release"))
+        .collect();
+    assert_eq!(config, ["release:glint", "claim:rustyfiles"]);
+}
+
+#[test]
+fn post_when_needs_only_one_of_its_items() {
+    let mut cat = Catalog::embedded();
+    app_mut(&mut cat, "frame-rust").post_when[0]
+        .any
+        .push("glint".into());
+    let p = plan(&cat, &sel(&["frame-rust", "glint"]));
+    assert!(step_ids(&p).contains(&"post:frame-rust"), "{p:?}");
+}
+
+#[test]
+fn vendors_ignore_malformed_ids() {
+    assert!(vendors(["PCI\\VEN_10", "PCI\\VEN_10é0", "8086&DEV_A780", ""]).is_empty());
+}
+
+#[test]
+fn a_replacement_owns_hotkeys_like_a_pick() {
+    let cat = Catalog::embedded();
+    let p = plan(&cat, &sel(&["norbanner", "rust-explorer"]));
+    assert_eq!(hotkey(&p, "win-e").owner, "rust-explorer-app");
+}
+
+#[test]
+fn every_loser_is_released() {
+    let cat = Catalog::embedded();
+    let mut s = sel(&["glint", "rustyfiles", "rust-explorer-app"]);
+    s.answers.insert("explorer".into(), "glint".into());
+    let p = plan(&cat, &s);
+    assert_eq!(hotkey(&p, "win-e").released.len(), 2);
+}
+
+#[test]
+fn fold_covers_the_whole_table_and_combining_range() {
+    assert_eq!(fold("áàäâãéèëêíìïîóòöôõúùüûñç"), "aaaaaeeeeiiiiooooouuuunc");
+    assert_eq!(fold("a\u{300}c\u{327}"), "ac");
+}
+
+#[test]
+fn reasons_name_what_they_point_at() {
+    let mut cat = Catalog::embedded();
+    assert_eq!(
+        Reason::Needs("topbar".into()).text(&cat),
+        "Necesita topbar."
+    );
+    assert_eq!(
+        Reason::Replaces("rust-explorer".into()).text(&cat),
+        "Va en lugar de rust-explorer."
+    );
+    assert_eq!(
+        Reason::NoHardware(Hardware::Nvidia).text(&cat),
+        "No hay hardware NVIDIA."
+    );
+    assert_eq!(
+        Reason::NoHardware(Hardware::Intel).text(&cat),
+        "No hay hardware Intel."
+    );
+    assert_eq!(
+        Reason::RequiredBy(ids(&["winrust", "rust-explorer", "norbanner"])).text(&cat),
+        "Lo necesitan WinRust, rust-explorer y Norbanner."
+    );
+    app_mut(&mut cat, "rowel").why_off = None;
+    assert_eq!(Reason::Waiting("rowel".into()).text(&cat), "En espera.");
+}
+
+#[test]
+fn appx_names_are_ascii_and_matched_without_case() {
+    let cat = Catalog::embedded();
+    let mut s = sel(&[]);
+    s.appx_remove = BTreeSet::from(["Microsoft.Ñews".to_string()]);
+    assert_eq!(
+        errors(&cat, &s),
+        vec![RuleError::BadAppx("Microsoft.Ñews".into())]
+    );
+    let env = Env {
+        appx: BTreeSet::from(["microsoft.windowsnotepad".to_string()]),
+        ..Env::default()
+    };
+    assert_eq!(
+        fallback_text(role(&cat, "notes"), &env, &BTreeSet::new()).as_deref(),
+        Some("Si no eliges nada: Bloc de notas de Windows.")
+    );
+}
+
+#[test]
+fn torrent_links_are_associations_applied_by_the_worker() {
+    let cat = Catalog::embedded();
+    let p = plan(&cat, &sel(&["rqbit"]));
+    assert!(p.hotkeys.iter().all(|h| h.key != "magnet"), "{p:?}");
+    assert_eq!(
+        p.assoc,
+        [
+            ("magnet".to_string(), "rqbit".to_string()),
+            (".torrent".to_string(), "rqbit".to_string())
+        ]
+    );
+    let assoc = p.steps.iter().find(|s| s.id == "assoc").expect("assoc");
+    assert_eq!(assoc.process, Process::Worker);
 }
