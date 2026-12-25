@@ -149,8 +149,9 @@ component CardBody inherits Rectangle {
 
     property <bool> off: card.state == CardState.off;
     property <bool> forced: card.state == CardState.forced;
-    property <bool> plain: !off && !forced;
-    out property <bool> live: plain || (off && card.checked);
+    property <bool> swap: card.state == CardState.replacing;
+    property <bool> plain: !off && !forced && !swap;
+    out property <bool> live: plain || swap || (off && card.checked);
 
     function alert(i: int) -> string {
         return root.card.chips[i].kind == ChipKind.warn ? " " + ChipWords.word(root.card.chips[i].text) + "." : "";
@@ -221,7 +222,7 @@ component CardBody inherits Rectangle {
                 color: Theme.text2;
             }
             if !root.plain && root.card.reason != "": Line {
-                icon: root.tile ? "" : Icons.lock;
+                icon: root.tile ? "" : root.swap ? Icons.swap : Icons.lock;
                 tint: Theme.text2;
                 text: root.card.reason;
                 color: Theme.text2;

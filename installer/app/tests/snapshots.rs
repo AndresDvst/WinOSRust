@@ -603,18 +603,56 @@ fn a_replaced_pick_hides_and_an_off_pick_stays_checked() {
     assert!(!ids(section("explorer")).contains(&"rust-explorer".to_owned()));
     assert!(!ids(section("winrust")).contains(&"rust-explorer".to_owned()));
     let app_card = card(section("explorer"), "rust-explorer-app");
-    assert_eq!(app_card.state, CardState::Forced);
+    assert_eq!(app_card.state, CardState::Replacing);
     assert!(app_card.checked);
     assert_eq!(app_card.reason, "Va en lugar de rust-explorer.");
+    assert_eq!(wizard.get_shared_roles(), 2);
+
+    wizard.invoke_toggled("rust-explorer-app".into());
+    let app_card = card(section("explorer"), "rust-explorer-app");
+    assert_eq!(app_card.state, CardState::On);
+    assert!(!app_card.checked);
+    let explorer = card(section("explorer"), "rust-explorer");
+    assert_eq!(explorer.state, CardState::Off);
+    assert!(!explorer.checked);
+
+    let answer = |role: &str| {
+        wizard
+            .get_questions()
+            .iter()
+            .find(|q| q.role == role)
+            .and_then(|q| q.cards.iter().find(|c| c.checked))
+            .map(|c| c.id.to_string())
+    };
+    wizard.invoke_answer("task-manager".into(), "rtaskmgr-win32".into());
+    assert_eq!(answer("task-manager").as_deref(), Some("rtaskmgr-win32"));
 
     wizard.invoke_pick("interface".into(), "smooth".into());
     wizard.invoke_toggled("smooth-search".into());
     assert!(card(section("search"), "smooth-search").checked);
+    assert_eq!(wizard.get_shared_roles(), 3);
     wizard.invoke_pick("interface".into(), "norbanner".into());
     let search = card(section("search"), "smooth-search");
     assert_eq!(search.state, CardState::Off);
     assert!(search.checked);
     assert_eq!(search.reason, "Solo con Smooth como interfaz.");
+    assert_eq!(wizard.get_shared_roles(), 2);
+    assert_eq!(wizard.get_interface_id(), "norbanner");
+    let roles: Vec<String> = wizard
+        .get_questions()
+        .iter()
+        .map(|q| q.role.to_string())
+        .collect();
+    assert_eq!(roles, ["explorer", "task-manager", "terminal"]);
+    assert_eq!(answer("task-manager").as_deref(), Some("rtaskmgr-win32"));
+    assert_eq!(
+        wizard
+            .get_questions()
+            .iter()
+            .find(|q| q.role == "task-manager")
+            .map(|q| ids(q.cards)),
+        Some(vec!["argus".to_owned(), "rtaskmgr-win32".to_owned()])
+    );
     wizard.invoke_toggled("smooth-search".into());
     let search = card(section("search"), "smooth-search");
     assert!(!search.checked);
@@ -840,9 +878,9 @@ fn questions_keep_the_default_and_take_an_answer() {
     h.key(Key::LeftArrow);
     assert_eq!(answer("explorer").as_deref(), Some("glint"));
     h.key(Key::Tab);
-    h.key(Key::LeftArrow);
+    h.key(Key::RightArrow);
     assert_eq!(answer("task-manager").as_deref(), Some("rtaskmgr-win32"));
-    h.key(Key::LeftArrow);
+    h.key(Key::RightArrow);
     assert_eq!(answer("task-manager").as_deref(), Some("rtaskmgr-win32"));
     h.snapshot("s08-answered");
 
@@ -857,4 +895,38 @@ fn questions_keep_the_default_and_take_an_answer() {
     assert_eq!(wizard.get_questions().row_count(), 1);
     wizard.invoke_next();
     assert_eq!(wizard.get_screen(), 8);
+}
+
+#[test]
+fn unchecking_an_off_card_with_space_lets_tab_move_on() {
+    let h = harness();
+    let app = h.open_past_splash(quiet());
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_go_to(5);
+    wizard.invoke_pick("interface".into(), "smooth".into());
+    wizard.invoke_toggled("smooth-search".into());
+    wizard.invoke_pick("interface".into(), "norbanner".into());
+    h.render();
+    let search = || {
+        wizard
+            .get_personal()
+            .iter()
+            .find(|s| s.key == "search")
+            .unwrap()
+            .cards
+    };
+    assert_eq!(
+        ids(search()),
+        ["glint-index", "smooth-search", "rust-search"]
+    );
+    for _ in 0..13 {
+        h.key(Key::Tab);
+    }
+    h.key(Key::Space);
+    assert!(!card(search(), "smooth-search").checked);
+    assert!(card(search(), "rust-search").checked);
+    h.key(Key::Tab);
+    h.key(Key::Space);
+    assert!(!card(search(), "rust-search").checked);
+    assert!(!card(search(), "smooth-search").checked);
 }

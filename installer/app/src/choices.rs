@@ -5,7 +5,7 @@ use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecMode
 use winosrust_core::catalog::{
     App, Catalog, Flag, RoleMode, Savings, Screen, Source, Status as Waiting, Theme,
 };
-use winosrust_core::rules::{self, Avail, Env, Reason, Resolution, Selection};
+use winosrust_core::rules::{self, Avail, Env, Reason, Resolution, RuleError, Selection};
 use winosrust_core::text::fold;
 
 use crate::sys::fake;
@@ -41,6 +41,8 @@ pub struct Choices {
     drivers: BTreeSet<String>,
     query: String,
     avail: BTreeMap<String, Avail>,
+    replaced: BTreeSet<String>,
+    errors: Vec<RuleError>,
     slots: Vec<Slot>,
     personal: Vec<usize>,
     personal_live: Rc<VecModel<SectionLive>>,
@@ -148,6 +150,8 @@ impl Choices {
             drivers: fake::updates().iter().map(|u| u.id.to_owned()).collect(),
             query: String::new(),
             avail: BTreeMap::new(),
+            replaced: BTreeSet::new(),
+            errors: Vec::new(),
             slots: Vec::new(),
             personal: Vec::new(),
             personal_live: Rc::new(VecModel::default()),
@@ -458,6 +462,9 @@ impl Choices {
             .unwrap_or_else(|| app.desc.clone());
         let (state, reason) = match self.avail.get(&app.id) {
             Some(Avail::Off(r)) => (CardState::Off, r.text(&self.cat)),
+            Some(Avail::Forced(r @ Reason::Replaces(_))) => {
+                (CardState::Replacing, r.text(&self.cat))
+            }
             Some(Avail::Forced(r)) => (CardState::Forced, r.text(&self.cat)),
             _ => (CardState::On, String::new()),
         };
@@ -500,11 +507,11 @@ impl Choices {
         }
     }
 
-    fn visible(&self, slot: &Slot, query: &str, replaced: &BTreeSet<String>) -> Vec<Card> {
+    fn visible(&self, slot: &Slot, query: &str) -> Vec<Card> {
         let mut cards: Vec<Card> = slot
             .ids
             .iter()
-            .filter(|id| !replaced.contains(*id))
+            .filter(|id| !self.replaced.contains(*id))
             .filter_map(|id| self.app(id))
             .filter(|a| {
                 !slot.search
@@ -526,32 +533,54 @@ impl Choices {
         cards
     }
 
-    fn builtin_of_empty_role(&self, id: &str) -> bool {
+    fn builtin_of_empty_role(&self, id: &str, counts: impl Fn(&str) -> bool) -> bool {
         self.cat.roles.iter().any(|r| {
             r.mode == RoleMode::Exclusive
                 && r.builtin.as_deref() == Some(id)
-                && !self.cat.apps.iter().any(|a| {
-                    a.id != id && a.roles.contains(&r.id) && self.sel.picked.contains(&a.id)
-                })
+                && !self
+                    .cat
+                    .apps
+                    .iter()
+                    .any(|a| a.id != id && a.roles.contains(&r.id) && counts(&a.id))
         })
     }
 
     fn chosen(&self, id: &str) -> bool {
         matches!(self.avail.get(id), Some(Avail::Forced(_)))
             || self.sel.picked.contains(id)
-            || self.builtin_of_empty_role(id)
+            || self.builtin_of_empty_role(id, |a| self.sel.picked.contains(a))
+    }
+
+    fn installs(&self, id: &str) -> bool {
+        if self.replaced.contains(id) {
+            return false;
+        }
+        match self.avail.get(id) {
+            Some(Avail::Forced(_)) => true,
+            Some(Avail::On) => {
+                self.sel.picked.contains(id)
+                    || self.builtin_of_empty_role(id, |a| {
+                        self.sel.picked.contains(a) && self.avail.get(a) == Some(&Avail::On)
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    pub fn errors(&self) -> &[RuleError] {
+        &self.errors
     }
 
     fn role_pick(&self, role: &str) -> Option<&App> {
         self.cat
             .apps
             .iter()
-            .find(|a| a.roles.iter().any(|r| r == role) && self.chosen(&a.id))
+            .find(|a| a.roles.iter().any(|r| r == role) && self.installs(&a.id))
     }
 
     pub fn refresh(&mut self, app: &AppWindow) {
         self.avail = rules::availability(&self.cat, &self.sel, &self.env);
-        let replaced: BTreeSet<String> = self
+        self.replaced = self
             .avail
             .values()
             .filter_map(|a| match a {
@@ -561,7 +590,7 @@ impl Choices {
             .collect();
         let query = fold(self.query.trim());
         for slot in &self.slots {
-            update(&slot.model, self.visible(slot, &query, &replaced));
+            update(&slot.model, self.visible(slot, &query));
         }
         let wizard = app.global::<Wizard>();
 
@@ -571,7 +600,12 @@ impl Choices {
             let picked = model.iter().filter(|c| c.checked).count() as i32;
             let nothing_left =
                 model.row_count() > 0 && model.iter().all(|c| c.state == CardState::Off);
-            if picked > 1 && !self.slots[*slot].radio && self.slots[*slot].role.is_some() {
+            let installed = self.slots[*slot]
+                .ids
+                .iter()
+                .filter(|id| self.installs(id))
+                .count();
+            if installed > 1 && !self.slots[*slot].radio && self.slots[*slot].role.is_some() {
                 shared += 1;
             }
             let live = SectionLive {
@@ -600,7 +634,7 @@ impl Choices {
         wizard.set_terminals_picked(
             self.role_ids("terminal")
                 .iter()
-                .filter(|id| self.chosen(id))
+                .filter(|id| self.installs(id))
                 .count() as i32,
         );
 
@@ -611,7 +645,7 @@ impl Choices {
                 let picked: Vec<String> = self
                     .role_ids(&role.id)
                     .iter()
-                    .filter(|id| self.chosen(id))
+                    .filter(|id| self.installs(id))
                     .map(|id| self.name(id))
                     .collect();
                 let who = if picked.is_empty() {
@@ -634,7 +668,7 @@ impl Choices {
                 .iter()
                 .filter(|(_, t)| *t == i)
                 .flat_map(|(slot, _)| &self.slots[*slot].ids)
-                .filter(|id| self.chosen(id))
+                .filter(|id| self.installs(id))
                 .count() as i32;
             total += picked;
             if tab.picked != picked {
@@ -674,17 +708,46 @@ impl Choices {
     }
 
     fn ask(&mut self) {
-        let open = Selection {
+        let mut open = Selection {
             answers: BTreeMap::new(),
             ..self.sel.clone()
         };
-        let asked = match rules::resolve(&self.cat, &open, &self.env) {
-            Ok(Resolution::Questions(asked)) => asked,
-            _ => Vec::new(),
+        self.errors.clear();
+        let resolved = loop {
+            match rules::resolve(&self.cat, &open, &self.env) {
+                Ok(Resolution::Questions(asked)) => break Some(asked),
+                Ok(Resolution::Plan(_)) => break Some(Vec::new()),
+                Err(errors) => {
+                    let off: Vec<String> = errors
+                        .iter()
+                        .filter_map(|e| match e {
+                            RuleError::Unavailable { item, .. } => Some(item.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    if self.errors.is_empty() {
+                        self.errors = errors;
+                    }
+                    if off.is_empty() {
+                        break None;
+                    }
+                    for id in &off {
+                        open.picked.remove(id);
+                    }
+                }
+            }
         };
-        self.sel
-            .answers
-            .retain(|role, _| asked.iter().any(|q| &q.role == role));
+        let settled = resolved.is_some();
+        let mut asked = resolved.unwrap_or_default();
+        for q in &mut asked {
+            q.candidates
+                .sort_by_key(|id| self.app(id).is_some_and(is_winrust));
+        }
+        if settled {
+            self.sel
+                .answers
+                .retain(|role, _| asked.iter().any(|q| &q.role == role));
+        }
         for q in &asked {
             let current = self.sel.answers.get(&q.role);
             if !current.is_some_and(|a| q.candidates.contains(a)) {
@@ -733,6 +796,10 @@ impl Choices {
     }
 
     pub fn toggle(&mut self, id: &str) -> bool {
+        if let Some(Avail::Forced(Reason::Replaces(other))) = self.avail.get(id) {
+            let other = other.clone();
+            return self.sel.picked.remove(&other);
+        }
         if self.sel.picked.remove(id) {
             return true;
         }
