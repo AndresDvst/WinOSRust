@@ -633,6 +633,10 @@ fn github_urls_are_release_downloads() {
         "https://github.com/gelenmedya/hypertask/releases/download/v0.3.1/%2E./a.zip",
         "https://github.com/../hypertask/releases/download/v0.3.1/a.zip",
         "https://github.com/gelen@medya/hypertask/releases/download/v0.3.1/a.zip",
+        "https://github.com/gelenmedya/hypertask/releases/download/v0.3.1/..%2fa.zip",
+        "https://github.com/gelenmedya/hypertask/releases/download/v0.3.1/x%2Fa.zip",
+        "https://github.com/gelenmedya/hypertask/releases/download/v0.3.1/x%5ca.zip",
+        "https://github.com/gelenmedya/hypertask/releases/download/v0.3.1/x%5Ca.zip",
     ] {
         assert_only(
             apps_errors(good, bad),
@@ -677,6 +681,8 @@ fn script_urls_pin_a_commit() {
         "https://raw.githubusercontent.com/NousResearch/hermes-agent/6dd407455c6254056397359e481c9101dfa60ca8/scripts/%2e%2e/install.ps1",
         "https://raw.githubusercontent.com/NousResearch/hermes-agent/6dd407455c6254056397359e481c9101dfa60ca8/scripts/%2E./install.ps1",
         "https://raw.githubusercontent.com/NousResearch/hermes-agent/6dd407455c6254056397359e481c9101dfa60ca8/scripts\\\\install.ps1",
+        "https://raw.githubusercontent.com/NousResearch/hermes-agent/6dd407455c6254056397359e481c9101dfa60ca8/scripts%2Finstall.ps1",
+        "https://raw.githubusercontent.com/NousResearch/hermes-agent/6dd407455c6254056397359e481c9101dfa60ca8/scripts%5cinstall.ps1",
     ] {
         assert_only(
             apps_errors(good, bad),
@@ -776,11 +782,38 @@ fn zip_exe_is_a_relative_path() {
         r#"'..\hypertask.exe'"#,
         r#""bin/../hypertask.exe""#,
         r#"'bin\..\hypertask.exe'"#,
+        r#"".""#,
+        r#""bin/.""#,
+        r#""...""#,
+        r#"".. ""#,
+        r#"'.. \hypertask.exe'"#,
+        r#""bin/. /hypertask.exe""#,
     ] {
         assert_only(
             apps_errors(r#""hypertask.exe""#, bad),
             CatalogError::BadExe {
                 id: id("hypertask"),
+            },
+        );
+    }
+}
+
+#[test]
+fn app_exe_is_a_relative_path() {
+    let anchor = "savings = \"ahorra\"\n";
+    assert_eq!(
+        apps_errors(anchor, "savings = \"ahorra\"\nexe = 'bin\\alacritty.exe'\n"),
+        vec![]
+    );
+    for bad in [
+        r#"'C:\alacritty.exe'"#,
+        r#""../alacritty.exe""#,
+        r#""bin/.""#,
+    ] {
+        assert_only(
+            apps_errors(anchor, &format!("savings = \"ahorra\"\nexe = {bad}\n")),
+            CatalogError::BadExe {
+                id: id("alacritty"),
             },
         );
     }
@@ -870,7 +903,9 @@ fn actions_are_checked() {
     );
 
     let env = r#"name = "FRAME", value = "1""#;
-    for bad in ["", "PATH", "Path", "path"] {
+    for bad in [
+        "", "PATH", "Path", "path", "Path ", " Path", "\tPATH", "A=B", "=C:", "FRAME ",
+    ] {
         assert_only(
             apps_errors(env, &format!("name = {bad:?}, value = \"1\"")),
             CatalogError::BadAction {
@@ -961,6 +996,68 @@ fn requires_graph_is_sound() {
             id: id("rust-explorer-app"),
             target: id("rust-explorer"),
         },
+    );
+    let topbar = r#"source = { kind = "winrust", component = "topbar" }"#;
+    assert_only(
+        apps_errors(
+            topbar,
+            &format!("{topbar}\nconflicts = [\"rust-explorer\"]"),
+        ),
+        CatalogError::RequiresConflict {
+            id: id("rust-explorer"),
+            target: id("topbar"),
+        },
+    );
+    let apps = swap(
+        &swap(
+            APPS,
+            topbar,
+            &format!("{topbar}\nrequires = [\"windows-shell\"]"),
+        ),
+        r#"requires = ["topbar"]"#,
+        "requires = [\"topbar\"]\nconflicts = [\"windows-shell\"]",
+    );
+    assert_only(
+        errors(&Sources {
+            apps: &[("apps.toml", &apps)],
+            ..OK
+        }),
+        CatalogError::RequiresConflict {
+            id: id("rust-explorer"),
+            target: id("windows-shell"),
+        },
+    );
+}
+
+#[test]
+fn ready_apps_do_not_lean_on_waiting_ones() {
+    for (from, to, field) in [
+        (
+            r#"requires = ["topbar"]"#,
+            r#"requires = ["rustyrar"]"#,
+            "requires",
+        ),
+        (
+            r#"else = "rust-explorer-app""#,
+            r#"else = "rustyrar""#,
+            "else",
+        ),
+    ] {
+        assert_only(
+            apps_errors(from, to),
+            CatalogError::WaitingRef {
+                id: id("rust-explorer"),
+                field,
+                target: id("rustyrar"),
+            },
+        );
+    }
+    assert_eq!(
+        apps_errors(
+            "why_off = \"En espera.\"",
+            "why_off = \"En espera.\"\nrequires = [\"topbar\"]",
+        ),
+        vec![]
     );
 }
 

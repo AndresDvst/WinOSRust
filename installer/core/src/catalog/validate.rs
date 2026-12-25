@@ -74,6 +74,11 @@ pub enum CatalogError {
         id: String,
         target: String,
     },
+    WaitingRef {
+        id: String,
+        field: &'static str,
+        target: String,
+    },
     BuiltinWithoutRole {
         role: String,
         builtin: String,
@@ -137,6 +142,9 @@ impl fmt::Display for CatalogError {
             CatalogError::RequiresConflict { id, target } => {
                 write!(f, "{id}: {target:?} is both required and in conflict")
             }
+            CatalogError::WaitingRef { id, field, target } => {
+                write!(f, "{id}: {field} points to en-espera {target:?}")
+            }
             CatalogError::BuiltinWithoutRole { role, builtin } => {
                 write!(f, "{role}: builtin {builtin:?} does not list the role")
             }
@@ -162,6 +170,7 @@ struct Index<'a> {
     apps: BTreeMap<&'a str, Screen>,
     groups: BTreeMap<&'a str, Screen>,
     tabs: BTreeMap<&'a str, Screen>,
+    waiting: BTreeSet<&'a str>,
 }
 
 pub(super) fn validate(cat: &Catalog) -> Vec<CatalogError> {
@@ -204,6 +213,12 @@ pub(super) fn validate(cat: &Catalog) -> Vec<CatalogError> {
             .map(|g| (g.id.as_str(), g.screen))
             .collect(),
         tabs: cat.tabs.iter().map(|t| (t.id.as_str(), t.screen)).collect(),
+        waiting: cat
+            .apps
+            .iter()
+            .filter(|a| a.status == Status::EnEspera)
+            .map(|a| a.id.as_str())
+            .collect(),
     };
 
     for role in &cat.roles {
@@ -248,6 +263,7 @@ pub(super) fn validate(cat: &Catalog) -> Vec<CatalogError> {
         check_app(app, &index, &mut errs);
     }
     requires_cycles(cat, &mut errs);
+    requires_conflicts(cat, &mut errs);
 
     check_download(
         "winrust.launcher",
@@ -323,12 +339,16 @@ fn check_app(app: &App, index: &Index<'_>, errs: &mut Vec<CatalogError>) {
         } else {
             reference(id, field, target, &index.apps, errs);
         }
-    }
-    for target in app.requires.iter().filter(|t| app.conflicts.contains(t)) {
-        errs.push(CatalogError::RequiresConflict {
-            id: id.to_owned(),
-            target: target.clone(),
-        });
+        if field != "conflicts"
+            && app.status == Status::Ok
+            && index.waiting.contains(target.as_str())
+        {
+            errs.push(CatalogError::WaitingRef {
+                id: id.to_owned(),
+                field,
+                target: target.clone(),
+            });
+        }
     }
     for target in app.post_when.iter().flat_map(|p| &p.any) {
         reference(id, "post_when", target, &index.apps, errs);
@@ -352,6 +372,9 @@ fn check_app(app: &App, index: &Index<'_>, errs: &mut Vec<CatalogError>) {
         }
         (None, Status::Ok) => errs.push(CatalogError::MissingSource { id: id.to_owned() }),
         _ => {}
+    }
+    if app.exe.as_deref().is_some_and(|exe| !is_relative_path(exe)) {
+        errs.push(CatalogError::BadExe { id: id.to_owned() });
     }
     if let Some(source) = &app.source {
         check_source(id, source, errs);
@@ -384,9 +407,11 @@ fn check_action(id: &str, action: &Action, errs: &mut Vec<CatalogError>) {
                 None
             }
         }
-        Action::Env { name, .. } => {
-            (name.trim().is_empty() || name.eq_ignore_ascii_case("path")).then_some("name")
-        }
+        Action::Env { name, .. } => (name.trim().is_empty()
+            || name.trim() != name
+            || name.contains('=')
+            || name.eq_ignore_ascii_case("path"))
+        .then_some("name"),
         Action::File { path, .. } => {
             let inside = CONFIG_ROOTS.iter().any(|root| {
                 path.strip_prefix(root)
@@ -413,6 +438,36 @@ fn requires_cycles(cat: &Catalog, errs: &mut Vec<CatalogError>) {
     let mut done = BTreeSet::new();
     for app in &cat.apps {
         visit(&app.id, &graph, &mut Vec::new(), &mut done, errs);
+    }
+}
+
+fn requires_conflicts(cat: &Catalog, errs: &mut Vec<CatalogError>) {
+    let apps: BTreeMap<&str, &App> = cat.apps.iter().map(|a| (a.id.as_str(), a)).collect();
+    for app in &cat.apps {
+        let mut closure = BTreeSet::new();
+        let mut stack = vec![app.id.as_str()];
+        while let Some(id) = stack.pop() {
+            if closure.insert(id)
+                && let Some(found) = apps.get(id)
+            {
+                stack.extend(found.requires.iter().map(String::as_str));
+            }
+        }
+        let mut targets = BTreeSet::new();
+        for member in &closure {
+            let conflicts = apps.get(member).map_or(&[][..], |a| a.conflicts.as_slice());
+            for other in conflicts {
+                if other != member && closure.contains(other.as_str()) {
+                    targets.insert(if *other == app.id { *member } else { other });
+                }
+            }
+        }
+        for target in targets {
+            errs.push(CatalogError::RequiresConflict {
+                id: app.id.clone(),
+                target: target.to_owned(),
+            });
+        }
     }
 }
 
@@ -626,13 +681,15 @@ fn is_package_id(s: &str) -> bool {
 fn is_relative_path(s: &str) -> bool {
     !s.contains(':')
         && s.split(['/', '\\'])
-            .all(|seg| !seg.is_empty() && seg != "..")
+            .all(|seg| !seg.trim_end_matches(['.', ' ']).is_empty())
 }
 
 fn is_clean_path(s: &str) -> bool {
     !s.is_empty()
         && !s.contains("..")
-        && !s.to_ascii_lowercase().contains("%2e")
+        && !["%2e", "%2f", "%5c"]
+            .iter()
+            .any(|bad| s.to_ascii_lowercase().contains(bad))
         && !s
             .chars()
             .any(|c| c.is_whitespace() || matches!(c, '?' | '#' | '\\'))
