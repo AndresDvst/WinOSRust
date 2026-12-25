@@ -1,0 +1,326 @@
+[[app]]
+id = "git"
+name = "Git for Windows"
+desc = "Se instala siempre: lo necesitan otras herramientas."
+icon = "git.png"
+mono = "Gi"
+screen = "terminal"
+rust = false
+always = true
+source = { kind = "winget", id = "Git.Git" }
+
+[[app]]
+id = "alacritty"
+name = "Alacritty"
+desc = "Muy ligera. Sin pestañas (para eso, Zellij)."
+icon = "alacritty.png"
+mono = "Al"
+screen = "terminal"
+roles = ["terminal"]
+rust = true
+savings = "ahorra"
+source = { kind = "winget", id = "Alacritty.Alacritty" }
+
+[[app]]
+id = "wezterm"
+name = "WezTerm"
+desc = "Pestañas y divisiones. Última estable de 2024."
+icon = "wezterm.png"
+mono = "We"
+screen = "terminal"
+roles = ["terminal"]
+rust = true
+savings = "ahorra"
+source = { kind = "winget", id = "wez.wezterm" }
+
+[[app]]
+id = "rio"
+name = "Rio"
+desc = "Por GPU, con pestañas y divisiones."
+icon = "rio.png"
+mono = "Ri"
+screen = "terminal"
+roles = ["terminal"]
+rust = true
+source = { kind = "winget", id = "raphamorim.rio" }
+
+[[app]]
+id = "warp"
+name = "Warp"
+desc = "Más pesada; revisa cuenta y telemetría."
+icon = "warp.png"
+mono = "Wa"
+screen = "terminal"
+roles = ["terminal"]
+rust = true
+flags = ["privacidad"]
+risk = "Warp: revisa la cuenta y la telemetría en sus ajustes."
+source = { kind = "winget", id = "Warp.Warp" }
+
+[[app]]
+id = "windows-terminal"
+name = "Windows Terminal"
+desc = "Viene con Windows y se queda de respaldo."
+mono = "WT"
+screen = "terminal"
+roles = ["terminal"]
+rust = false
+source = { kind = "builtin" }
+
+[[app]]
+id = "prompt-none"
+name = "Ninguno"
+desc = "El prompt normal de PowerShell."
+mono = "PS"
+screen = "terminal"
+roles = ["prompt"]
+rust = false
+source = { kind = "builtin" }
+
+[[app]]
+id = "oh-my-posh"
+name = "Oh My Posh"
+desc = "Con un tema elegido."
+icon = "ohmyposh.png"
+mono = "OP"
+screen = "terminal"
+roles = ["prompt"]
+rust = false
+source = { kind = "winget", id = "JanDeDobbeleer.OhMyPosh" }
+requires = ["cascadia-mono-nf"]
+
+[[app]]
+id = "starship"
+name = "Starship"
+desc = "Con un preset elegido."
+icon = "starship.png"
+mono = "St"
+screen = "terminal"
+roles = ["prompt"]
+rust = true
+source = { kind = "winget", id = "Starship.Starship" }
+requires = ["cascadia-mono-nf"]
+
+[[app]]
+id = "cascadia-mono-nf"
+name = "Cascadia Mono NF"
+desc = "Nerd Font para los iconos del prompt."
+mono = "Ca"
+screen = "terminal"
+group = "fonts"
+rust = false
+source = { kind = "github", url = "https://github.com/microsoft/cascadia-code/releases/download/v2407.24/CascadiaCode-2407.24.zip", sha256 = "e67a68ee3386db63f48b9054bd196ea752bc6a4ebb4df35adce6733da50c8474", format = "zip" }
+
+[[app]]
+id = "fastfetch"
+name = "Fastfetch"
+desc = "Resumen del sistema al abrir la terminal."
+icon = "fastfetch.png"
+mono = "Ff"
+screen = "terminal"
+group = "fastfetch"
+rust = false
+source = { kind = "winget", id = "Fastfetch-cli.Fastfetch" }
+
+[[app]]
+id = "zellij"
+name = "Zellij"
+desc = "Pestañas, paneles y sesiones en cualquier terminal."
+icon = "zellij.png"
+mono = "Zj"
+screen = "terminal"
+group = "shell"
+rust = true
+source = { kind = "winget", id = "Zellij.Zellij" }
+
+[[app]]
+id = "nushell"
+name = "Nushell"
+desc = "Shell con datos estructurados."
+icon = "nushell.png"
+mono = "Nu"
+screen = "terminal"
+group = "shell"
+rust = true
+source = { kind = "winget", id = "Nushell.Nushell" }
+
+[[app]]
+id = "ripgrep"
+name = "ripgrep"
+desc = "buscar texto"
+mono = "Ri"
+screen = "terminal"
+group = "cli"
+rust = true
+source = { kind = "winget", id = "BurntSushi.ripgrep.MSVC" }
+
+[[app]]
+id = "fd"
+name = "fd"
+desc = "buscar archivos"
+icon = "fd.png"
+mono = "fd"
+screen = "terminal"
+group = "cli"
+rust = true
+source = { kind = "winget", id = "sharkdp.fd" }
+
+[[app]]
+id = "bat"
+name = "bat"
+desc = "cat con colores"
+icon = "bat.png"
+mono = "Ba"
+screen = "terminal"
+group = "cli"
+rust = true
+source = { kind = "winget", id = "sharkdp.bat" }
+
+[[app]]
+id = "eza"
+name = "eza"
+desc = "ls moderno"
+icon = "eza.png"
+mono = "Ez"
+screen = "terminal"
+group = "cli"
+rust = true
+source = { kind = "winget", id = "eza-community.eza" }
+
+[[app]]
+id = "zoxide"
+name = "zoxide"
+desc = "cd que recuerda"
+icon = "zoxide.png"
+mono = "Zo"
+screen = "terminal"
+group = "cli"
+rust = true
+source = { kind = "winget", id = "ajeetdsouza.zoxide" }
+
+[[app]]
+id = "gitui"
+name = "gitui"
+desc = "Git en terminal"
+icon = "gitui.png"
+mono = "Gu"
+screen = "terminal"
+group = "cli"
+rust = true
+flags = ["recomendado"]
+source = { kind = "winget", id = "StephanDilly.gitui" }
+
+[[app]]
+id = "uutils"
+name = "uutils"
+desc = "comandos de Unix"
+icon = "uutils.png"
+mono = "Uu"
+screen = "terminal"
+group = "cli"
+rust = true
+source = { kind = "winget", id = "uutils.coreutils" }
+
+[[app]]
+id = "dust"
+name = "dust"
+desc = "uso de disco"
+mono = "Du"
+screen = "terminal"
+group = "cli"
+rust = true
+source = { kind = "winget", id = "bootandy.dust" }
+
+[[app]]
+id = "bottom"
+name = "bottom"
+desc = "monitor"
+icon = "bottom.png"
+mono = "Bo"
+screen = "terminal"
+group = "cli"
+rust = true
+source = { kind = "winget", id = "Clement.bottom" }
+
+[[app]]
+id = "procs"
+name = "procs"
+desc = "procesos"
+mono = "Pr"
+screen = "terminal"
+group = "cli"
+rust = true
+source = { kind = "winget", id = "dalance.procs" }
+
+[[app]]
+id = "hyperfine"
+name = "hyperfine"
+desc = "medir comandos"
+mono = "Hy"
+screen = "terminal"
+group = "cli"
+rust = true
+source = { kind = "winget", id = "sharkdp.hyperfine" }
+
+[[app]]
+id = "yazi"
+name = "yazi"
+desc = "explorador"
+icon = "yazi.png"
+mono = "Ya"
+screen = "terminal"
+group = "cli"
+rust = true
+source = { kind = "winget", id = "sxyazi.yazi" }
+
+[[app]]
+id = "broot"
+name = "broot"
+desc = "árbol"
+icon = "broot.png"
+mono = "Br"
+screen = "terminal"
+group = "cli"
+rust = true
+source = { kind = "winget", id = "Dystroy.broot" }
+
+[[app]]
+id = "ouch"
+name = "ouch"
+desc = "comprimir"
+icon = "ouch.png"
+mono = "Ou"
+screen = "terminal"
+group = "cli"
+rust = true
+source = { kind = "scoop", bucket = "main", name = "ouch" }
+
+[[app]]
+id = "tokei"
+name = "tokei"
+desc = "contar código"
+mono = "To"
+screen = "terminal"
+group = "cli"
+rust = true
+source = { kind = "scoop", bucket = "main", name = "tokei" }
+
+[[app]]
+id = "sd"
+name = "sd"
+desc = "reemplazar"
+mono = "Sd"
+screen = "terminal"
+group = "cli"
+rust = true
+source = { kind = "winget", id = "chmln.sd" }
+
+[[app]]
+id = "xh"
+name = "xh"
+desc = "peticiones HTTP"
+mono = "Xh"
+screen = "terminal"
+group = "cli"
+rust = true
+source = { kind = "winget", id = "ducaale.xh" }

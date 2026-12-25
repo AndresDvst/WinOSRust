@@ -1,0 +1,119 @@
+[[omp]]
+id = "catppuccin_mocha"
+preview = ["#acb0be", "#89b4fa", "#f5c2e7"]
+
+[[omp]]
+id = "pure"
+preview = ["#bf616a", "#81a1c1", "#6c6c6c"]
+
+[[omp]]
+id = "robbyrussell"
+preview = ["#98c379", "#56b6c2", "#d0666f"]
+
+[[omp]]
+id = "powerlevel10k_lean"
+preview = ["#00c5c7", "#77e4f7", "#ffe700"]
+
+[[omp]]
+id = "tokyonight_storm"
+preview = ["#7aa2f7", "#bb9af7", "#7dcfff"]
+
+[[omp]]
+id = "dracula"
+preview = ["#6272a4", "#bd93f9", "#ffb86c"]
+
+[[omp]]
+id = "gruvbox"
+preview = ["#3a3a3a", "#458588", "#98971a"]
+
+[[omp]]
+id = "paradox"
+preview = ["#ffe9aa", "#ffffff", "#91ddff"]
+
+[[omp]]
+id = "powerlevel10k_rainbow"
+preview = ["#d3d7cf", "#3465a4", "#4e9a06"]
+
+[[omp]]
+id = "M365Princess"
+preview = ["#cc3802", "#047e84", "#9a348e"]
+
+[[starship]]
+id = "catppuccin-powerline"
+preview = ["#f38ba8", "#fab387", "#f9e2af"]
+
+[[starship]]
+id = "tokyo-night"
+preview = ["#769ff0", "#394260", "#212736"]
+
+[[starship]]
+id = "gruvbox-rainbow"
+preview = ["#d65d0e", "#d79921", "#689d6a"]
+
+[[starship]]
+id = "pastel-powerline"
+preview = ["#9a348e", "#da627d", "#86bbd8"]
+
+[[starship]]
+id = "pure-preset"
+preview = ["#0037da", "#767676", "#3a96dd"]
+
+[[starship]]
+id = "bracketed-segments"
+preview = ["#3a96dd", "#881798", "#13a10e"]
+
+[[starship]]
+id = "nerd-font-symbols"
+preview = ["#3a96dd", "#881798", "#13a10e"]
+
+[[starship]]
+id = "plain-text-symbols"
+preview = ["#767676", "#13a10e", "#c50f1f"]
+
+[[starship]]
+id = "no-runtime-versions"
+preview = ["#3a96dd", "#881798", "#13a10e"]
+
+[[starship]]
+id = "no-empty-icons"
+preview = ["#3a96dd", "#881798", "#13a10e"]
+
+[[fastfetch]]
+id = "examples/13"
+preview = ["#c50f1f", "#13a10e", "#c19c00"]
+
+[[fastfetch]]
+id = "examples/8"
+preview = ["#881798", "COMPROBAR", "COMPROBAR"]
+
+[[fastfetch]]
+id = "examples/21"
+preview = ["#ff8787", "#5fff87", "#afafff"]
+
+[[fastfetch]]
+id = "examples/27"
+preview = ["#c50f1f", "#13a10e", "#c19c00"]
+
+[[fastfetch]]
+id = "examples/32"
+preview = ["#e74856", "COMPROBAR", "COMPROBAR"]
+
+[[fastfetch]]
+id = "examples/7"
+preview = ["#c19c00", "#0037da", "#13a10e"]
+
+[[fastfetch]]
+id = "examples/10"
+preview = ["#767676", "#c50f1f", "#13a10e"]
+
+[[fastfetch]]
+id = "examples/20"
+preview = ["COMPROBAR", "COMPROBAR", "COMPROBAR"]
+
+[[fastfetch]]
+id = "examples/29"
+preview = ["COMPROBAR", "COMPROBAR", "COMPROBAR"]
+
+[[fastfetch]]
+id = "examples/30"
+preview = ["#13a10e", "#c19c00", "#3a96dd"]

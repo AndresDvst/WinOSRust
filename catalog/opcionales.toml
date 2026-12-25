@@ -1,0 +1,599 @@
+[[app]]
+id = "zed"
+name = "Zed"
+desc = "Editor rápido; su telemetría se puede apagar."
+icon = "zed.png"
+mono = "Ze"
+screen = "opcionales"
+group = "editors"
+rust = true
+source = { kind = "winget", id = "ZedIndustries.Zed" }
+post = [{ kind = "file", path = '%APPDATA%\Zed\settings.json', mode = "json-merge", json = '{"telemetry":{"diagnostics":false,"metrics":false}}' }]
+
+[[app]]
+id = "helix"
+name = "Helix"
+desc = "Editor en la terminal."
+icon = "helix.png"
+mono = "Hx"
+screen = "opcionales"
+group = "editors"
+rust = true
+source = { kind = "winget", id = "Helix.Helix" }
+
+[[app]]
+id = "lapce"
+name = "Lapce"
+desc = "Se actualiza poco."
+icon = "lapce.png"
+mono = "La"
+screen = "opcionales"
+group = "editors"
+rust = true
+source = { kind = "winget", id = "Lapce.Lapce" }
+
+[[app]]
+id = "dorion"
+name = "Dorion"
+desc = "Discord sin Electron. Los clientes no oficiales van contra los términos de Discord."
+icon = "dorion.png"
+mono = "Do"
+screen = "opcionales"
+group = "chat"
+rust = true
+savings = "ahorra"
+flags = ["privacidad"]
+risk = "Dorion es un cliente no oficial de Discord."
+source = { kind = "winget", id = "SpikeHD.Dorion" }
+
+[[app]]
+id = "rusty-teams"
+name = "Rusty Teams"
+desc = "No oficial; llamadas inestables. Confirma que tu empresa lo permite."
+icon = "rusty-teams.png"
+mono = "RT"
+screen = "opcionales"
+group = "chat"
+rust = true
+savings = "ahorra"
+risk = "Rusty Teams es un cliente no oficial de Teams: confirma que tu empresa lo permite."
+source = { kind = "github", url = "https://github.com/danieldaeschle/rusty-teams/releases/download/v0.12.0/rusty-teams-0.12.0-windows-amd64.exe", sha256 = "e20d1cc6bac6d3ba6e0efcb5be85e4acba5305fa756ac5c1843f835628cb34a5", format = "exe", args = ["COMPROBAR"] }
+
+[[app]]
+id = "gitilla"
+name = "Gitilla"
+desc = "Instalador de 5 MB. Usa WebView2."
+icon = "gitilla.png"
+mono = "Gt"
+screen = "opcionales"
+group = "git-gui"
+rust = true
+flags = ["joven"]
+source = { kind = "github", url = "https://github.com/gitilla/gitilla/releases/download/v0.11.0/Gitilla_0.11.0_x64_en-US.msi", sha256 = "3596f9d131e955bc9369e6400f19693225aff50302fbd83a9d8af82ce6f87a2f", format = "msi" }
+
+[[app]]
+id = "gitbutler"
+name = "GitButler"
+desc = "Licencia Fair Source (no OSI)."
+icon = "gitbutler.png"
+mono = "GB"
+screen = "opcionales"
+group = "git-gui"
+rust = true
+source = { kind = "winget", id = "GitButler.GitButler" }
+
+[[app]]
+id = "rqbit"
+name = "rqbit"
+desc = "Maduro, con menos funciones."
+icon = "rqbit.png"
+mono = "rq"
+screen = "opcionales"
+group = "torrents"
+roles = ["torrent"]
+rust = true
+source = { kind = "github", url = "https://github.com/ikatson/rqbit/releases/download/v9.1.0/rqbit-desktop_9.1.0_x64_en-US.msi", sha256 = "6073e72d8f1d2cc45d0e852821d7cb5e956ae30f108758b202a2fd094c16810f", format = "msi" }
+
+[[app]]
+id = "qbittorrent"
+name = "qBittorrent"
+desc = "El clásico."
+icon = "qbittorrent.png"
+mono = "qB"
+screen = "opcionales"
+group = "torrents"
+roles = ["torrent"]
+rust = false
+source = { kind = "winget", id = "qBittorrent.qBittorrent" }
+
+[[app]]
+id = "bolttorrent"
+name = "BoltTorrent"
+desc = "Torrents con Web API, VPN con kill switch y reproducir mientras baja."
+icon = "bolttorrent.png"
+mono = "BT"
+screen = "opcionales"
+group = "torrents"
+roles = ["torrent"]
+rust = true
+status = "en-espera"
+why_off = "En espera: 9 días y sin firmar."
+
+[[app]]
+id = "hyperdownload"
+name = "HyperDownload"
+desc = "Gestor de descargas."
+icon = "hyperdownload.png"
+mono = "HD"
+screen = "opcionales"
+group = "more"
+rust = true
+source = { kind = "github", url = "https://github.com/gelenmedya/hyperdownload/releases/download/v0.3.0/hyperdownload-0.3.0-x64.zip", sha256 = "297ae05b5f23676cc6ed89afd4c2e6d47047e0cef585ec1221e627556828f4d7", format = "zip", exe = "hyperdownload.exe" }
+
+[[app]]
+id = "oculante"
+name = "oculante"
+desc = "Visor de imágenes."
+icon = "oculante.png"
+mono = "Oc"
+screen = "opcionales"
+group = "more"
+rust = true
+source = { kind = "scoop", bucket = "extras", name = "oculante" }
+
+[[app]]
+id = "soia"
+name = "Soia"
+desc = "Reproductor de video."
+icon = "soia.png"
+mono = "So"
+screen = "opcionales"
+group = "more"
+rust = true
+flags = ["joven"]
+source = { kind = "winget", id = "FengZeng.Soia" }
+
+[[app]]
+id = "termusic"
+name = "termusic"
+desc = "Música en la terminal."
+icon = "termusic.png"
+mono = "Tm"
+screen = "opcionales"
+group = "more"
+rust = true
+source = { kind = "scoop", bucket = "main", name = "termusic" }
+
+[[app]]
+id = "czkawka"
+name = "Czkawka / Krokiet"
+desc = "Duplicados y basura."
+icon = "czkawka.png"
+mono = "Cz"
+screen = "opcionales"
+group = "more"
+rust = true
+source = { kind = "winget", id = "qarmin.krokiet" }
+
+[[app]]
+id = "rowel"
+name = "Rowel"
+desc = "Gestor de contraseñas."
+icon = "rowel.png"
+mono = "Ro"
+screen = "opcionales"
+group = "more"
+rust = true
+status = "en-espera"
+why_off = "En espera: contraseñas sin auditar."
+
+[[app]]
+id = "craft-launcher"
+name = "Craft Launcher"
+desc = "Lanzador de la suite. No hace falta: cada app se instala sola. Todas van por v0.x."
+icon = "craft-launcher.png"
+mono = "CL"
+screen = "opcionales"
+group = "craft"
+rust = true
+flags = ["joven"]
+source = { kind = "winget", id = "ArtCraft.CraftLauncher" }
+
+[[app]]
+id = "photocraft"
+name = "PhotoCraft"
+desc = "fotos"
+icon = "photocraft.png"
+mono = "PC"
+screen = "opcionales"
+group = "craft-image"
+rust = true
+flags = ["joven"]
+source = { kind = "winget", id = "ArtCraft.PhotoCraft" }
+
+[[app]]
+id = "lightcraft"
+name = "LightCraft"
+desc = "revelado"
+icon = "lightcraft.png"
+mono = "LC"
+screen = "opcionales"
+group = "craft-image"
+rust = true
+flags = ["joven"]
+source = { kind = "winget", id = "ArtCraft.LightCraft" }
+
+[[app]]
+id = "vectorcraft"
+name = "VectorCraft"
+desc = "vectores"
+icon = "vectorcraft.png"
+mono = "VC"
+screen = "opcionales"
+group = "craft-image"
+rust = true
+flags = ["joven"]
+source = { kind = "winget", id = "ArtCraft.VectorCraft" }
+
+[[app]]
+id = "designcraft"
+name = "DesignCraft"
+desc = "maquetación"
+icon = "designcraft.png"
+mono = "DC"
+screen = "opcionales"
+group = "craft-image"
+rust = true
+flags = ["joven"]
+source = { kind = "winget", id = "ArtCraft.DesignCraft" }
+
+[[app]]
+id = "figcraft"
+name = "FigCraft"
+desc = "interfaces"
+icon = "figcraft.png"
+mono = "FC"
+screen = "opcionales"
+group = "craft-image"
+rust = true
+flags = ["joven"]
+source = { kind = "winget", id = "ArtCraft.FigCraft" }
+
+[[app]]
+id = "texturecraft"
+name = "TextureCraft"
+desc = "texturas 3D"
+icon = "texturecraft.png"
+mono = "TC"
+screen = "opcionales"
+group = "craft-image"
+rust = true
+flags = ["joven"]
+source = { kind = "winget", id = "ArtCraft.TextureCraft" }
+
+[[app]]
+id = "materialcraft"
+name = "MaterialCraft"
+desc = "materiales 3D"
+icon = "materialcraft.png"
+mono = "MC"
+screen = "opcionales"
+group = "craft-image"
+rust = true
+flags = ["joven"]
+source = { kind = "winget", id = "ArtCraft.MaterialCraft" }
+
+[[app]]
+id = "filmcraft"
+name = "FilmCraft"
+desc = "video"
+icon = "filmcraft.png"
+mono = "FC"
+screen = "opcionales"
+group = "craft-video"
+rust = true
+flags = ["joven"]
+source = { kind = "winget", id = "ArtCraft.FilmCraft" }
+
+[[app]]
+id = "effectcraft"
+name = "EffectCraft"
+desc = "efectos"
+icon = "effectcraft.png"
+mono = "EC"
+screen = "opcionales"
+group = "craft-video"
+rust = true
+flags = ["joven"]
+source = { kind = "winget", id = "ArtCraft.EffectCraft" }
+
+[[app]]
+id = "anicraft"
+name = "AniCraft"
+desc = "animación"
+icon = "anicraft.png"
+mono = "AC"
+screen = "opcionales"
+group = "craft-video"
+rust = true
+flags = ["joven"]
+source = { kind = "github", url = "https://github.com/storytold/anicraft/releases/download/v0.3.0/anicraft-0.3.0-windows-x64.msi", sha256 = "b5aeef74c989811159bef331faac80fb4508307c56b74a139573bb03b1e4cbcb", format = "msi" }
+
+[[app]]
+id = "wordcraft"
+name = "WordCraft"
+desc = "textos"
+icon = "wordcraft.png"
+mono = "WC"
+screen = "opcionales"
+group = "craft-office"
+rust = true
+flags = ["joven"]
+source = { kind = "winget", id = "ArtCraft.WordCraft" }
+
+[[app]]
+id = "deckcraft"
+name = "DeckCraft"
+desc = "presentaciones"
+icon = "deckcraft.png"
+mono = "DC"
+screen = "opcionales"
+group = "craft-office"
+rust = true
+flags = ["joven"]
+source = { kind = "winget", id = "ArtCraft.DeckCraft" }
+
+[[app]]
+id = "gridcraft"
+name = "GridCraft"
+desc = "hojas de cálculo"
+icon = "gridcraft.png"
+mono = "GC"
+screen = "opcionales"
+group = "craft-office"
+rust = true
+flags = ["joven"]
+source = { kind = "winget", id = "ArtCraft.GridCraft" }
+
+[[app]]
+id = "cadcraft"
+name = "CADCraft"
+desc = "CAD"
+icon = "cadcraft.png"
+mono = "CC"
+screen = "opcionales"
+group = "craft-other"
+rust = true
+flags = ["joven"]
+source = { kind = "winget", id = "ArtCraft.CadCraft" }
+
+[[app]]
+id = "soundcraft"
+name = "SoundCraft"
+desc = "audio"
+icon = "soundcraft.png"
+mono = "SC"
+screen = "opcionales"
+group = "craft-other"
+rust = true
+flags = ["joven"]
+source = { kind = "winget", id = "ArtCraft.SoundCraft" }
+
+[[app]]
+id = "fontcraft"
+name = "FontCraft"
+desc = "fuentes"
+icon = "fontcraft.png"
+mono = "FC"
+screen = "opcionales"
+group = "craft-other"
+rust = true
+flags = ["joven"]
+source = { kind = "github", url = "https://github.com/storytold/fontcraft/releases/download/v0.2.0/fontcraft-0.2.0-windows-x64.msi", sha256 = "a8a8adea2b10bd54f234ca81acd61c3c2568409d17ca81d66584d444ac063151", format = "msi" }
+
+[[app]]
+id = "craft-anything"
+name = "Craft Anything"
+desc = "otros"
+icon = "craft-anything.png"
+mono = "CA"
+screen = "opcionales"
+group = "craft-other"
+rust = true
+flags = ["joven"]
+source = { kind = "winget", id = "ArtCraft.CraftAnything" }
+
+[[app]]
+id = "artcraft-studio"
+name = "ArtCraft Studio"
+desc = "IA de pago"
+icon = "artcraft.png"
+mono = "AS"
+screen = "opcionales"
+group = "craft-other"
+rust = true
+flags = ["joven", "de-pago"]
+risk = "ArtCraft Studio: la IA de imagen y video tiene planes de pago."
+source = { kind = "winget", id = "ArtCraft.ArtCraft" }
+
+[[app]]
+id = "loopcraft"
+name = "LoopCraft"
+desc = "producción musical"
+icon = "loopcraft.png"
+mono = "LC"
+screen = "opcionales"
+group = "craft-other"
+rust = true
+status = "en-espera"
+why_off = "Sin versión aún."
+
+[[app]]
+id = "boxcraft"
+name = "BoxCraft"
+desc = "máquinas virtuales"
+icon = "boxcraft.png"
+mono = "BC"
+screen = "opcionales"
+group = "craft-other"
+rust = true
+status = "en-espera"
+why_off = "Sin versión aún."
+
+[[app]]
+id = "solidcraft"
+name = "SolidCraft"
+desc = "de la comunidad"
+mono = "SC"
+screen = "opcionales"
+group = "craft-other"
+rust = true
+status = "en-espera"
+why_off = "Sin repositorio."
+
+[[app]]
+id = "claude-code"
+name = "Claude Code"
+desc = "Agente de Anthropic."
+icon = "claude.png"
+mono = "CC"
+screen = "opcionales"
+group = "agents-terminal"
+rust = false
+source = { kind = "winget", id = "Anthropic.ClaudeCode" }
+
+[[app]]
+id = "codex-cli"
+name = "Codex CLI"
+desc = "Agente de OpenAI."
+icon = "codex.png"
+mono = "Cx"
+screen = "opcionales"
+group = "agents-terminal"
+rust = true
+source = { kind = "winget", id = "OpenAI.Codex" }
+
+[[app]]
+id = "opencode"
+name = "OpenCode"
+desc = "De código abierto."
+icon = "opencode.png"
+mono = "OC"
+screen = "opcionales"
+group = "agents-terminal"
+rust = true
+source = { kind = "winget", id = "Anomaly.OpenCode" }
+
+[[app]]
+id = "grok-build"
+name = "Grok Build"
+desc = "El oficial de xAI."
+icon = "grok-build.png"
+mono = "Gr"
+screen = "opcionales"
+group = "agents-terminal"
+rust = true
+source = { kind = "winget", id = "xAI.GrokBuild" }
+
+[[app]]
+id = "antigravity-cli"
+name = "Antigravity CLI"
+desc = "De Google; cerrado."
+icon = "antigravity.png"
+mono = "AG"
+screen = "opcionales"
+group = "agents-terminal"
+rust = false
+source = { kind = "winget", id = "Google.AntigravityCLI" }
+
+[[app]]
+id = "hermes"
+name = "Hermes Agent"
+desc = "Necesita Python."
+icon = "hermes.png"
+mono = "He"
+screen = "opcionales"
+group = "agents-terminal"
+rust = false
+risk = "Su instalador oficial baja Python por su cuenta."
+source = { kind = "script", url = "https://raw.githubusercontent.com/NousResearch/hermes-agent/6dd407455c6254056397359e481c9101dfa60ca8/scripts/install.ps1", sha256 = "7fb084a41f4cae4cbe215204815178b5ebac12482643c7105d1bc43c1439bcec" }
+
+[[app]]
+id = "openclaw"
+name = "OpenClaw"
+desc = "Instala Node.js si falta."
+icon = "openclaw.png"
+mono = "OC"
+screen = "opcionales"
+group = "agents-terminal"
+rust = false
+risk = "Su instalador oficial baja Node.js por su cuenta."
+source = { kind = "script", url = "https://raw.githubusercontent.com/openclaw/openclaw/760ae041ccb7c5b8f76f9b98717aba2d1892294e/scripts/install.ps1", sha256 = "a72b437556e1565c62afc048c19f0799e0cfb4ee89e287d28484356e4ecd2e1f" }
+
+[[app]]
+id = "claude"
+name = "Claude"
+desc = "Incluye Claude Code; no choca con él."
+icon = "claude.png"
+mono = "Cl"
+screen = "opcionales"
+group = "agents-desktop"
+rust = false
+source = { kind = "winget", id = "Anthropic.Claude" }
+
+[[app]]
+id = "codex"
+name = "Codex"
+desc = "Falla si tu usuario tiene tildes o eñes."
+icon = "codex.png"
+mono = "Cx"
+screen = "opcionales"
+group = "agents-desktop"
+rust = false
+risk = "Codex de escritorio falla con nombres de usuario de Windows con tildes o eñes."
+source = { kind = "msstore", id = "COMPROBAR" }
+
+[[app]]
+id = "antigravity"
+name = "Antigravity"
+desc = "Plataforma de agentes de Google."
+icon = "antigravity.png"
+mono = "AG"
+screen = "opcionales"
+group = "agents-desktop"
+rust = false
+source = { kind = "winget", id = "Google.Antigravity" }
+
+[[app]]
+id = "antigravity-ide"
+name = "Antigravity IDE"
+desc = "El IDE de Google."
+icon = "antigravity.png"
+mono = "AI"
+screen = "opcionales"
+group = "agents-desktop"
+rust = false
+source = { kind = "winget", id = "Google.AntigravityIDE" }
+
+[[app]]
+id = "orca"
+name = "Orca"
+desc = "Varios agentes en paneles. Pesado."
+icon = "orca.png"
+mono = "Or"
+screen = "opcionales"
+group = "agents-desktop"
+rust = false
+savings = "extra"
+source = { kind = "winget", id = "StablyAI.Orca" }
+
+[[app]]
+id = "magnitude"
+name = "Magnitude"
+desc = "Modelos en tu equipo; API compatible con OpenAI."
+icon = "magnitude.png"
+mono = "Mg"
+screen = "opcionales"
+group = "agents-local"
+rust = true
+source = { kind = "github", url = "https://github.com/magnitudedev/magnitude/releases/download/%40magnitudedev/cli%400.3.53/magnitude-desktop-windows-x64-0.3.53.exe", sha256 = "e8b826b16ea1ffef8234ecea5676acca79b44bab825e86027986e0d833e44087", format = "exe", args = ["COMPROBAR"] }

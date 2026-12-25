@@ -1,0 +1,529 @@
+[[app]]
+id = "windows-shell"
+name = "Barra e Inicio de Windows"
+desc = "Lo que ya tienes."
+mono = "Wi"
+screen = "personalizacion"
+roles = ["interface"]
+rust = false
+source = { kind = "builtin" }
+
+[[app]]
+id = "winrust"
+name = "WinRust"
+desc = "Barra, Inicio y explorador propios. Puede dejar a Explorer fuera."
+icon = "winrust.png"
+mono = "WR"
+screen = "personalizacion"
+roles = ["interface"]
+rust = true
+savings = "ahorra"
+flags = ["sin-firmar", "joven"]
+source = { kind = "feature" }
+requires = ["topbar"]
+
+[[app]]
+id = "smooth"
+name = "Smooth"
+desc = "Barra flotante, Alt+Tab, portapapeles y capturas. Pruébalo antes con smooth --try."
+icon = "smooth.png"
+mono = "Sm"
+screen = "personalizacion"
+roles = ["interface"]
+rust = true
+savings = "extra"
+flags = ["sin-firmar", "joven"]
+source = { kind = "github", url = "https://github.com/fursonek/smooth/releases/download/v0.4.1/smooth.exe", sha256 = "73d798858825b8fafac757277234e6abac9a70525823bbee15b9925108ea3a77", format = "bin" }
+
+[[app]]
+id = "norbanner"
+name = "Norbanner"
+desc = "Estilo Caelestia. Oculta la barra de Windows; Explorer sigue abierto."
+icon = "norbanner.png"
+mono = "No"
+screen = "personalizacion"
+roles = ["interface"]
+rust = true
+savings = "extra"
+flags = ["joven"]
+source = { kind = "github", url = "https://github.com/NobodyNot543/Norbanner/releases/download/v0.2.36/Norbanner_0.2.36_x64-setup.exe", sha256 = "d435ad6687112c51cae1b09b14d6f24d374ae38f16fe822ba03ee6f9847ecec2", format = "exe", args = ["/S"] }
+
+[[app]]
+id = "topbar"
+name = "topbar"
+desc = "Barra e Inicio de WinRust; capturas y video con Win+Mayús+S y Win+Mayús+R."
+icon = "winrust.png"
+mono = "WR"
+screen = "personalizacion"
+group = "winrust"
+roles = ["screenshot"]
+labels = { screenshot = { name = "topbar de WinRust" } }
+rust = true
+savings = "ahorra"
+flags = ["sin-firmar", "joven"]
+source = { kind = "winrust", component = "topbar" }
+conflicts = ["smooth", "norbanner"]
+
+[[app]]
+id = "rust-explorer"
+name = "rust-explorer"
+desc = "Explorador y escritorio; Explorer deja de ser el shell."
+icon = "winrust.png"
+mono = "WR"
+screen = "personalizacion"
+group = "winrust"
+roles = ["explorer"]
+labels = { explorer = { desc = "El de WinRust (la misma casilla de arriba)." } }
+rust = true
+savings = "ahorra"
+flags = ["sin-firmar", "joven"]
+source = { kind = "winrust", component = "rust-explorer" }
+requires = ["topbar"]
+else = "rust-explorer-app"
+
+[[app]]
+id = "rust-explorer-app"
+name = "rust-explorer-app"
+desc = "Solo el explorador, en lugar de rust-explorer."
+icon = "winrust.png"
+mono = "WR"
+screen = "personalizacion"
+group = "winrust"
+roles = ["explorer"]
+labels = { explorer = { desc = "El de WinRust (la misma casilla de arriba)." } }
+rust = true
+savings = "poco"
+flags = ["sin-firmar", "joven"]
+source = { kind = "winrust", component = "rust-explorer-app" }
+conflicts = ["rust-explorer"]
+
+[[app]]
+id = "rust-search"
+name = "rust-search"
+desc = "Alt+Espacio y Win+S. Apaga Windows Search."
+icon = "winrust.png"
+mono = "WR"
+screen = "personalizacion"
+group = "winrust"
+roles = ["search"]
+labels = { search = { desc = "El de WinRust (la misma casilla de arriba)." } }
+rust = true
+savings = "ahorra"
+flags = ["sin-firmar", "joven"]
+source = { kind = "winrust", component = "rust-search" }
+
+[[app]]
+id = "rtaskmgr-win32"
+name = "rtaskmgr-win32"
+desc = "Administrador de tareas con página Speed y limpiador rs-du."
+icon = "winrust.png"
+mono = "WR"
+screen = "personalizacion"
+group = "winrust"
+roles = ["task-manager"]
+labels = { task-manager = { desc = "El de WinRust (la misma casilla de arriba)." } }
+rust = true
+savings = "ahorra"
+flags = ["sin-firmar", "joven"]
+source = { kind = "winrust", component = "rtaskmgr-win32" }
+
+[[app]]
+id = "wiztree"
+name = "wiztree"
+desc = "Mapa de disco. Ya lo trae Glint: elige uno."
+icon = "winrust.png"
+mono = "WR"
+screen = "personalizacion"
+group = "winrust"
+rust = true
+savings = "extra"
+flags = ["sin-firmar", "joven"]
+source = { kind = "winrust", component = "wiztree" }
+
+[[app]]
+id = "rust-settings"
+name = "rust-settings"
+desc = "Ajustes y fondos animados; hace lo mismo que frame-rust."
+icon = "winrust.png"
+mono = "WR"
+screen = "personalizacion"
+group = "winrust"
+roles = ["wallpaper"]
+labels = { wallpaper = { desc = "El de WinRust (la misma casilla de arriba)." } }
+rust = true
+savings = "extra"
+flags = ["sin-firmar", "joven"]
+source = { kind = "winrust", component = "rust-settings" }
+
+[[app]]
+id = "wintools"
+name = "wintools"
+desc = "Bloc de notas, calculadora, regedit, visores…"
+icon = "winrust.png"
+mono = "WR"
+screen = "personalizacion"
+group = "winrust"
+rust = true
+savings = "ahorra"
+flags = ["sin-firmar", "joven"]
+source = { kind = "winrust", component = "wintools" }
+
+[[app]]
+id = "glint"
+name = "Glint"
+desc = "Tamaño de cada carpeta, búsqueda instantánea y mapa de disco."
+icon = "glint.png"
+mono = "Gl"
+screen = "personalizacion"
+roles = ["explorer"]
+rust = true
+savings = "ahorra"
+source = { kind = "msstore", id = "9NQLRJ3HF1C9" }
+
+[[app]]
+id = "rustyfiles"
+name = "RustyFiles"
+desc = "Explorador ligero; también abre comprimidos."
+icon = "rustyfiles.png"
+mono = "RF"
+screen = "personalizacion"
+roles = ["explorer"]
+rust = true
+savings = "ahorra"
+source = { kind = "github", url = "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.4/rustyfiles-win-Portable.zip", sha256 = "df9e23ec6139bce9f3d00a5c3ec3bb52beb0b404459f56f264f1d1ea6ea5076e", format = "zip", exe = "rustyfiles.exe" }
+
+[[app]]
+id = "glint-index"
+name = "Índice de Glint"
+desc = "Servicio opcional de Glint, tipo Everything."
+icon = "glint.png"
+mono = "Gl"
+screen = "personalizacion"
+roles = ["search"]
+rust = true
+savings = "extra"
+source = { kind = "feature" }
+requires = ["glint"]
+
+[[app]]
+id = "smooth-search"
+name = "Búsqueda de Smooth"
+desc = "La búsqueda de Inicio de Smooth."
+icon = "smooth.png"
+mono = "Sm"
+screen = "personalizacion"
+roles = ["search"]
+rust = true
+source = { kind = "feature" }
+requires = ["smooth"]
+
+[[app]]
+id = "brave"
+name = "Brave"
+desc = "Para lo personal. Bloqueador integrado."
+icon = "brave.png"
+mono = "Br"
+screen = "personalizacion"
+roles = ["browser"]
+rust = false
+source = { kind = "winget", id = "Brave.Brave" }
+
+[[app]]
+id = "firefox"
+name = "Firefox"
+desc = "Motor propio, sin Chromium."
+icon = "firefox.png"
+mono = "Fx"
+screen = "personalizacion"
+roles = ["browser"]
+rust = false
+source = { kind = "winget", id = "Mozilla.Firefox" }
+
+[[app]]
+id = "chrome"
+name = "Chrome"
+desc = "El más usado y el que más RAM gasta."
+icon = "chrome.png"
+mono = "Ch"
+screen = "personalizacion"
+roles = ["browser"]
+rust = false
+source = { kind = "winget", id = "Google.Chrome" }
+
+[[app]]
+id = "vivaldi"
+name = "Vivaldi"
+desc = "Muy configurable; correo y calendario."
+icon = "vivaldi.png"
+mono = "Vi"
+screen = "personalizacion"
+roles = ["browser"]
+rust = false
+source = { kind = "winget", id = "Vivaldi.Vivaldi" }
+
+[[app]]
+id = "opera"
+name = "Opera"
+desc = "VPN integrada (proxy)."
+icon = "opera.png"
+mono = "Op"
+screen = "personalizacion"
+roles = ["browser"]
+rust = false
+source = { kind = "winget", id = "Opera.Opera" }
+
+[[app]]
+id = "opera-gx"
+name = "Opera GX"
+desc = "Para jugar: limita RAM, CPU y red."
+icon = "opera-gx.png"
+mono = "GX"
+screen = "personalizacion"
+roles = ["browser"]
+rust = false
+source = { kind = "winget", id = "Opera.OperaGX" }
+
+[[app]]
+id = "beetroot"
+name = "Beetroot"
+desc = "Historial con OCR; IA opcional con tu clave o local. Sin analítica."
+icon = "beetroot.png"
+mono = "Be"
+screen = "personalizacion"
+roles = ["clipboard"]
+rust = true
+savings = "poco"
+source = { kind = "msstore", id = "9NG50MKDS58X" }
+
+[[app]]
+id = "smooth-clipboard"
+name = "Portapapeles de Smooth"
+desc = "El portapapeles de Smooth, con Win+V."
+icon = "smooth.png"
+mono = "Sm"
+screen = "personalizacion"
+roles = ["clipboard"]
+rust = true
+source = { kind = "feature" }
+requires = ["smooth"]
+
+[[app]]
+id = "smooth-screenshot"
+name = "Capturas de Smooth"
+desc = "Las capturas de pantalla de Smooth."
+icon = "smooth.png"
+mono = "Sm"
+screen = "personalizacion"
+roles = ["screenshot"]
+rust = true
+source = { kind = "feature" }
+requires = ["smooth"]
+
+[[app]]
+id = "argus"
+name = "Argus"
+desc = "Sin telemetría. Driver de sensores PawnIO opcional."
+icon = "argus.png"
+mono = "Ar"
+screen = "personalizacion"
+roles = ["task-manager"]
+rust = true
+savings = "ahorra"
+flags = ["recomendado"]
+source = { kind = "winget", id = "Ray-lea.Argus" }
+
+[[app]]
+id = "hypertask"
+name = "HyperTask"
+desc = "Ligero, en un zip."
+icon = "hypertask.png"
+mono = "Ht"
+screen = "personalizacion"
+roles = ["task-manager"]
+rust = true
+savings = "ahorra"
+source = { kind = "github", url = "https://github.com/gelenmedya/hypertask/releases/download/v0.3.1/hypertask-0.3.1-x64.zip", sha256 = "2142bf9b6c1c6e4132f14cdd695248a179b3ea2cff2774b63d69c8c2f6ff8915", format = "zip", exe = "hypertask.exe" }
+
+[[app]]
+id = "tinycorder"
+name = "Tinycorder"
+desc = "8 MB, H.264 por GPU y repetición instantánea. No emite en directo."
+icon = "tinycorder.png"
+mono = "Ti"
+screen = "personalizacion"
+roles = ["recorder"]
+rust = true
+savings = "ahorra"
+flags = ["recomendado"]
+source = { kind = "github", url = "https://github.com/25Dark25/ObsLite/releases/download/v1.3.0/tinycorder-1.3.0-windows-x64.msi", sha256 = "abffae9b80b3c2232856f22e2d3192f9d08326f2268ae4d67a35a581bb9c5102", format = "msi" }
+
+[[app]]
+id = "cap"
+name = "Cap"
+desc = "Tiene analítica."
+icon = "cap.png"
+mono = "Ca"
+screen = "personalizacion"
+roles = ["recorder"]
+rust = true
+savings = "poco"
+flags = ["privacidad"]
+risk = "Cap tiene analítica."
+source = { kind = "winget", id = "CapSoftware.Cap" }
+
+[[app]]
+id = "aeri"
+name = "Aeri"
+desc = "YouTube Music: ~130 MB sonando frente a 496 MB en Chrome. Cliente no oficial."
+icon = "aeri.png"
+mono = "Ae"
+screen = "personalizacion"
+roles = ["music"]
+rust = true
+savings = "ahorra"
+flags = ["recomendado"]
+source = { kind = "github", url = "https://github.com/grapedjuice/ytm-rs/releases/download/v0.5.0/aeri-portable-0.5.0.zip", sha256 = "9ac63227bf825c00cb94b533728b886d46fc8c1b92b03f6175f8f7836b54b920", format = "zip", exe = "ytm-rs.exe" }
+
+[[app]]
+id = "kopuz"
+name = "Kopuz"
+desc = "Reproductor de música."
+icon = "kopuz.png"
+mono = "Ko"
+screen = "personalizacion"
+roles = ["music"]
+rust = true
+source = { kind = "scoop", bucket = "extras", name = "kopuz" }
+
+[[app]]
+id = "frame-rust"
+name = "frame-rust"
+desc = "Un fondo animado siempre gasta algo."
+icon = "frame-rust.png"
+mono = "Fr"
+screen = "personalizacion"
+roles = ["wallpaper"]
+rust = true
+savings = "extra"
+flags = ["joven"]
+source = { kind = "github", url = "https://github.com/aliumutidiz/frame-rust/releases/download/v3.3.0/frame-rust-v3.3.0-win64-setup.msi", sha256 = "fb4f3917b0bbe7dfacffac30707d39171f40003385b855c45ed5abcf34e29b5d", format = "msi" }
+post_when = [{ any = ["rust-explorer"], actions = [{ kind = "registry", hive = "HKCU", key = 'Software\rs-shell', name = "NativeDesktop", type = "dword", value = "1" }, { kind = "manual", text = "frame-rust con WinRust: cierra sesión y vuelve a entrar para usar el escritorio de Windows." }] }]
+
+[[app]]
+id = "winrar"
+name = "WinRAR"
+desc = "De pago: 40 días de prueba."
+icon = "winrar.png"
+mono = "WR"
+screen = "personalizacion"
+roles = ["archive"]
+rust = false
+flags = ["de-pago"]
+risk = "WinRAR: 40 días de prueba."
+source = { kind = "winget", id = "RARLab.WinRAR" }
+post = [{ kind = "manual", text = "WinRAR: compra la licencia pasados los 40 días de prueba." }]
+
+[[app]]
+id = "7zip"
+name = "7-Zip"
+desc = "Gratis y conocido."
+icon = "7-zip.png"
+mono = "7z"
+screen = "personalizacion"
+roles = ["archive"]
+rust = false
+source = { kind = "winget", id = "7zip.7zip" }
+
+[[app]]
+id = "rustyrar"
+name = "RustyRAR"
+desc = "Comprimir y descomprimir ZIP, RAR, 7Z, TAR y ZST."
+icon = "rustyrar.png"
+mono = "RR"
+screen = "personalizacion"
+roles = ["archive"]
+rust = true
+status = "en-espera"
+why_off = "En espera: 5 días y 13 versiones."
+
+[[app]]
+id = "paperbat"
+name = "Paperbat"
+desc = "Ver, editar, firmar y cifrar. Sin cuenta ni telemetría."
+icon = "paperbat.png"
+mono = "Pb"
+screen = "personalizacion"
+roles = ["pdf"]
+rust = true
+flags = ["recomendado", "joven"]
+source = { kind = "github", url = "https://github.com/TargetZero1/paperbat/releases/download/v1.1.4/Paperbat_1.1.4_x64_en-US.msi", sha256 = "c98f7d6cd40208598518a2a411ccf6fedece1e1ffae1c740c2635f2ab620e257", format = "msi" }
+
+[[app]]
+id = "miro"
+name = "miro"
+desc = "Visor en un exe suelto."
+icon = "miro.png"
+mono = "Mi"
+screen = "personalizacion"
+roles = ["pdf"]
+rust = true
+source = { kind = "github", url = "https://github.com/vincent-uden/miro/releases/download/v0.12.0/miro-pdf.exe", sha256 = "a3e1fffcb268c80540c8dbaeaaf0ccdbe113cd718d6a634bd6218c01a4d7c4c2", format = "bin" }
+
+[[app]]
+id = "pdfcraft"
+name = "PdfCraft"
+desc = "De la suite Craft."
+icon = "pdfcraft.png"
+mono = "PC"
+screen = "personalizacion"
+roles = ["pdf"]
+rust = true
+flags = ["joven"]
+source = { kind = "winget", id = "ArtCraft.PdfCraft" }
+
+[[app]]
+id = "hyperbox"
+name = "Hyperbox"
+desc = "Su analítica anónima se apaga al instalar. Gmail con contraseña de aplicación."
+icon = "hyperbox.png"
+mono = "Hb"
+screen = "personalizacion"
+roles = ["mail"]
+rust = true
+flags = ["joven", "privacidad"]
+risk = "Hyperbox trae analítica anónima; se apaga con HYPERBOX_NO_ANALYTICS=1."
+source = { kind = "github", url = "https://github.com/daedlock/hyperbox/releases/download/v0.1.80/Hyperbox-0.1.80-windows-x86_64-Portable.zip", sha256 = "ff0892924818b174187ef29d0c6e81eb92bcd8bfe622d0aabeeed3b1e66a0b8f", format = "zip", exe = "Hyperbox.exe" }
+post = [{ kind = "env", name = "HYPERBOX_NO_ANALYTICS", value = "1" }, { kind = "manual", text = "Hyperbox: para Gmail, crea una contraseña de aplicación en tu cuenta de Google antes de añadir el correo." }]
+
+[[app]]
+id = "mailcraft"
+name = "MailCraft"
+desc = "Correo de la comunidad Craft."
+mono = "MC"
+screen = "personalizacion"
+roles = ["mail"]
+rust = true
+status = "en-espera"
+why_off = "Aún no hemos encontrado su repositorio oficial."
+
+[[app]]
+id = "rnote"
+name = "Rnote"
+desc = "Notas a mano y bocetos."
+icon = "rnote.png"
+mono = "Rn"
+screen = "personalizacion"
+roles = ["notes"]
+rust = true
+source = { kind = "winget", id = "flxzt.rnote" }
+
+[[app]]
+id = "notecraft"
+name = "NoteCraft"
+desc = "Notas de la comunidad Craft."
+mono = "NC"
+screen = "personalizacion"
+roles = ["notes"]
+rust = true
+status = "en-espera"
+why_off = "Aún no hemos encontrado su repositorio oficial."

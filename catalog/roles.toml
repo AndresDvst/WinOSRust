@@ -1,0 +1,145 @@
+[[role]]
+id = "interface"
+name = "Interfaz"
+screen = "personalizacion"
+mode = "exclusive"
+hint = "Barra, Inicio y tecla Win · elige una"
+builtin = "windows-shell"
+owns = ["win"]
+
+[[role]]
+id = "explorer"
+name = "Explorador de archivos"
+screen = "personalizacion"
+mode = "one"
+hint = "Win+E y carpetas"
+owns = ["win-e", "folders"]
+fallback = { name = "Explorador de archivos de Windows" }
+
+[[role]]
+id = "search"
+name = "Búsqueda"
+screen = "personalizacion"
+mode = "one"
+hint = "Win+S, Alt+Espacio · un solo índice"
+owns = ["win-s", "alt-space"]
+fallback = { name = "Windows Search" }
+
+[[role]]
+id = "browser"
+name = "Navegador"
+screen = "personalizacion"
+mode = "one"
+hint = "Enlaces http/https y .html · Edge se queda siempre"
+owns = ["http", "https", ".html"]
+fallback = { name = "Edge" }
+
+[[role]]
+id = "clipboard"
+name = "Portapapeles"
+screen = "personalizacion"
+mode = "one"
+hint = "Win+V"
+owns = ["win-v"]
+fallback = { name = "portapapeles de Windows" }
+
+[[role]]
+id = "screenshot"
+name = "Capturas"
+screen = "personalizacion"
+mode = "one"
+hint = "ImpPant"
+owns = ["print-screen"]
+fallback = { name = "Recortes de Windows", appx = "Microsoft.ScreenSketch" }
+
+[[role]]
+id = "task-manager"
+name = "Administrador de tareas"
+screen = "personalizacion"
+mode = "one"
+hint = "Ctrl+Mayús+Esc"
+owns = ["ctrl-shift-esc"]
+fallback = { name = "Administrador de tareas de Windows" }
+
+[[role]]
+id = "recorder"
+name = "Grabar pantalla"
+screen = "personalizacion"
+mode = "one"
+hint = "Atajos de grabar"
+owns = ["record"]
+fallback = { name = "grabación de Recortes de Windows", appx = "Microsoft.ScreenSketch" }
+
+[[role]]
+id = "music"
+name = "Música"
+screen = "personalizacion"
+mode = "one"
+hint = "Teclas multimedia"
+owns = ["media-keys"]
+fallback = { name = "las teclas siguen como en Windows", appx = "Microsoft.ZuneMusic" }
+
+[[role]]
+id = "wallpaper"
+name = "Fondo animado"
+screen = "personalizacion"
+mode = "one"
+hint = "Escritorio"
+fallback = { name = "fondo fijo de Windows" }
+
+[[role]]
+id = "archive"
+name = "Comprimidos"
+screen = "personalizacion"
+mode = "one"
+hint = ".zip .rar .7z y menú contextual"
+owns = [".zip", ".rar", ".7z"]
+fallback = { name = "los zip de Windows" }
+
+[[role]]
+id = "pdf"
+name = "PDF"
+screen = "personalizacion"
+mode = "one"
+hint = ".pdf"
+owns = [".pdf"]
+fallback = { name = "Edge" }
+
+[[role]]
+id = "mail"
+name = "Correo"
+screen = "personalizacion"
+mode = "one"
+fallback = { name = "el correo que traiga Windows", appx = "microsoft.windowscommunicationsapps" }
+
+[[role]]
+id = "notes"
+name = "Notas"
+screen = "personalizacion"
+mode = "one"
+fallback = { name = "Bloc de notas de Windows", appx = "Microsoft.WindowsNotepad" }
+
+[[role]]
+id = "terminal"
+name = "Terminal"
+screen = "terminal"
+mode = "up-to"
+max = 2
+hint = "Elige 1 o 2"
+owns = ["ctrl-alt-t"]
+fallback = { name = "Windows Terminal" }
+
+[[role]]
+id = "prompt"
+name = "Prompt"
+screen = "terminal"
+mode = "exclusive"
+hint = "Uno solo: los dos escriben en el perfil de PowerShell"
+builtin = "prompt-none"
+
+[[role]]
+id = "torrent"
+name = "Torrents"
+screen = "opcionales"
+mode = "one"
+owns = ["magnet", ".torrent"]
