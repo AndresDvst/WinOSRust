@@ -57,7 +57,9 @@ group = "chat"
 rust = true
 savings = "ahorra"
 risk = "Rusty Teams es un cliente no oficial de Teams: confirma que tu empresa lo permite."
-source = { kind = "github", url = "https://github.com/danieldaeschle/rusty-teams/releases/download/v0.12.0/rusty-teams-0.12.0-windows-amd64.exe", sha256 = "e20d1cc6bac6d3ba6e0efcb5be85e4acba5305fa756ac5c1843f835628cb34a5", format = "exe", args = ["COMPROBAR"] }
+status = "en-espera"
+why_off = "Falta confirmar cómo se instala sin preguntas."
+source = { kind = "github", url = "https://github.com/danieldaeschle/rusty-teams/releases/download/v0.12.0/rusty-teams-0.12.0-windows-amd64.exe", sha256 = "e20d1cc6bac6d3ba6e0efcb5be85e4acba5305fa756ac5c1843f835628cb34a5", format = "exe" }
 
 [[app]]
 id = "gitilla"
@@ -515,8 +517,8 @@ mono = "He"
 screen = "opcionales"
 group = "agents-terminal"
 rust = false
-risk = "Su instalador oficial baja Python por su cuenta."
-source = { kind = "script", url = "https://raw.githubusercontent.com/NousResearch/hermes-agent/6dd407455c6254056397359e481c9101dfa60ca8/scripts/install.ps1", sha256 = "7fb084a41f4cae4cbe215204815178b5ebac12482643c7105d1bc43c1439bcec" }
+risk = "Su instalador oficial baja Python y sus dependencias por su cuenta, sin versiones fijas."
+source = { kind = "script", url = "https://raw.githubusercontent.com/NousResearch/hermes-agent/6dd407455c6254056397359e481c9101dfa60ca8/scripts/install.ps1", sha256 = "7fb084a41f4cae4cbe215204815178b5ebac12482643c7105d1bc43c1439bcec", args = ["-Commit", "6dd407455c6254056397359e481c9101dfa60ca8", "-NonInteractive"] }
 
 [[app]]
 id = "openclaw"
@@ -527,8 +529,8 @@ mono = "OC"
 screen = "opcionales"
 group = "agents-terminal"
 rust = false
-risk = "Su instalador oficial baja Node.js por su cuenta."
-source = { kind = "script", url = "https://raw.githubusercontent.com/openclaw/openclaw/760ae041ccb7c5b8f76f9b98717aba2d1892294e/scripts/install.ps1", sha256 = "a72b437556e1565c62afc048c19f0799e0cfb4ee89e287d28484356e4ecd2e1f" }
+risk = "Su instalador oficial baja Node.js y sus dependencias por su cuenta, sin versiones fijas."
+source = { kind = "script", url = "https://raw.githubusercontent.com/openclaw/openclaw/760ae041ccb7c5b8f76f9b98717aba2d1892294e/scripts/install.ps1", sha256 = "a72b437556e1565c62afc048c19f0799e0cfb4ee89e287d28484356e4ecd2e1f", args = ["-Tag", "2026.12.21", "-NoOnboard"] }
 
 [[app]]
 id = "claude"
@@ -551,7 +553,8 @@ screen = "opcionales"
 group = "agents-desktop"
 rust = false
 risk = "Codex de escritorio falla con nombres de usuario de Windows con tildes o eñes."
-source = { kind = "msstore", id = "COMPROBAR" }
+status = "en-espera"
+why_off = "Falta confirmar su id en la Microsoft Store."
 
 [[app]]
 id = "antigravity"
@@ -596,4 +599,6 @@ mono = "Mg"
 screen = "opcionales"
 group = "agents-local"
 rust = true
-source = { kind = "github", url = "https://github.com/magnitudedev/magnitude/releases/download/%40magnitudedev/cli%400.3.53/magnitude-desktop-windows-x64-0.3.53.exe", sha256 = "e8b826b16ea1ffef8234ecea5676acca79b44bab825e86027986e0d833e44087", format = "exe", args = ["COMPROBAR"] }
+status = "en-espera"
+why_off = "Falta confirmar cómo se instala sin preguntas."
+source = { kind = "github", url = "https://github.com/magnitudedev/magnitude/releases/download/%40magnitudedev/cli%400.3.53/magnitude-desktop-windows-x64-0.3.53.exe", sha256 = "e8b826b16ea1ffef8234ecea5676acca79b44bab825e86027986e0d833e44087", format = "exe" }

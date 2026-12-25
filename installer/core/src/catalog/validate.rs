@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use toml::Value;
 
-use super::{App, Catalog, Format, RoleMode, Screen, Source, Status};
+use super::{Action, App, Catalog, Format, RegType, RoleMode, Screen, Source, Status};
 
 const VENDOR_HOSTS: &[&str] = &["us.download.nvidia.com", "drivers.amd.com"];
-const FORBIDDEN_COMPONENTS: &[&str] = &["debloat", "purge"];
 const PLACEHOLDER: &str = "COMPROBAR";
 const MAX_DESC: usize = 90;
+const CONFIG_ROOTS: &[&str] = &["%APPDATA%\\", "%LOCALAPPDATA%\\"];
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CatalogError {
@@ -48,9 +49,37 @@ pub enum CatalogError {
     ZipWithoutExe {
         id: String,
     },
-    ForbiddenComponent {
+    BadId {
+        kind: &'static str,
         id: String,
-        component: String,
+    },
+    BadExe {
+        id: String,
+    },
+    BadPackageId {
+        id: String,
+    },
+    BadAction {
+        id: String,
+        field: &'static str,
+    },
+    SelfReference {
+        id: String,
+        field: &'static str,
+    },
+    RequiresCycle {
+        id: String,
+    },
+    RequiresConflict {
+        id: String,
+        target: String,
+    },
+    BuiltinWithoutRole {
+        role: String,
+        builtin: String,
+    },
+    BadMax {
+        role: String,
     },
     BadMono {
         id: String,
@@ -73,23 +102,102 @@ pub enum CatalogError {
     },
 }
 
+impl fmt::Display for CatalogError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CatalogError::DuplicateId { kind, id } => write!(f, "duplicate {kind} id {id:?}"),
+            CatalogError::UnknownRef {
+                from,
+                field,
+                target,
+            } => write!(f, "{from}: {field} points to unknown {target:?}"),
+            CatalogError::WrongScreen { from, target } => {
+                write!(f, "{from}: {target:?} is on another screen")
+            }
+            CatalogError::MissingSource { id } => write!(f, "{id}: no source"),
+            CatalogError::MissingWhyOff { id } => write!(f, "{id}: en-espera without why_off"),
+            CatalogError::BadSha256 { id } => write!(f, "{id}: sha256 is not 64 lowercase hex"),
+            CatalogError::BadGithubUrl { id } => {
+                write!(f, "{id}: url is not a GitHub release download")
+            }
+            CatalogError::BadScriptUrl { id } => {
+                write!(f, "{id}: url is not a raw GitHub file at a pinned commit")
+            }
+            CatalogError::BadVendorUrl { id } => write!(f, "{id}: url is not an allowed vendor"),
+            CatalogError::EmptyPublisher { id } => write!(f, "{id}: empty publisher"),
+            CatalogError::ZipWithoutExe { id } => write!(f, "{id}: zip without exe"),
+            CatalogError::BadId { kind, id } => write!(f, "bad {kind} id {id:?}"),
+            CatalogError::BadExe { id } => write!(f, "{id}: exe is not a relative path"),
+            CatalogError::BadPackageId { id } => write!(f, "{id}: bad package id"),
+            CatalogError::BadAction { id, field } => write!(f, "{id}: bad action {field}"),
+            CatalogError::SelfReference { id, field } => {
+                write!(f, "{id}: {field} points to itself")
+            }
+            CatalogError::RequiresCycle { id } => write!(f, "{id}: requires forms a cycle"),
+            CatalogError::RequiresConflict { id, target } => {
+                write!(f, "{id}: {target:?} is both required and in conflict")
+            }
+            CatalogError::BuiltinWithoutRole { role, builtin } => {
+                write!(f, "{role}: builtin {builtin:?} does not list the role")
+            }
+            CatalogError::BadMax { role } => {
+                write!(f, "{role}: max must be 1 or more, on up-to roles only")
+            }
+            CatalogError::BadMono { id } => write!(f, "{id}: mono must have 1 or 2 characters"),
+            CatalogError::DescTooLong { id } => {
+                write!(f, "{id}: desc is over {MAX_DESC} characters")
+            }
+            CatalogError::MissingMax { role } => write!(f, "{role}: up-to role without max"),
+            CatalogError::EmptyThemeList { list } => write!(f, "no {list} themes"),
+            CatalogError::Placeholder { path } => write!(f, "{path}: still {PLACEHOLDER}"),
+            CatalogError::UnknownIcon { id, icon } => write!(f, "{id}: unknown icon {icon:?}"),
+        }
+    }
+}
+
+impl std::error::Error for CatalogError {}
+
 struct Index<'a> {
-    roles: BTreeSet<&'a str>,
-    apps: BTreeSet<&'a str>,
+    roles: BTreeMap<&'a str, Screen>,
+    apps: BTreeMap<&'a str, Screen>,
     groups: BTreeMap<&'a str, Screen>,
     tabs: BTreeMap<&'a str, Screen>,
 }
 
 pub(super) fn validate(cat: &Catalog) -> Vec<CatalogError> {
     let mut errs = Vec::new();
-    duplicates("role", cat.roles.iter().map(|r| r.id.as_str()), &mut errs);
-    duplicates("tab", cat.tabs.iter().map(|t| t.id.as_str()), &mut errs);
-    duplicates("group", cat.groups.iter().map(|g| g.id.as_str()), &mut errs);
-    duplicates("app", cat.apps.iter().map(|a| a.id.as_str()), &mut errs);
+    ids(
+        "role",
+        cat.roles.iter().map(|r| r.id.as_str()),
+        is_id,
+        &mut errs,
+    );
+    ids(
+        "tab",
+        cat.tabs.iter().map(|t| t.id.as_str()),
+        is_id,
+        &mut errs,
+    );
+    ids(
+        "group",
+        cat.groups.iter().map(|g| g.id.as_str()),
+        is_id,
+        &mut errs,
+    );
+    ids(
+        "app",
+        cat.apps.iter().map(|a| a.id.as_str()),
+        is_id,
+        &mut errs,
+    );
 
     let index = Index {
-        roles: cat.roles.iter().map(|r| r.id.as_str()).collect(),
-        apps: cat.apps.iter().map(|a| a.id.as_str()).collect(),
+        roles: cat
+            .roles
+            .iter()
+            .map(|r| (r.id.as_str(), r.screen))
+            .collect(),
+        apps: cat.apps.iter().map(|a| (a.id.as_str(), a.screen)).collect(),
         groups: cat
             .groups
             .iter()
@@ -100,12 +208,33 @@ pub(super) fn validate(cat: &Catalog) -> Vec<CatalogError> {
 
     for role in &cat.roles {
         if let Some(builtin) = &role.builtin {
-            reference(&role.id, "builtin", builtin, &index.apps, &mut errs);
+            placed(
+                &role.id,
+                "builtin",
+                builtin,
+                role.screen,
+                &index.apps,
+                &mut errs,
+            );
+            if cat
+                .apps
+                .iter()
+                .any(|app| app.id == *builtin && !app.roles.contains(&role.id))
+            {
+                errs.push(CatalogError::BuiltinWithoutRole {
+                    role: role.id.clone(),
+                    builtin: builtin.clone(),
+                });
+            }
         }
-        if role.mode == RoleMode::UpTo && role.max.is_none() {
-            errs.push(CatalogError::MissingMax {
+        match (role.mode, role.max) {
+            (RoleMode::UpTo, None) => errs.push(CatalogError::MissingMax {
                 role: role.id.clone(),
-            });
+            }),
+            (RoleMode::UpTo, Some(1..)) | (_, None) => {}
+            _ => errs.push(CatalogError::BadMax {
+                role: role.id.clone(),
+            }),
         }
     }
 
@@ -118,11 +247,18 @@ pub(super) fn validate(cat: &Catalog) -> Vec<CatalogError> {
     for app in &cat.apps {
         check_app(app, &index, &mut errs);
     }
+    requires_cycles(cat, &mut errs);
 
     check_download(
         "winrust.launcher",
         &cat.winrust.launcher.url,
         &cat.winrust.launcher.sha256,
+        &mut errs,
+    );
+    check_script(
+        "bootstrap.scoop",
+        &cat.bootstrap.scoop.url,
+        &cat.bootstrap.scoop.sha256,
         &mut errs,
     );
 
@@ -134,7 +270,15 @@ pub(super) fn validate(cat: &Catalog) -> Vec<CatalogError> {
         if themes.is_empty() {
             errs.push(CatalogError::EmptyThemeList { list });
         }
-        duplicates(list, themes.iter().map(|t| t.id.as_str()), &mut errs);
+        let valid = |id: &str| {
+            let name = if list == "fastfetch" {
+                id.strip_prefix("examples/")
+            } else {
+                Some(id)
+            };
+            name.is_some_and(is_theme_name)
+        };
+        ids(list, themes.iter().map(|t| t.id.as_str()), valid, &mut errs);
     }
 
     match Value::try_from(cat) {
@@ -160,21 +304,31 @@ pub(super) fn unknown_icons(cat: &Catalog, known: &[&str]) -> Vec<CatalogError> 
 fn check_app(app: &App, index: &Index<'_>, errs: &mut Vec<CatalogError>) {
     let id = app.id.as_str();
     for role in &app.roles {
-        reference(id, "roles", role, &index.roles, errs);
+        placed(id, "roles", role, app.screen, &index.roles, errs);
     }
     for role in app.labels.keys() {
         if !app.roles.contains(role) {
             errs.push(unknown(id, "labels", role));
         }
     }
-    for target in &app.requires {
-        reference(id, "requires", target, &index.apps, errs);
+    let links = (app.requires.iter().map(|t| ("requires", t)))
+        .chain(app.conflicts.iter().map(|t| ("conflicts", t)))
+        .chain(app.otherwise.iter().map(|t| ("else", t)));
+    for (field, target) in links {
+        if *target == app.id {
+            errs.push(CatalogError::SelfReference {
+                id: id.to_owned(),
+                field,
+            });
+        } else {
+            reference(id, field, target, &index.apps, errs);
+        }
     }
-    for target in &app.conflicts {
-        reference(id, "conflicts", target, &index.apps, errs);
-    }
-    if let Some(target) = &app.otherwise {
-        reference(id, "else", target, &index.apps, errs);
+    for target in app.requires.iter().filter(|t| app.conflicts.contains(t)) {
+        errs.push(CatalogError::RequiresConflict {
+            id: id.to_owned(),
+            target: target.clone(),
+        });
     }
     for target in app.post_when.iter().flat_map(|p| &p.any) {
         reference(id, "post_when", target, &index.apps, errs);
@@ -193,7 +347,7 @@ fn check_app(app: &App, index: &Index<'_>, errs: &mut Vec<CatalogError>) {
     }
 
     match (&app.source, app.status) {
-        (_, Status::EnEspera) if app.why_off.is_none() => {
+        (_, Status::EnEspera) if app.why_off.as_deref().is_none_or(|w| w.trim().is_empty()) => {
             errs.push(CatalogError::MissingWhyOff { id: id.to_owned() });
         }
         (None, Status::Ok) => errs.push(CatalogError::MissingSource { id: id.to_owned() }),
@@ -202,6 +356,88 @@ fn check_app(app: &App, index: &Index<'_>, errs: &mut Vec<CatalogError>) {
     if let Some(source) = &app.source {
         check_source(id, source, errs);
     }
+    let actions = (app.claim.iter())
+        .chain(&app.release)
+        .chain(&app.post)
+        .chain(app.post_when.iter().flat_map(|p| &p.actions));
+    for action in actions {
+        check_action(id, action, errs);
+    }
+}
+
+fn check_action(id: &str, action: &Action, errs: &mut Vec<CatalogError>) {
+    let bad = match action {
+        Action::Registry {
+            key,
+            name,
+            value_type,
+            value,
+            ..
+        } => {
+            if key.trim().is_empty() {
+                Some("key")
+            } else if name.trim().is_empty() {
+                Some("name")
+            } else if *value_type == RegType::Dword && value.parse::<u32>().is_err() {
+                Some("value")
+            } else {
+                None
+            }
+        }
+        Action::Env { name, .. } => {
+            (name.trim().is_empty() || name.eq_ignore_ascii_case("path")).then_some("name")
+        }
+        Action::File { path, .. } => {
+            let inside = CONFIG_ROOTS.iter().any(|root| {
+                path.strip_prefix(root)
+                    .is_some_and(|rest| !rest.is_empty() && !rest.contains(".."))
+            });
+            (!inside).then_some("path")
+        }
+        Action::Manual { .. } => None,
+    };
+    if let Some(field) = bad {
+        errs.push(CatalogError::BadAction {
+            id: id.to_owned(),
+            field,
+        });
+    }
+}
+
+fn requires_cycles(cat: &Catalog, errs: &mut Vec<CatalogError>) {
+    let graph: BTreeMap<&str, &[String]> = cat
+        .apps
+        .iter()
+        .map(|a| (a.id.as_str(), a.requires.as_slice()))
+        .collect();
+    let mut done = BTreeSet::new();
+    for app in &cat.apps {
+        visit(&app.id, &graph, &mut Vec::new(), &mut done, errs);
+    }
+}
+
+fn visit<'a>(
+    id: &'a str,
+    graph: &BTreeMap<&'a str, &'a [String]>,
+    path: &mut Vec<&'a str>,
+    done: &mut BTreeSet<&'a str>,
+    errs: &mut Vec<CatalogError>,
+) {
+    if done.contains(id) {
+        return;
+    }
+    if path.contains(&id) {
+        errs.push(CatalogError::RequiresCycle { id: id.to_owned() });
+        return;
+    }
+    path.push(id);
+    for next in graph.get(id).copied().unwrap_or_default() {
+        if next != id {
+            visit(next, graph, path, done, errs);
+        }
+    }
+    path.pop();
+    done.insert(id);
 }
 
 fn check_source(id: &str, source: &Source, errs: &mut Vec<CatalogError>) {
@@ -214,16 +450,22 @@ fn check_source(id: &str, source: &Source, errs: &mut Vec<CatalogError>) {
             ..
         } => {
             check_download(id, url, sha256, errs);
-            if *format == Format::Zip && exe.is_none() {
-                errs.push(CatalogError::ZipWithoutExe { id: id.to_owned() });
+            match exe {
+                None if *format == Format::Zip => {
+                    errs.push(CatalogError::ZipWithoutExe { id: id.to_owned() });
+                }
+                Some(exe) if !is_relative_path(exe) => {
+                    errs.push(CatalogError::BadExe { id: id.to_owned() });
+                }
+                _ => {}
             }
         }
-        Source::Script { url, sha256 } => {
-            if !is_hex(sha256, 64) {
-                errs.push(CatalogError::BadSha256 { id: id.to_owned() });
-            }
-            if !is_script_url(url) {
-                errs.push(CatalogError::BadScriptUrl { id: id.to_owned() });
+        Source::Script { url, sha256, .. } => check_script(id, url, sha256, errs),
+        Source::Winget { id: package }
+        | Source::Msstore { id: package }
+        | Source::Scoop { name: package, .. } => {
+            if !is_package_id(package) {
+                errs.push(CatalogError::BadPackageId { id: id.to_owned() });
             }
         }
         Source::Vendor { url, publisher, .. } => {
@@ -234,19 +476,16 @@ fn check_source(id: &str, source: &Source, errs: &mut Vec<CatalogError>) {
                 errs.push(CatalogError::EmptyPublisher { id: id.to_owned() });
             }
         }
-        Source::Winrust { component } => {
-            if FORBIDDEN_COMPONENTS.contains(&component.as_str()) {
-                errs.push(CatalogError::ForbiddenComponent {
-                    id: id.to_owned(),
-                    component: component.clone(),
-                });
-            }
-        }
-        Source::Winget { .. }
-        | Source::Msstore { .. }
-        | Source::Scoop { .. }
-        | Source::Builtin
-        | Source::Feature => {}
+        Source::Winrust { .. } | Source::Builtin {} | Source::Feature {} => {}
+    }
+}
+
+fn check_script(id: &str, url: &str, sha256: &str, errs: &mut Vec<CatalogError>) {
+    if !is_hex(sha256, 64) {
+        errs.push(CatalogError::BadSha256 { id: id.to_owned() });
+    }
+    if !is_script_url(url) {
+        errs.push(CatalogError::BadScriptUrl { id: id.to_owned() });
     }
 }
 
@@ -259,13 +498,20 @@ fn check_download(id: &str, url: &str, sha256: &str, errs: &mut Vec<CatalogError
     }
 }
 
-fn duplicates<'a>(
+fn ids<'a>(
     kind: &'static str,
     ids: impl Iterator<Item = &'a str>,
+    valid: impl Fn(&str) -> bool,
     errs: &mut Vec<CatalogError>,
 ) {
     let mut seen = BTreeSet::new();
     for id in ids {
+        if !valid(id) {
+            errs.push(CatalogError::BadId {
+                kind,
+                id: id.to_owned(),
+            });
+        }
         if !seen.insert(id) {
             errs.push(CatalogError::DuplicateId {
                 kind,
@@ -287,10 +533,10 @@ fn reference(
     from: &str,
     field: &'static str,
     target: &str,
-    known: &BTreeSet<&str>,
+    known: &BTreeMap<&str, Screen>,
     errs: &mut Vec<CatalogError>,
 ) {
-    if !known.contains(target) {
+    if !known.contains_key(target) {
         errs.push(unknown(from, field, target));
     }
 }
@@ -315,7 +561,7 @@ fn placed(
 
 fn placeholders(value: &Value, path: &str, errs: &mut Vec<CatalogError>) {
     match value {
-        Value::String(s) if s == PLACEHOLDER => errs.push(CatalogError::Placeholder {
+        Value::String(s) if s.contains(PLACEHOLDER) => errs.push(CatalogError::Placeholder {
             path: path.to_owned(),
         }),
         Value::Array(items) => {
@@ -356,10 +602,41 @@ fn is_slug(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
+fn is_id(s: &str) -> bool {
+    !s.starts_with('-')
+        && !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn is_theme_name(s: &str) -> bool {
+    !s.starts_with('-')
+        && !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn is_package_id(s: &str) -> bool {
+    !s.starts_with('-')
+        && !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn is_relative_path(s: &str) -> bool {
+    !s.contains(':')
+        && s.split(['/', '\\'])
+            .all(|seg| !seg.is_empty() && seg != "..")
+}
+
 fn is_clean_path(s: &str) -> bool {
     !s.is_empty()
-        && !s.chars().any(|c| c.is_whitespace() || c == '?' || c == '#')
-        && s.split('/').all(|seg| !seg.is_empty() && seg != "..")
+        && !s.contains("..")
+        && !s.to_ascii_lowercase().contains("%2e")
+        && !s
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '?' | '#' | '\\'))
+        && s.split('/').all(|seg| !seg.is_empty())
 }
 
 fn is_github_release_url(url: &str) -> bool {

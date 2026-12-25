@@ -169,7 +169,7 @@ mono = "Fr"
 screen = "personalizacion"
 rust = true
 source = { kind = "github", url = "https://github.com/aliumutidiz/frame-rust/releases/download/v3.3.0/frame-rust-v3.3.0-win64-setup.msi", sha256 = "fb4f3917b0bbe7dfacffac30707d39171f40003385b855c45ed5abcf34e29b5d", format = "msi" }
-post = [{ kind = "env", name = "FRAME", value = "1" }]
+post = [{ kind = "env", name = "FRAME", value = "1" }, { kind = "file", path = '%APPDATA%\frame\settings.json', mode = "json-merge", json = '{}' }]
 post_when = [{ any = ["rust-explorer"], actions = [{ kind = "registry", hive = "HKCU", key = 'Software\rs-shell', name = "NativeDesktop", type = "dword", value = "1" }, { kind = "manual", text = "Cierra sesión." }] }]
 "#;
 
@@ -191,12 +191,17 @@ id = "examples/13"
 preview = ["#c50f1f", "#13a10e", "#c19c00"]
 "##;
 
+const BOOTSTRAP: &str = r#"
+scoop = { url = "https://raw.githubusercontent.com/ScoopInstaller/Install/e983215f03f87e63e341337fe106fb5fc9c35bd1/install.ps1", sha256 = "4d2e09ddc6deba5268dc8125f5234c16327cc3f39b104172e91fe3838ac9c639" }
+"#;
+
 const OK: Sources<'static> = Sources {
     roles: ROLES,
     groups: GROUPS,
     apps: &[("apps.toml", APPS)],
     winrust: WINRUST,
     themes: THEMES,
+    bootstrap: BOOTSTRAP,
 };
 
 const ICON_FILES: &[&str] = &[
@@ -323,6 +328,29 @@ fn apps_errors(from: &str, to: &str) -> Vec<CatalogError> {
     })
 }
 
+fn roles_errors(from: &str, to: &str) -> Vec<CatalogError> {
+    let roles = swap(ROLES, from, to);
+    errors(&Sources {
+        roles: &roles,
+        ..OK
+    })
+}
+
+fn load_error(apps: &str) -> winosrust_core::catalog::LoadError {
+    match Catalog::load_from_strs(&Sources {
+        apps: &[("apps.toml", apps)],
+        ..OK
+    }) {
+        Ok(_) => panic!("changed fixture should not load"),
+        Err(err) => err,
+    }
+}
+
+fn sorted(mut found: Vec<CatalogError>) -> Vec<CatalogError> {
+    found.sort();
+    found
+}
+
 fn assert_only(found: Vec<CatalogError>, expected: CatalogError) {
     assert_eq!(found, vec![expected]);
 }
@@ -362,6 +390,96 @@ fn duplicate_ids_are_reported() {
         kind: "role",
         id: id("interface"),
     }));
+
+    let groups = format!(
+        "{GROUPS}\n[[tab]]\nid = \"apps\"\nscreen = \"opcionales\"\ntitle = \"Otra\"\n\n[[group]]\nid = \"cli\"\nscreen = \"terminal\"\ntitle = \"Otra\"\n"
+    );
+    assert_eq!(
+        sorted(errors(&Sources {
+            groups: &groups,
+            ..OK
+        })),
+        sorted(vec![
+            CatalogError::DuplicateId {
+                kind: "tab",
+                id: id("apps"),
+            },
+            CatalogError::DuplicateId {
+                kind: "group",
+                id: id("cli"),
+            },
+        ])
+    );
+
+    let themes = format!("{THEMES}\n[[omp]]\nid = \"pure\"\npreview = [\"#bf616a\"]\n");
+    assert_only(
+        errors(&Sources {
+            themes: &themes,
+            ..OK
+        }),
+        CatalogError::DuplicateId {
+            kind: "omp",
+            id: id("pure"),
+        },
+    );
+}
+
+#[test]
+fn ids_are_slugs() {
+    for bad in [
+        "../ouch", "ou/ch", "ou\\ch", "ou ch", "-ouch", "Ouch", "ou..ch", "",
+    ] {
+        assert_only(
+            apps_errors(r#"id = "ouch""#, &format!("id = {bad:?}")),
+            CatalogError::BadId {
+                kind: "app",
+                id: bad.to_owned(),
+            },
+        );
+    }
+    let found = roles_errors(r#"id = "interface""#, r#"id = "inter/face""#);
+    assert!(found.contains(&CatalogError::BadId {
+        kind: "role",
+        id: id("inter/face"),
+    }));
+    let groups = swap(GROUPS, r#"id = "apps""#, r#"id = "../apps""#);
+    let found = errors(&Sources {
+        groups: &groups,
+        ..OK
+    });
+    assert!(found.contains(&CatalogError::BadId {
+        kind: "tab",
+        id: id("../apps"),
+    }));
+    let groups = swap(GROUPS, r#"id = "vendor""#, r#"id = "Vendor""#);
+    let found = errors(&Sources {
+        groups: &groups,
+        ..OK
+    });
+    assert!(found.contains(&CatalogError::BadId {
+        kind: "group",
+        id: id("Vendor"),
+    }));
+    for (from, to, kind) in [
+        (r#"id = "pure""#, r#"id = "pu/re""#, "omp"),
+        (r#"id = "tokyo-night""#, r#"id = "..""#, "starship"),
+        (
+            r#"id = "examples/13""#,
+            r#"id = "examples/../13""#,
+            "fastfetch",
+        ),
+        (r#"id = "examples/13""#, r#"id = "other/13""#, "fastfetch"),
+    ] {
+        let themes = swap(THEMES, from, to);
+        let bad = to.trim_start_matches("id = ").trim_matches('"');
+        assert_only(
+            errors(&Sources {
+                themes: &themes,
+                ..OK
+            }),
+            CatalogError::BadId { kind, id: id(bad) },
+        );
+    }
 }
 
 #[test]
@@ -458,7 +576,13 @@ fn sha256_is_64_lowercase_hex() {
     let github = "2142bf9b6c1c6e4132f14cdd695248a179b3ea2cff2774b63d69c8c2f6ff8915";
     let upper = github.to_uppercase();
     let not_hex = format!("{}g", &github[..63]);
-    for bad in [&github[..63], upper.as_str(), not_hex.as_str()] {
+    let long = format!("{github}0");
+    for bad in [
+        &github[..63],
+        upper.as_str(),
+        not_hex.as_str(),
+        long.as_str(),
+    ] {
         assert_only(
             apps_errors(github, bad),
             CatalogError::BadSha256 {
@@ -500,6 +624,15 @@ fn github_urls_are_release_downloads() {
         "https://github.com/gelenmedya/hypertask/releases/download/hypertask.zip",
         "https://github.com.evil.example/gelenmedya/hypertask/releases/download/v0.3.1/a.zip",
         "https://example.com/gelenmedya/hypertask/releases/download/v0.3.1/a.zip",
+        "https://github.com/gelenmedya/hypertask/releases/download/v0.3.1/../a.zip",
+        "https://github.com/gelenmedya/hypertask/releases/download/v0.3.1/a.zip?x=1",
+        "https://github.com/gelenmedya/hypertask/releases/download/v0.3.1/a.zip#x",
+        "https://github.com/gelenmedya/hypertask/releases/download/v0.3.1/a b.zip",
+        "https://github.com/gelenmedya/hypertask/releases/download/v0.3.1\\\\a.zip",
+        "https://github.com/gelenmedya/hypertask/releases/download/v0.3.1/%2e%2e/a.zip",
+        "https://github.com/gelenmedya/hypertask/releases/download/v0.3.1/%2E./a.zip",
+        "https://github.com/../hypertask/releases/download/v0.3.1/a.zip",
+        "https://github.com/gelen@medya/hypertask/releases/download/v0.3.1/a.zip",
     ] {
         assert_only(
             apps_errors(good, bad),
@@ -508,6 +641,13 @@ fn github_urls_are_release_downloads() {
             },
         );
     }
+    assert_eq!(
+        apps_errors(
+            good,
+            "https://github.com/gelenmedya/hypertask/releases/download/%40x/cli%400.3.1/a.zip"
+        ),
+        vec![]
+    );
     let winrust = swap(
         WINRUST,
         "https://github.com/HuhDept/WinRust/releases/download/",
@@ -533,12 +673,55 @@ fn script_urls_pin_a_commit() {
         "https://raw.githubusercontent.com/NousResearch/hermes-agent/6DD407455C6254056397359E481C9101DFA60CA8/scripts/install.ps1",
         "https://raw.githubusercontent.com/NousResearch/hermes-agent/6dd407455c6254056397359e481c9101dfa60ca8/",
         "https://example.com/NousResearch/hermes-agent/6dd407455c6254056397359e481c9101dfa60ca8/scripts/install.ps1",
+        "https://raw.githubusercontent.com/NousResearch/hermes-agent/6dd407455c6254056397359e481c9101dfa60ca80/scripts/install.ps1",
+        "https://raw.githubusercontent.com/NousResearch/hermes-agent/6dd407455c6254056397359e481c9101dfa60ca8/scripts/%2e%2e/install.ps1",
+        "https://raw.githubusercontent.com/NousResearch/hermes-agent/6dd407455c6254056397359e481c9101dfa60ca8/scripts/%2E./install.ps1",
+        "https://raw.githubusercontent.com/NousResearch/hermes-agent/6dd407455c6254056397359e481c9101dfa60ca8/scripts\\\\install.ps1",
     ] {
         assert_only(
             apps_errors(good, bad),
             CatalogError::BadScriptUrl { id: id("hermes") },
         );
     }
+    assert_eq!(
+        apps_errors(
+            "/install.ps1\", sha256",
+            "/install.ps1\", args = [\"-NonInteractive\"], sha256"
+        ),
+        vec![]
+    );
+}
+
+#[test]
+fn scoop_bootstrap_is_a_pinned_script() {
+    let bootstrap = swap(
+        BOOTSTRAP,
+        "e983215f03f87e63e341337fe106fb5fc9c35bd1",
+        "master",
+    );
+    assert_only(
+        errors(&Sources {
+            bootstrap: &bootstrap,
+            ..OK
+        }),
+        CatalogError::BadScriptUrl {
+            id: id("bootstrap.scoop"),
+        },
+    );
+    let bootstrap = swap(
+        BOOTSTRAP,
+        "4d2e09ddc6deba5268dc8125f5234c16327cc3f39b104172e91fe3838ac9c639",
+        "4d2e09",
+    );
+    assert_only(
+        errors(&Sources {
+            bootstrap: &bootstrap,
+            ..OK
+        }),
+        CatalogError::BadSha256 {
+            id: id("bootstrap.scoop"),
+        },
+    );
 }
 
 #[test]
@@ -576,44 +759,312 @@ fn zip_downloads_name_their_exe() {
 }
 
 #[test]
-fn unknown_fields_and_values_do_not_load() {
-    for (from, to) in [
-        (r#"bucket = "main""#, r#"bucket = "versions""#),
-        (r#"savings = "ahorra""#, r#"savings = "mucho""#),
-        (r#"format = "msi""#, r#"format = "dmg""#),
-        (r#"mono = "Ou""#, "mono = \"Ou\"\nicono = \"x.png\""),
-        (
-            r#", exe = "hypertask.exe""#,
-            r#", exe = "hypertask.exe", silent = true"#,
-        ),
-        (r#"kind = "manual", text"#, r#"kind = "manual", texto"#),
+fn zip_exe_is_a_relative_path() {
+    for good in [r#""bin/hypertask.exe""#, r#"'bin\hypertask.exe'"#] {
+        assert_eq!(
+            apps_errors(r#""hypertask.exe""#, good),
+            vec![],
+            "{good} is a valid exe"
+        );
+    }
+    for bad in [
+        r#""""#,
+        r#"'C:\hypertask.exe'"#,
+        r#"'\hypertask.exe'"#,
+        r#""/hypertask.exe""#,
+        r#""bin//hypertask.exe""#,
+        r#"'..\hypertask.exe'"#,
+        r#""bin/../hypertask.exe""#,
+        r#"'bin\..\hypertask.exe'"#,
     ] {
-        let apps = swap(APPS, from, to);
-        let loaded = Catalog::load_from_strs(&Sources {
-            apps: &[("apps.toml", &apps)],
-            ..OK
-        });
-        match loaded {
-            Ok(_) => panic!("{to:?} should not load"),
-            Err(err) => assert_eq!(err.file, "apps.toml"),
-        }
+        assert_only(
+            apps_errors(r#""hypertask.exe""#, bad),
+            CatalogError::BadExe {
+                id: id("hypertask"),
+            },
+        );
     }
 }
 
 #[test]
-fn winrust_never_uses_debloat_or_purge() {
-    for component in ["debloat", "purge"] {
+fn package_ids_are_slug_like() {
+    let winget = r#"kind = "winget", id = "Alacritty.Alacritty""#;
+    for bad in [
+        "",
+        "-Alacritty",
+        "Alacritty Alacritty",
+        "Alacritty;x",
+        "Alacritty/x",
+    ] {
+        for kind in ["winget", "msstore"] {
+            assert_only(
+                apps_errors(winget, &format!("kind = {kind:?}, id = {bad:?}")),
+                CatalogError::BadPackageId {
+                    id: id("alacritty"),
+                },
+            );
+        }
+    }
+    assert_eq!(
+        apps_errors(winget, r#"kind = "msstore", id = "9NQLRJ3HF1C9""#),
+        vec![]
+    );
+    for bad in ["", "--global", "ou ch", "ou/ch"] {
         assert_only(
             apps_errors(
-                r#"component = "topbar""#,
-                &format!("component = {component:?}"),
+                r#"bucket = "main", name = "ouch""#,
+                &format!("bucket = \"main\", name = {bad:?}"),
             ),
-            CatalogError::ForbiddenComponent {
-                id: id("topbar"),
-                component: id(component),
+            CatalogError::BadPackageId { id: id("ouch") },
+        );
+    }
+    assert_eq!(
+        apps_errors(
+            r#"bucket = "main", name = "ouch""#,
+            r#"bucket = "main", name = "ouch_cli-2.0""#
+        ),
+        vec![]
+    );
+}
+
+#[test]
+fn actions_are_checked() {
+    let registry =
+        r#"key = 'Software\rs-shell', name = "NativeDesktop", type = "dword", value = "1""#;
+    for (bad, field) in [
+        (
+            r#"key = '', name = "NativeDesktop", type = "dword", value = "1""#,
+            "key",
+        ),
+        (
+            r#"key = 'Software\rs-shell', name = " ", type = "dword", value = "1""#,
+            "name",
+        ),
+        (
+            r#"key = 'Software\rs-shell', name = "NativeDesktop", type = "dword", value = "on""#,
+            "value",
+        ),
+        (
+            r#"key = 'Software\rs-shell', name = "NativeDesktop", type = "dword", value = "-1""#,
+            "value",
+        ),
+        (
+            r#"key = 'Software\rs-shell', name = "NativeDesktop", type = "dword", value = "4294967296""#,
+            "value",
+        ),
+    ] {
+        assert_only(
+            apps_errors(registry, bad),
+            CatalogError::BadAction {
+                id: id("frame-rust"),
+                field,
             },
         );
     }
+    assert_eq!(
+        apps_errors(
+            registry,
+            r#"key = 'Software\rs-shell', name = "NativeDesktop", type = "sz", value = "on""#
+        ),
+        vec![]
+    );
+
+    let env = r#"name = "FRAME", value = "1""#;
+    for bad in ["", "PATH", "Path", "path"] {
+        assert_only(
+            apps_errors(env, &format!("name = {bad:?}, value = \"1\"")),
+            CatalogError::BadAction {
+                id: id("frame-rust"),
+                field: "name",
+            },
+        );
+    }
+
+    let file = r#"path = '%APPDATA%\frame\settings.json'"#;
+    assert_eq!(
+        apps_errors(file, r#"path = '%LOCALAPPDATA%\frame\settings.json'"#),
+        vec![]
+    );
+    for bad in [
+        r#"path = 'C:\Windows\settings.json'"#,
+        r#"path = '%APPDATA%settings.json'"#,
+        r#"path = '%TEMP%\settings.json'"#,
+        r#"path = '%APPDATA%\..\settings.json'"#,
+        r#"path = '%appdata%\frame\settings.json'"#,
+    ] {
+        assert_only(
+            apps_errors(file, bad),
+            CatalogError::BadAction {
+                id: id("frame-rust"),
+                field: "path",
+            },
+        );
+    }
+
+    for list in ["claim", "release"] {
+        assert_only(
+            apps_errors(
+                "post = [",
+                &format!(
+                    "{list} = [{{ kind = \"env\", name = \"Path\", value = \"x\" }}]\npost = ["
+                ),
+            ),
+            CatalogError::BadAction {
+                id: id("frame-rust"),
+                field: "name",
+            },
+        );
+    }
+}
+
+#[test]
+fn requires_graph_is_sound() {
+    for (from, to, field) in [
+        (
+            r#"requires = ["topbar"]"#,
+            r#"requires = ["rust-explorer"]"#,
+            "requires",
+        ),
+        (
+            r#"conflicts = ["rust-explorer"]"#,
+            r#"conflicts = ["rust-explorer-app"]"#,
+            "conflicts",
+        ),
+        (
+            r#"else = "rust-explorer-app""#,
+            r#"else = "rust-explorer""#,
+            "else",
+        ),
+    ] {
+        let found = apps_errors(from, to);
+        assert!(
+            found.iter().any(|err| matches!(
+                err,
+                CatalogError::SelfReference { field: f, .. } if *f == field
+            )),
+            "{to}: {found:?}"
+        );
+    }
+    assert_only(
+        apps_errors(
+            r#"source = { kind = "winrust", component = "topbar" }"#,
+            "source = { kind = \"winrust\", component = \"topbar\" }\nrequires = [\"rust-explorer\"]",
+        ),
+        CatalogError::RequiresCycle { id: id("topbar") },
+    );
+    assert_only(
+        apps_errors(
+            r#"conflicts = ["rust-explorer"]"#,
+            "conflicts = [\"rust-explorer\"]\nrequires = [\"rust-explorer\"]",
+        ),
+        CatalogError::RequiresConflict {
+            id: id("rust-explorer-app"),
+            target: id("rust-explorer"),
+        },
+    );
+}
+
+#[test]
+fn roles_and_their_apps_share_a_screen() {
+    assert_only(
+        apps_errors("roles = [\"interface\"]\n", ""),
+        CatalogError::BuiltinWithoutRole {
+            role: id("interface"),
+            builtin: id("windows-shell"),
+        },
+    );
+    assert_eq!(
+        sorted(apps_errors(
+            "mono = \"Wi\"\nscreen = \"personalizacion\"",
+            "mono = \"Wi\"\nscreen = \"terminal\"",
+        )),
+        sorted(vec![
+            CatalogError::WrongScreen {
+                from: id("interface"),
+                target: id("windows-shell"),
+            },
+            CatalogError::WrongScreen {
+                from: id("windows-shell"),
+                target: id("interface"),
+            },
+        ])
+    );
+    assert_only(
+        apps_errors(
+            "screen = \"terminal\"\nroles = [\"terminal\"]",
+            "screen = \"opcionales\"\nroles = [\"terminal\"]",
+        ),
+        CatalogError::WrongScreen {
+            from: id("alacritty"),
+            target: id("terminal"),
+        },
+    );
+}
+
+#[test]
+fn unknown_fields_and_values_do_not_load() {
+    for (from, to, token) in [
+        (r#"bucket = "main""#, r#"bucket = "versions""#, "versions"),
+        (r#"savings = "ahorra""#, r#"savings = "mucho""#, "mucho"),
+        (r#"format = "msi""#, r#"format = "dmg""#, "dmg"),
+        (
+            r#"mono = "Ou""#,
+            "mono = \"Ou\"\nicono = \"x.png\"",
+            "icono",
+        ),
+        (
+            r#", exe = "hypertask.exe""#,
+            r#", exe = "hypertask.exe", silent = true"#,
+            "silent",
+        ),
+        (
+            r#"kind = "manual", text"#,
+            r#"kind = "manual", texto"#,
+            "texto",
+        ),
+        (r#"hive = "HKCU""#, r#"hive = "HKCR""#, "HKCR"),
+        (
+            r#"source = { kind = "builtin" }"#,
+            r#"source = { kind = "builtin", id = "x" }"#,
+            "id",
+        ),
+        (
+            r#"source = { kind = "builtin" }"#,
+            r#"source = { kind = "feature", name = "x" }"#,
+            "name",
+        ),
+    ] {
+        let err = load_error(&swap(APPS, from, to));
+        assert_eq!(err.file, "apps.toml");
+        let detail = err.source.to_string();
+        assert!(detail.contains(token), "{token:?} not in {detail:?}");
+        assert!(!err.to_string().contains(&detail));
+    }
+    assert_eq!(
+        apps_errors(
+            r#"source = { kind = "builtin" }"#,
+            r#"source = { kind = "feature" }"#
+        ),
+        vec![]
+    );
+}
+
+#[test]
+fn winrust_components_are_an_allow_list() {
+    for component in ["Debloat", "debloat", "purge", "--all"] {
+        let err = load_error(&swap(
+            APPS,
+            r#"component = "topbar""#,
+            &format!("component = {component:?}"),
+        ));
+        assert!(err.source.to_string().contains(component));
+    }
+}
+
+#[test]
+fn catalog_errors_are_std_errors() {
+    let err: Box<dyn std::error::Error> = Box::new(CatalogError::BadMono { id: id("ouch") });
+    assert!(err.to_string().contains("ouch"));
 }
 
 #[test]
@@ -625,6 +1076,17 @@ fn waiting_apps_say_why_and_others_have_a_source() {
     assert_only(
         apps_errors("status = \"en-espera\"\n", ""),
         CatalogError::MissingSource { id: id("rustyrar") },
+    );
+    assert_only(
+        apps_errors(r#"why_off = "En espera.""#, r#"why_off = "  ""#),
+        CatalogError::MissingWhyOff { id: id("rustyrar") },
+    );
+    assert_only(
+        apps_errors(
+            r#"desc = "comprimir""#,
+            "desc = \"comprimir\"\nstatus = \"en-espera\"",
+        ),
+        CatalogError::MissingWhyOff { id: id("ouch") },
     );
 }
 
@@ -672,6 +1134,18 @@ fn up_to_roles_have_max() {
             role: id("terminal"),
         },
     );
+    assert_only(
+        roles_errors("max = 2\n", "max = 0\n"),
+        CatalogError::BadMax {
+            role: id("terminal"),
+        },
+    );
+    assert_only(
+        roles_errors("mode = \"exclusive\"\n", "mode = \"exclusive\"\nmax = 1\n"),
+        CatalogError::BadMax {
+            role: id("interface"),
+        },
+    );
 }
 
 #[test]
@@ -692,6 +1166,12 @@ fn theme_lists_are_not_empty() {
 fn placeholders_are_reported_with_their_path() {
     assert_only(
         apps_errors(r#"args = ["-s"]"#, r#"args = ["COMPROBAR"]"#),
+        CatalogError::Placeholder {
+            path: id("apps.nvidia-app.source.args.0"),
+        },
+    );
+    assert_only(
+        apps_errors(r#"args = ["-s"]"#, r#"args = ["-s COMPROBAR"]"#),
         CatalogError::Placeholder {
             path: id("apps.nvidia-app.source.args.0"),
         },
@@ -731,31 +1211,8 @@ fn icons_must_be_known() {
 }
 
 #[test]
-fn embedded_catalogue_only_has_the_known_placeholders() {
-    let mut found = Catalog::embedded().validate();
-    found.sort();
-    let mut expected: Vec<CatalogError> = [
-        "apps.amd-software.source.args.0",
-        "apps.codex.source.id",
-        "apps.magnitude.source.args.0",
-        "apps.nvidia-app.source.args.0",
-        "apps.rusty-teams.source.args.0",
-        "themes.fastfetch.examples/20.preview.0",
-        "themes.fastfetch.examples/20.preview.1",
-        "themes.fastfetch.examples/20.preview.2",
-        "themes.fastfetch.examples/29.preview.0",
-        "themes.fastfetch.examples/29.preview.1",
-        "themes.fastfetch.examples/29.preview.2",
-        "themes.fastfetch.examples/32.preview.1",
-        "themes.fastfetch.examples/32.preview.2",
-        "themes.fastfetch.examples/8.preview.1",
-        "themes.fastfetch.examples/8.preview.2",
-    ]
-    .into_iter()
-    .map(|path| CatalogError::Placeholder { path: id(path) })
-    .collect();
-    expected.sort();
-    assert_eq!(found, expected);
+fn embedded_catalogue_is_valid() {
+    assert_eq!(Catalog::embedded().validate(), vec![]);
 }
 
 #[test]

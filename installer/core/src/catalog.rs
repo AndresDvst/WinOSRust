@@ -16,6 +16,7 @@ pub struct Catalog {
     pub apps: Vec<App>,
     pub winrust: WinRust,
     pub themes: Themes,
+    pub bootstrap: Bootstrap,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -192,14 +193,30 @@ pub enum Source {
         headers: BTreeMap<String, String>,
     },
     Winrust {
-        component: String,
+        component: WinrustComponent,
     },
     Script {
         url: String,
         sha256: String,
+        #[serde(default)]
+        args: Vec<String>,
     },
-    Builtin,
-    Feature,
+    Builtin {},
+    Feature {},
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WinrustComponent {
+    Topbar,
+    RustExplorer,
+    RustExplorerApp,
+    RustSearch,
+    #[serde(rename = "rtaskmgr-win32")]
+    RtaskmgrWin32,
+    Wiztree,
+    RustSettings,
+    Wintools,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -292,6 +309,12 @@ pub struct Download {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Bootstrap {
+    pub scoop: Download,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Themes {
     pub omp: Vec<Theme>,
     pub starship: Vec<Theme>,
@@ -312,6 +335,7 @@ pub struct Sources<'a> {
     pub apps: &'a [(&'a str, &'a str)],
     pub winrust: &'a str,
     pub themes: &'a str,
+    pub bootstrap: &'a str,
 }
 
 pub const EMBEDDED: Sources<'static> = Sources {
@@ -337,6 +361,7 @@ pub const EMBEDDED: Sources<'static> = Sources {
     ],
     winrust: include_str!("../../../catalog/winrust.toml"),
     themes: include_str!("../../../catalog/themes.toml"),
+    bootstrap: include_str!("../../../catalog/bootstrap.toml"),
 };
 
 #[derive(Debug)]
@@ -347,7 +372,7 @@ pub struct LoadError {
 
 impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.file, self.source)
+        write!(f, "{} does not load", self.file)
     }
 }
 
@@ -387,7 +412,7 @@ impl Catalog {
     pub fn embedded() -> Catalog {
         match Catalog::load_from_strs(&EMBEDDED) {
             Ok(catalog) => catalog,
-            Err(err) => panic!("embedded catalogue does not load: {err}"),
+            Err(err) => panic!("embedded catalogue: {err}: {}", err.source),
         }
     }
 
@@ -406,6 +431,7 @@ impl Catalog {
             apps,
             winrust: parse("winrust.toml", src.winrust)?,
             themes: parse("themes.toml", src.themes)?,
+            bootstrap: parse("bootstrap.toml", src.bootstrap)?,
         })
     }
 

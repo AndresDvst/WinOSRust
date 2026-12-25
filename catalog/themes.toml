@@ -84,7 +84,7 @@ preview = ["#c50f1f", "#13a10e", "#c19c00"]
 
 [[fastfetch]]
 id = "examples/8"
-preview = ["#881798", "COMPROBAR", "COMPROBAR"]
+preview = ["#881798", "#13a10e", "#0037da"]
 
 [[fastfetch]]
 id = "examples/21"
@@ -96,7 +96,7 @@ preview = ["#c50f1f", "#13a10e", "#c19c00"]
 
 [[fastfetch]]
 id = "examples/32"
-preview = ["#e74856", "COMPROBAR", "COMPROBAR"]
+preview = ["#e74856", "#808080", "#808080"]
 
 [[fastfetch]]
 id = "examples/7"
@@ -108,11 +108,11 @@ preview = ["#767676", "#c50f1f", "#13a10e"]
 
 [[fastfetch]]
 id = "examples/20"
-preview = ["COMPROBAR", "COMPROBAR", "COMPROBAR"]
+preview = ["#808080", "#808080", "#808080"]
 
 [[fastfetch]]
 id = "examples/29"
-preview = ["COMPROBAR", "COMPROBAR", "COMPROBAR"]
+preview = ["#808080", "#767676", "#808080"]
 
 [[fastfetch]]
 id = "examples/30"
