@@ -1,5 +1,6 @@
 use winosrust_core::args::{
-    Cmd, msiexec, plugin_launcher, powershell, winget_install, winget_list,
+    ArgError, Cmd, SystemRoot, WinPath, msiexec, plugin_launcher, powershell, winget_install,
+    winget_list,
 };
 use winosrust_core::catalog::{Catalog, Format, Source, WinrustComponent};
 
@@ -7,7 +8,15 @@ fn strings(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| s.to_string()).collect()
 }
 
-const ROOT: &str = r"C:\Windows";
+const WINGET: &str = r"C:\Users\a b\AppData\Local\Microsoft\WindowsApps\winget.exe";
+
+fn root() -> SystemRoot {
+    SystemRoot::new(r"C:\Windows").expect("root")
+}
+
+fn winget_exe() -> WinPath {
+    WinPath::new(WINGET).expect("winget")
+}
 
 #[test]
 fn winget_installs_exactly_one_id_from_its_source() {
@@ -15,9 +24,9 @@ fn winget_installs_exactly_one_id_from_its_source() {
         id: "Ray-lea.Argus".into(),
     };
     assert_eq!(
-        winget_install(&winget),
+        winget_install(&winget_exe(), &winget),
         Some(Cmd {
-            program: "winget.exe".into(),
+            program: WINGET.into(),
             args: strings(&[
                 "install",
                 "--id",
@@ -35,7 +44,7 @@ fn winget_installs_exactly_one_id_from_its_source() {
     let store = Source::Msstore {
         id: "9NQLRJ3HF1C9".into(),
     };
-    let cmd = winget_install(&store).expect("msstore");
+    let cmd = winget_install(&winget_exe(), &store).expect("msstore");
     assert_eq!(
         &cmd.args[..6],
         strings(&[
@@ -48,9 +57,9 @@ fn winget_installs_exactly_one_id_from_its_source() {
         ])
     );
     assert_eq!(
-        winget_list(&store),
+        winget_list(&winget_exe(), &store),
         Some(Cmd {
-            program: "winget.exe".into(),
+            program: WINGET.into(),
             args: strings(&[
                 "list",
                 "--id",
@@ -70,15 +79,15 @@ fn winget_installs_exactly_one_id_from_its_source() {
         exe: None,
         args: vec![],
     };
-    assert_eq!(winget_install(&github), None);
-    assert_eq!(winget_list(&github), None);
+    assert_eq!(winget_install(&winget_exe(), &github), None);
+    assert_eq!(winget_list(&winget_exe(), &github), None);
 }
 
 #[test]
 fn msiexec_is_quiet_without_restart_and_logs() {
     assert_eq!(
         msiexec(
-            ROOT,
+            &root(),
             r"C:\ProgramData\WinOSRust\work\a b.msi",
             r"C:\ProgramData\WinOSRust\runs\1\logs\a.log"
         ),
@@ -100,7 +109,7 @@ fn msiexec_is_quiet_without_restart_and_logs() {
 fn powershell_runs_a_file_with_the_absolute_path() {
     assert_eq!(
         powershell(
-            ROOT,
+            &root(),
             r"C:\ProgramData\WinOSRust\work\checks.ps1",
             &strings(&["-Json"])
         ),
@@ -124,14 +133,16 @@ fn plugin_launcher_installs_pieces_and_never_debloats() {
     let launcher = r"C:\ProgramData\WinOSRust\work\plugin-launcher.exe";
     let pieces = [WinrustComponent::Topbar, WinrustComponent::RtaskmgrWin32];
     assert_eq!(
-        plugin_launcher(launcher, &pieces, true),
+        plugin_launcher(launcher, &pieces, true).expect("pieces"),
         Cmd {
             program: launcher.into(),
             args: strings(&["install", "topbar", "rtaskmgr-win32", "--dry-run", "--json"]),
         }
     );
     assert_eq!(
-        plugin_launcher(launcher, &pieces[..1], false).args,
+        plugin_launcher(launcher, &pieces[..1], false)
+            .expect("pieces")
+            .args,
         strings(&["install", "topbar", "--yes"])
     );
     let cat = Catalog::embedded();
@@ -145,7 +156,9 @@ fn plugin_launcher_installs_pieces_and_never_debloats() {
         .collect();
     assert!(all.len() >= 8);
     for dry_run in [true, false] {
-        let args = plugin_launcher(launcher, &all, dry_run).args;
+        let args = plugin_launcher(launcher, &all, dry_run)
+            .expect("pieces")
+            .args;
         assert!(
             args.iter()
                 .all(|a| !a.contains("debloat") && !a.contains("purge")),
@@ -165,4 +178,57 @@ fn component_ids_match_the_catalogue_spelling() {
             );
         }
     }
+}
+
+#[test]
+fn plugin_launcher_needs_at_least_one_piece() {
+    assert_eq!(
+        plugin_launcher(r"C:\x\plugin-launcher.exe", &[], false),
+        None
+    );
+    assert_eq!(
+        plugin_launcher(r"C:\x\plugin-launcher.exe", &[], true),
+        None
+    );
+}
+
+#[test]
+fn windows_paths_must_be_absolute_and_clean() {
+    for good in [
+        r"C:\Windows",
+        r"d:\",
+        r"C:\Program Files\WinOSRust\winosrust.exe",
+        WINGET,
+    ] {
+        assert_eq!(
+            WinPath::new(good).map(|p| p.as_str().to_owned()),
+            Ok(good.to_owned()),
+            "{good}"
+        );
+    }
+    for bad in [
+        "",
+        "Windows",
+        r"\Windows",
+        r"\\server\share",
+        r"C:Windows",
+        r"C:\Windows\..\Temp",
+        r"C:\..",
+        "C:/Windows",
+        r"1:\Windows",
+        "C:\\Win\"dows",
+        "C:\\Win\ndows",
+    ] {
+        assert_eq!(
+            WinPath::new(bad),
+            Err(ArgError::NotAbsolute(bad.to_owned())),
+            "{bad:?}"
+        );
+        assert!(SystemRoot::new(bad).is_err(), "{bad:?}");
+    }
+    assert_eq!(root().as_str(), r"C:\Windows");
+    assert_eq!(
+        ArgError::NotAbsolute("x".into()).to_string(),
+        "\"x\" is not an absolute Windows path"
+    );
 }

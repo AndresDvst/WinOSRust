@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use winosrust_core::cli::{CliError, Command, parse};
+use winosrust_core::cli::{CliError, Command, WorkerTask, parse};
 
 fn run(args: &[&str]) -> Result<Command, CliError> {
     parse(args.iter().map(OsString::from))
@@ -18,17 +18,35 @@ fn each_mode_has_its_flag() {
 }
 
 #[test]
-fn the_worker_takes_a_selection_or_undoes() {
+fn the_worker_applies_an_absolute_selection_or_undoes() {
     let path = r"C:\Users\a b\AppData\Local\WinOSRust\selection.json";
     assert_eq!(
         run(&["--worker", path]),
-        Ok(Command::Worker(Some(PathBuf::from(path))))
+        Ok(Command::Worker(WorkerTask::Apply(PathBuf::from(path))))
     );
-    assert_eq!(run(&["--worker", "--undo"]), Ok(Command::Worker(None)));
-    assert_eq!(run(&["--undo", "--worker"]), Ok(Command::Worker(None)));
-    assert_eq!(run(&["--worker"]), Err(CliError::MissingPath));
     assert_eq!(
-        run(&["--worker", "a.json", "--undo"]),
+        run(&["--worker", "--undo"]),
+        Ok(Command::Worker(WorkerTask::Undo))
+    );
+    assert_eq!(
+        run(&["--undo", "--worker"]),
+        Ok(Command::Worker(WorkerTask::Undo))
+    );
+    assert_eq!(run(&["--worker"]), Err(CliError::MissingPath));
+    for relative in [
+        "selection.json",
+        r"..\selection.json",
+        r"C:selection.json",
+        r"C:\a\..\b.json",
+    ] {
+        assert_eq!(
+            run(&["--worker", relative]),
+            Err(CliError::NotAbsolute(relative.into())),
+            "{relative}"
+        );
+    }
+    assert_eq!(
+        run(&["--worker", r"C:\a.json", "--undo"]),
         Err(CliError::Conflict(
             "--worker <path>".into(),
             "--undo".into()
@@ -59,14 +77,28 @@ fn unknown_repeated_and_combined_flags_are_rejected() {
         Err(CliError::Conflict("--resume".into(), "--undo".into()))
     );
     assert_eq!(
-        run(&["--worker", "a.json", "--once"]),
+        run(&["--worker", r"C:\a.json", "--once"]),
         Err(CliError::Conflict(
             "--worker <path>".into(),
             "--once".into()
         ))
     );
     assert_eq!(
-        run(&["--worker", "a.json", "--worker", "b.json"]),
+        run(&["--worker", "--undo", "--once"]),
+        Err(CliError::Conflict(
+            "--worker --undo".into(),
+            "--once".into()
+        ))
+    );
+    assert_eq!(
+        run(&["--undo", "--worker", "--startup"]),
+        Err(CliError::Conflict(
+            "--worker --undo".into(),
+            "--startup".into()
+        ))
+    );
+    assert_eq!(
+        run(&["--worker", r"C:\a.json", "--worker", r"C:\b.json"]),
         Err(CliError::Repeated("--worker".into()))
     );
 }
@@ -78,5 +110,9 @@ fn cli_errors_are_std_errors() {
     assert_eq!(
         CliError::Conflict("--startup".into(), "--once".into()).to_string(),
         "--startup cannot be used with --once"
+    );
+    assert_eq!(
+        CliError::NotAbsolute("a.json".into()).to_string(),
+        "--worker needs an absolute path, not \"a.json\""
     );
 }

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::{Catalog, Hive, RegType, Source, WinrustComponent};
 use crate::plan::Plan;
 use crate::rules::{ItemId, Selection};
-use crate::run::{Event, StepStatus};
+use crate::run::{Event, Log, StepStatus};
 
 pub const SCHEMA: u32 = 1;
 
@@ -36,6 +36,8 @@ pub enum SourceKind {
 pub struct Installed {
     pub source: SourceKind,
     pub run: String,
+    #[serde(default)]
+    pub preexisting: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +102,8 @@ pub enum UndoEntry {
         before: Option<String>,
         after: Option<String>,
         owner: ItemId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<ItemId>,
     },
     File {
         run: String,
@@ -107,6 +111,8 @@ pub enum UndoEntry {
         path: String,
         before: Option<String>,
         owner: ItemId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<ItemId>,
     },
     Assoc {
         run: String,
@@ -183,7 +189,9 @@ impl UndoRecord {
     }
 
     pub fn push(&mut self, entry: UndoEntry) {
-        self.entries.push(entry);
+        if !self.entries.contains(&entry) {
+            self.entries.push(entry);
+        }
     }
 }
 
@@ -288,10 +296,12 @@ pub fn apply_event(
     record: &mut UndoRecord,
     cat: &Catalog,
     plan: &Plan,
+    log: &Log,
     run: &str,
     event: &Event,
 ) -> Result<(), StateError> {
-    if !event.status.succeeded() {
+    let failed = event.status == StepStatus::Failed;
+    if !failed && !event.status.succeeded() {
         return Ok(());
     }
     if let Some(foreign) = event.undo.iter().find(|e| e.step() != event.step) {
@@ -302,35 +312,6 @@ pub fn apply_event(
     }
     for entry in &event.undo {
         record.push(entry.clone());
-    }
-    match event.step.split_once(':') {
-        Some((kind @ ("install" | "winrust"), id)) => {
-            let source = cat
-                .apps
-                .iter()
-                .find(|a| a.id == id)
-                .and_then(|a| a.source.as_ref())
-                .and_then(SourceKind::of);
-            if let Some(source) = source {
-                state.installed.insert(
-                    id.to_owned(),
-                    Installed {
-                        source,
-                        run: run.to_owned(),
-                    },
-                );
-            }
-            if kind == "winrust" {
-                state.winrust.insert(id.to_owned());
-            }
-        }
-        Some(("uninstall", id)) => {
-            state.installed.remove(id);
-            state.winrust.remove(id);
-        }
-        _ => {}
-    }
-    for entry in &event.undo {
         match entry {
             UndoEntry::Tweaks { ids, .. } => {
                 for id in ids {
@@ -343,21 +324,89 @@ pub fn apply_event(
             _ => {}
         }
     }
+    if failed {
+        return Ok(());
+    }
+    let preexisting = event.status == StepStatus::AlreadyDone;
+    match event.step.split_once(':') {
+        Some((kind @ ("install" | "winrust"), id)) => {
+            let source = cat
+                .apps
+                .iter()
+                .find(|a| a.id == id)
+                .and_then(|a| a.source.as_ref())
+                .and_then(SourceKind::of);
+            if let Some(source) = source {
+                let entry = Installed {
+                    source,
+                    run: run.to_owned(),
+                    preexisting,
+                };
+                if preexisting {
+                    state.installed.entry(id.to_owned()).or_insert(entry);
+                } else {
+                    state.installed.insert(id.to_owned(), entry);
+                }
+            }
+            if kind == "winrust" && !preexisting {
+                state.winrust.insert(id.to_owned());
+            }
+        }
+        Some(("uninstall", id)) => {
+            state.installed.remove(id);
+            state.winrust.remove(id);
+            state.owners.retain(|_, owner| owner != id);
+            state.assoc.retain(|_, owner| owner != id);
+        }
+        _ => {}
+    }
     match event.step.as_str() {
         "assoc" => state.assoc = plan.assoc.iter().cloned().collect(),
         "summary" => {
-            state.owners =
-                plan.hotkeys
+            let claimed = |owner: &str| {
+                let claims: Vec<&str> = plan
+                    .steps
                     .iter()
-                    .filter(|h| {
+                    .filter(|s| s.item() == Some(owner) && s.id.starts_with("claim"))
+                    .map(|s| s.id.as_str())
+                    .collect();
+                (!claims.is_empty()).then(|| {
+                    claims
+                        .iter()
+                        .all(|id| log.status(id).is_some_and(StepStatus::succeeded))
+                })
+            };
+            state.owners = plan
+                .hotkeys
+                .iter()
+                .filter(|h| {
+                    claimed(&h.owner).unwrap_or_else(|| {
                         state.installed.contains_key(&h.owner)
                             || cat.apps.iter().find(|a| a.id == h.owner).is_some_and(|a| {
                                 a.source.as_ref().and_then(SourceKind::of).is_none()
                             })
                     })
-                    .map(|h| (h.key.clone(), h.owner.clone()))
-                    .collect();
-            state.pending = None;
+                })
+                .map(|h| (h.key.clone(), h.owner.clone()))
+                .collect();
+            state
+                .assoc
+                .retain(|key, owner| plan.assoc.iter().any(|(k, o)| k == key && o == owner));
+            state.pending = match state.pending.take() {
+                Some(p) if p.reboot && p.boot == event.boot => Some(p),
+                Some(Pending {
+                    run,
+                    boot,
+                    temp_exe: Some(exe),
+                    ..
+                }) => Some(Pending {
+                    run,
+                    reboot: false,
+                    boot,
+                    temp_exe: Some(exe),
+                }),
+                _ => None,
+            };
         }
         _ => {}
     }
@@ -397,8 +446,10 @@ pub fn undo_plan(record: &UndoRecord) -> UndoPlan {
     let mut plan = UndoPlan::default();
     for entry in record.entries.iter().rev() {
         let keep = match entry {
-            UndoEntry::Registry { owner, .. } | UndoEntry::File { owner, .. } => {
-                pieces.contains(format!("winrust:{owner}").as_str())
+            UndoEntry::Registry { owner, target, .. } | UndoEntry::File { owner, target, .. } => {
+                std::iter::once(owner)
+                    .chain(target)
+                    .any(|id| pieces.contains(format!("winrust:{id}").as_str()))
             }
             _ => true,
         };

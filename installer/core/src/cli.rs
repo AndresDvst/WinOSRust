@@ -2,6 +2,14 @@ use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::args::WinPath;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkerTask {
+    Apply(PathBuf),
+    Undo,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Wizard,
@@ -10,7 +18,7 @@ pub enum Command {
     Resume,
     Undo,
     UninstallSelf,
-    Worker(Option<PathBuf>),
+    Worker(WorkerTask),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +27,7 @@ pub enum CliError {
     Repeated(String),
     Conflict(String, String),
     MissingPath,
+    NotAbsolute(String),
 }
 
 impl fmt::Display for CliError {
@@ -28,6 +37,9 @@ impl fmt::Display for CliError {
             CliError::Repeated(flag) => write!(f, "{flag} given twice"),
             CliError::Conflict(a, b) => write!(f, "{a} cannot be used with {b}"),
             CliError::MissingPath => write!(f, "--worker needs the path of selection.json"),
+            CliError::NotAbsolute(path) => {
+                write!(f, "--worker needs an absolute path, not {path:?}")
+            }
         }
     }
 }
@@ -45,7 +57,7 @@ const FLAGS: [&str; 6] = [
 
 pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, CliError> {
     let mut flags: Vec<&'static str> = Vec::new();
-    let mut path: Option<PathBuf> = None;
+    let mut path: Option<OsString> = None;
     let mut args = args.into_iter().peekable();
     while let Some(arg) = args.next() {
         let Some(flag) = FLAGS.into_iter().find(|f| arg.to_str() == Some(*f)) else {
@@ -59,7 +71,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, CliEr
                 .peek()
                 .is_some_and(|next| !next.to_string_lossy().starts_with("--"))
         {
-            path = args.next().map(PathBuf::from);
+            path = args.next();
         }
         flags.push(flag);
     }
@@ -70,6 +82,9 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, CliEr
             flag.to_owned()
         }
     };
+    let undo_pair = |a: &str, b: &str| {
+        path.is_none() && matches!((a, b), ("--worker", "--undo") | ("--undo", "--worker"))
+    };
     match flags.as_slice() {
         [] => Ok(Command::Wizard),
         [flag] => match *flag {
@@ -78,12 +93,17 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, CliEr
             "--resume" => Ok(Command::Resume),
             "--undo" => Ok(Command::Undo),
             "--uninstall-self" => Ok(Command::UninstallSelf),
-            _ => path
-                .map(|p| Command::Worker(Some(p)))
-                .ok_or(CliError::MissingPath),
+            _ => {
+                let path = path.ok_or(CliError::MissingPath)?;
+                let text = path.to_string_lossy().into_owned();
+                WinPath::new(&text)
+                    .map(|_| Command::Worker(WorkerTask::Apply(PathBuf::from(path))))
+                    .map_err(|_| CliError::NotAbsolute(text))
+            }
         },
-        ["--worker", "--undo"] | ["--undo", "--worker"] if path.is_none() => {
-            Ok(Command::Worker(None))
+        [a, b] if undo_pair(a, b) => Ok(Command::Worker(WorkerTask::Undo)),
+        [a, b, c, ..] if undo_pair(a, b) => {
+            Err(CliError::Conflict("--worker --undo".to_owned(), name(c)))
         }
         [a, b, ..] => Err(CliError::Conflict(name(a), name(b))),
     }

@@ -48,8 +48,6 @@ pub struct Blocked {
 pub struct TweakChange {
     pub from: Option<TweakLevel>,
     pub to: Option<TweakLevel>,
-    pub apply: Vec<String>,
-    pub undo: Vec<String>,
 }
 
 fn owner_changes(
@@ -67,9 +65,10 @@ fn owner_changes(
         .collect()
 }
 
-fn manual_texts(a: &App) -> impl Iterator<Item = &String> {
+fn manual_texts(a: &App, with_claim: bool) -> impl Iterator<Item = &String> {
     a.claim
         .iter()
+        .filter(move |_| with_claim)
         .chain(&a.post)
         .chain(a.post_when.iter().flat_map(|w| &w.actions))
         .filter_map(|x| match x {
@@ -101,21 +100,38 @@ pub fn diff(
         .filter(|id| kind(id).is_some() && !state.installed.contains_key(*id))
         .cloned()
         .collect();
+    let triggered: Vec<ItemId> = full
+        .items
+        .iter()
+        .filter(|id| !install.contains(id))
+        .filter(|id| {
+            app(id).is_some_and(|a| {
+                a.post_when
+                    .iter()
+                    .any(|w| w.any.iter().any(|x| install.contains(x)))
+            })
+        })
+        .cloned()
+        .collect();
     let mut uninstall = Vec::new();
     let mut blocked = Vec::new();
     for (id, installed) in &state.installed {
         if full.items.contains(id) {
             continue;
         }
-        if installed.source.uninstallable() {
+        let text = if installed.preexisting {
+            "Ya la tenías antes de WinOSRust; desinstálala desde Configuración si quieres."
+        } else if kind(id) == Some(installed.source) && installed.source.uninstallable() {
             uninstall.push(id.clone());
+            continue;
         } else {
-            blocked.push(Blocked {
-                kind: BlockedKind::App,
-                id: id.clone(),
-                text: "Instalada: quítala desde Configuración.".to_owned(),
-            });
-        }
+            "Instalada: quítala desde Configuración."
+        };
+        blocked.push(Blocked {
+            kind: BlockedKind::App,
+            id: id.clone(),
+            text: text.to_owned(),
+        });
     }
     blocked.extend(
         state
@@ -135,16 +151,24 @@ pub fn diff(
         .collect();
     let owners = owner_changes(&state.owners, &hotkeys);
     let assoc = owner_changes(&state.assoc, &full.assoc.iter().cloned().collect());
-    let old_level = state.selection.tweak_level;
-    let tweaks = (old_level != sel.tweak_level).then(|| TweakChange {
+    let old_level = if state.tweaks.is_empty() {
+        None
+    } else {
+        state.selection.tweak_level
+    };
+    let tweaks = (old_level != sel.tweak_level).then_some(TweakChange {
         from: old_level,
         to: sel.tweak_level,
-        apply: vec![],
-        undo: vec![],
     });
     let new_appx: Vec<String> = sel
         .appx_remove
         .difference(&state.appx_removed)
+        .cloned()
+        .collect();
+    let new_drivers: Vec<String> = sel
+        .drivers
+        .iter()
+        .filter(|d| !state.selection.drivers.contains(d))
         .cloned()
         .collect();
 
@@ -163,19 +187,28 @@ pub fn diff(
             StepAction::Config { item, .. } => match kind_of {
                 "claim" | "claim-hklm" => claims.contains(item.as_str()),
                 "release" | "release-hklm" => losers.contains(item.as_str()),
+                "post" => install.contains(item) || triggered.contains(item),
                 _ => install.contains(item),
             },
             StepAction::Assoc(_) => !assoc.is_empty(),
             StepAction::Tweaks(_) => sel.tweak_level > old_level,
-            StepAction::Drivers(_) => true,
             _ => false,
         };
         if keep {
             steps.push(s.clone());
         }
-        if let (StepAction::AppxRemove(_), false) = (&s.action, new_appx.is_empty()) {
+        let narrowed = match &s.action {
+            StepAction::AppxRemove(_) if !new_appx.is_empty() => {
+                Some(StepAction::AppxRemove(new_appx.clone()))
+            }
+            StepAction::Drivers(_) if !new_drivers.is_empty() => {
+                Some(StepAction::Drivers(new_drivers.clone()))
+            }
+            _ => None,
+        };
+        if let Some(action) = narrowed {
             let mut s = s.clone();
-            s.action = StepAction::AppxRemove(new_appx.clone());
+            s.action = action;
             steps.push(s);
         }
     }
@@ -183,7 +216,13 @@ pub fn diff(
     let texts: BTreeSet<&String> = install
         .iter()
         .filter_map(|id| app(id))
-        .flat_map(manual_texts)
+        .flat_map(|a| manual_texts(a, true))
+        .chain(
+            triggered
+                .iter()
+                .filter_map(|id| app(id))
+                .flat_map(|a| manual_texts(a, false)),
+        )
         .collect();
     let mut manual: Vec<String> = full
         .manual
@@ -224,7 +263,7 @@ pub fn diff(
         }
     }
     for id in &uninstall {
-        let process = if kind(id) == Some(SourceKind::Scoop) {
+        let process = if state.installed[id].source == SourceKind::Scoop {
             Process::User
         } else {
             Process::Worker
@@ -247,7 +286,12 @@ pub fn diff(
         })
         .cloned()
         .collect();
-    if !steps.is_empty() {
+    if !steps.is_empty()
+        || !owners.is_empty()
+        || !assoc.is_empty()
+        || !manual.is_empty()
+        || tweaks.is_some()
+    {
         extra.extend(
             full.steps
                 .iter()

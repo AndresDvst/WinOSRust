@@ -23,7 +23,8 @@ fn schema_one_state_still_loads() {
         state.installed["rtaskmgr-win32"],
         Installed {
             source: SourceKind::Winrust,
-            run: "r2".into()
+            run: "r2".into(),
+            preexisting: false
         }
     );
     assert_eq!(state.owners["win-e"], "glint");

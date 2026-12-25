@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,7 @@ pub enum StepStatus {
     Failed,
     Skipped,
     RebootNeeded,
+    Retry,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,7 +51,7 @@ pub enum Next {
 
 impl StepStatus {
     fn finished(self) -> bool {
-        self != StepStatus::Started
+        !matches!(self, StepStatus::Started | StepStatus::Retry)
     }
 
     pub(crate) fn succeeded(self) -> bool {
@@ -109,11 +110,23 @@ impl Log {
     }
 
     pub fn from_events<'e, I: IntoIterator<Item = &'e Event>>(events: I) -> Log {
+        let mut ordered: Vec<&Event> = events.into_iter().collect();
+        ordered.sort_by_key(|e| e.t);
         let mut last = BTreeMap::new();
-        for e in events {
-            last.insert(e.step.clone(), (e.status, e.boot.clone()));
+        for e in ordered {
+            if e.status == StepStatus::Retry {
+                last.remove(&e.step);
+            } else {
+                last.insert(e.step.clone(), (e.status, e.boot.clone()));
+            }
         }
         Log { last }
+    }
+
+    pub fn steps(&self) -> impl Iterator<Item = (&str, StepStatus)> {
+        self.last
+            .iter()
+            .map(|(step, (status, _))| (step.as_str(), *status))
     }
 
     pub fn status(&self, step: &str) -> Option<StepStatus> {
@@ -129,17 +142,52 @@ impl Log {
         (done, plan.steps.len())
     }
 
-    pub fn retry(&mut self, plan: &Plan, items: &[ItemId]) {
-        for s in &plan.steps {
-            let status = self.status(&s.id);
-            let again = s.phase == 9
-                || status == Some(StepStatus::Skipped)
-                || (status == Some(StepStatus::Failed)
-                    && s.item().is_some_and(|i| items.iter().any(|x| x == i)));
-            if again {
-                self.last.remove(&s.id);
+    pub fn retry(&mut self, plan: &Plan, items: &[ItemId], boot: &str, t: u64) -> Vec<Event> {
+        let by_id: BTreeMap<&str, &Step> = plan.steps.iter().map(|s| (s.id.as_str(), s)).collect();
+        let bad = |id: &str| {
+            matches!(
+                self.status(id),
+                Some(StepStatus::Failed | StepStatus::Skipped)
+            )
+        };
+        let mut stack: Vec<&Step> = plan
+            .steps
+            .iter()
+            .filter(|s| bad(&s.id) && s.item().is_none_or(|i| items.iter().any(|x| x == i)))
+            .collect();
+        let mut clear: BTreeSet<&str> = plan
+            .steps
+            .iter()
+            .filter(|s| s.phase == 9 || self.status(&s.id) == Some(StepStatus::Skipped))
+            .map(|s| s.id.as_str())
+            .collect();
+        while let Some(s) = stack.pop() {
+            if clear.insert(&s.id) || s.phase != 9 {
+                stack.extend(
+                    s.deps
+                        .iter()
+                        .filter(|d| bad(d) && !clear.contains(d.as_str()))
+                        .filter_map(|d| by_id.get(d.as_str()).copied()),
+                );
             }
         }
+        let clear: BTreeSet<String> = clear.into_iter().map(str::to_owned).collect();
+        let mut events = Vec::new();
+        for s in &plan.steps {
+            if clear.contains(&s.id) && self.last.remove(&s.id).is_some() {
+                events.push(Event {
+                    t,
+                    boot: boot.to_owned(),
+                    step: s.id.clone(),
+                    status: StepStatus::Retry,
+                    code: None,
+                    ms: 0,
+                    tail: vec![],
+                    undo: vec![],
+                });
+            }
+        }
+        events
     }
 
     fn reboot_pending(&self, boot_id: &str) -> bool {

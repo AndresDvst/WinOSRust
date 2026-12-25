@@ -4,8 +4,10 @@ use winosrust_core::catalog::{Action, Catalog, Hive, RegType};
 use winosrust_core::diff::{Blocked, BlockedKind, Changes, Diff, OwnerChange, TweakChange, diff};
 use winosrust_core::plan::{Process, StepAction};
 use winosrust_core::rules::{Env, Resolution, Selection, TweakLevel, resolve};
-use winosrust_core::run::{Event, StepStatus};
-use winosrust_core::state::{Mode, State, UndoRecord, apply_event};
+use winosrust_core::run::{Event, Log, StepStatus};
+use winosrust_core::state::{
+    Installed, Mode, SourceKind, State, UndoEntry, UndoRecord, apply_event,
+};
 
 fn sel(ids: &[&str], answers: &[(&str, &str)]) -> Selection {
     Selection {
@@ -18,27 +20,58 @@ fn sel(ids: &[&str], answers: &[(&str, &str)]) -> Selection {
     }
 }
 
-fn applied(cat: &Catalog, s: &Selection) -> State {
+fn event(step: &str, status: StepStatus, undo: Vec<UndoEntry>) -> Event {
+    Event {
+        t: 0,
+        boot: "b1".into(),
+        step: step.into(),
+        status,
+        code: None,
+        ms: 0,
+        tail: vec![],
+        undo,
+    }
+}
+
+fn applied_with(cat: &Catalog, s: &Selection, already: &[&str]) -> State {
     let Ok(Resolution::Plan(plan)) = resolve(cat, s, &Env::default()) else {
         panic!("no plan for {s:?}");
     };
     let mut state = State::new(Mode::Installed, "0.1.0", s.clone());
     let mut record = UndoRecord::new();
+    let mut events = Vec::new();
     for step in &plan.steps {
-        let event = Event {
-            t: 0,
-            boot: "b1".into(),
-            step: step.id.clone(),
-            status: StepStatus::Ok,
-            code: None,
-            ms: 0,
-            tail: vec![],
-            undo: vec![],
+        let status = if step.item().is_some_and(|i| already.contains(&i)) {
+            StepStatus::AlreadyDone
+        } else {
+            StepStatus::Ok
         };
-        apply_event(&mut state, &mut record, cat, &plan, "r1", &event).expect("event");
+        let undo = match step.id.as_str() {
+            "tweaks" => vec![UndoEntry::Tweaks {
+                run: "r1".into(),
+                step: "tweaks".into(),
+                ids: vec!["WPFTweaksTele".into()],
+                winutil: "26.12.13".into(),
+                undoable: true,
+            }],
+            "appx-remove" => vec![UndoEntry::Appx {
+                run: "r1".into(),
+                step: "appx-remove".into(),
+                names: s.appx_remove.iter().cloned().collect(),
+                undoable: false,
+            }],
+            _ => vec![],
+        };
+        events.push(event(&step.id, status, undo));
+        let log = Log::from_events(&events);
+        let last = events.last().expect("event");
+        apply_event(&mut state, &mut record, cat, &plan, &log, "r1", last).expect("event");
     }
-    state.appx_removed = s.appx_remove.clone();
     state
+}
+
+fn applied(cat: &Catalog, s: &Selection) -> State {
+    applied_with(cat, s, &[])
 }
 
 fn changes(cat: &Catalog, state: &State, s: &Selection) -> Changes {
@@ -70,6 +103,14 @@ fn own(key: &str, from: Option<&str>, to: Option<&str>) -> OwnerChange {
     }
 }
 
+fn installed(source: SourceKind) -> Installed {
+    Installed {
+        source,
+        run: "r1".into(),
+        preexisting: false,
+    }
+}
+
 #[test]
 fn the_same_selection_changes_nothing() {
     let cat = Catalog::embedded();
@@ -78,6 +119,8 @@ fn the_same_selection_changes_nothing() {
         &[],
     );
     s.tweak_level = Some(TweakLevel::Medio);
+    s.drivers = vec!["wu-1".into()];
+    s.appx_remove = BTreeSet::from(["Microsoft.BingNews".to_string()]);
     let state = applied(&cat, &s);
     let c = changes(&cat, &state, &s);
     assert!(c.plan.steps.is_empty(), "{:?}", c.plan.steps);
@@ -141,22 +184,22 @@ fn an_old_owner_without_release_actions_gets_a_note() {
 fn new_apps_install_and_unpicked_clean_ones_uninstall() {
     let cat = Catalog::embedded();
     let before = sel(&["glint", "argus", "kopuz", "paperbat"], &[]);
-    let mut state = applied(&cat, &before);
+    let mut state = applied_with(&cat, &before, &["argus"]);
     state.appx_removed = BTreeSet::from(["Microsoft.BingNews".to_string()]);
     let after = sel(&["rustyfiles"], &[]);
     let c = changes(&cat, &state, &after);
     assert_eq!(c.install, vec!["rustyfiles".to_string()]);
-    assert_eq!(
-        c.uninstall,
-        vec![
-            "argus".to_string(),
-            "glint".to_string(),
-            "kopuz".to_string()
-        ]
-    );
+    assert_eq!(c.uninstall, vec!["glint".to_string(), "kopuz".to_string()]);
     assert_eq!(
         c.blocked,
         vec![
+            Blocked {
+                kind: BlockedKind::App,
+                id: "argus".into(),
+                text:
+                    "Ya la tenías antes de WinOSRust; desinstálala desde Configuración si quieres."
+                        .into(),
+            },
             Blocked {
                 kind: BlockedKind::App,
                 id: "paperbat".into(),
@@ -171,7 +214,6 @@ fn new_apps_install_and_unpicked_clean_ones_uninstall() {
     );
     let ids = step_ids(&c);
     for id in [
-        "uninstall:argus",
         "uninstall:glint",
         "uninstall:kopuz",
         "install:rustyfiles",
@@ -181,10 +223,11 @@ fn new_apps_install_and_unpicked_clean_ones_uninstall() {
         assert!(ids.contains(&id), "{id}: {ids:?}");
     }
     assert!(!ids.iter().any(|id| id.starts_with("release")), "{ids:?}");
+    assert!(!ids.contains(&"uninstall:argus"), "{ids:?}");
     assert!(!ids.contains(&"install:git"), "{ids:?}");
     let uninstall = |id: &str| c.plan.steps.iter().find(|s| s.id == id).expect(id);
     assert_eq!(uninstall("uninstall:kopuz").process, Process::User);
-    assert_eq!(uninstall("uninstall:argus").process, Process::Worker);
+    assert_eq!(uninstall("uninstall:glint").process, Process::Worker);
     assert_eq!(
         uninstall("uninstall:glint").action,
         StepAction::Uninstall("glint".into())
@@ -220,17 +263,187 @@ fn tweak_levels_record_the_change_and_only_apply_upwards() {
         Some(TweakChange {
             from: Some(TweakLevel::Medio),
             to: Some(TweakLevel::Basico),
-            apply: vec![],
-            undo: vec![],
         })
     );
-    assert!(down.plan.steps.is_empty(), "{:?}", down.plan.steps);
+    assert_eq!(step_ids(&down), ["summary"]);
     let up = changes(&cat, &applied(&cat, &basico), &medio);
     assert_eq!(step_ids(&up), ["restore", "tweaks", "summary"]);
     assert_eq!(
         up.plan.steps[1].action,
         StepAction::Tweaks(TweakLevel::Medio)
     );
+}
+
+#[test]
+fn a_level_that_never_applied_counts_as_nothing() {
+    let cat = Catalog::embedded();
+    let mut medio = sel(&[], &[]);
+    medio.tweak_level = Some(TweakLevel::Medio);
+    let mut state = applied(&cat, &medio);
+    state.tweaks.clear();
+    let again = changes(&cat, &state, &medio);
+    assert_eq!(
+        again.tweaks,
+        Some(TweakChange {
+            from: None,
+            to: Some(TweakLevel::Medio),
+        })
+    );
+    assert_eq!(step_ids(&again), ["restore", "tweaks", "summary"]);
+}
+
+#[test]
+fn an_owner_change_alone_still_ends_with_a_summary() {
+    let cat = Catalog::embedded();
+    let before = sel(&["argus", "hypertask"], &[("task-manager", "argus")]);
+    let after = sel(&["argus", "hypertask"], &[("task-manager", "hypertask")]);
+    let c = changes(&cat, &applied(&cat, &before), &after);
+    assert_eq!(step_ids(&c), ["summary"]);
+    assert_eq!(
+        c.owners,
+        vec![own("ctrl-shift-esc", Some("argus"), Some("hypertask"))]
+    );
+    assert_eq!(
+        c.plan.manual,
+        vec!["Desactiva el atajo Ctrl+Mayús+Esc en Argus: ahora lo usa HyperTask.".to_string()]
+    );
+}
+
+#[test]
+fn a_dropped_association_ends_with_a_summary_that_forgets_it() {
+    let cat = Catalog::embedded();
+    let mut state = applied(&cat, &sel(&["paperbat"], &[]));
+    let c = changes(&cat, &state, &sel(&[], &[]));
+    assert_eq!(c.assoc, vec![own(".pdf", Some("paperbat"), None)]);
+    assert_eq!(step_ids(&c), ["summary"]);
+    let mut record = UndoRecord::new();
+    let summary = event("summary", StepStatus::Ok, vec![]);
+    apply_event(
+        &mut state,
+        &mut record,
+        &cat,
+        &c.plan,
+        &Log::default(),
+        "r2",
+        &summary,
+    )
+    .expect("summary");
+    assert!(state.assoc.is_empty(), "{:?}", state.assoc);
+}
+
+#[test]
+fn ids_gone_from_the_catalogue_or_with_another_source_are_blocked() {
+    let cat = Catalog::embedded();
+    let mut state = applied(&cat, &sel(&["argus"], &[]));
+    state
+        .installed
+        .insert("gone-from-catalog".into(), installed(SourceKind::Winget));
+    state
+        .installed
+        .insert("rustyfiles".into(), installed(SourceKind::Scoop));
+    let c = changes(&cat, &state, &sel(&["argus"], &[]));
+    assert!(c.uninstall.is_empty(), "{:?}", c.uninstall);
+    let blocked: Vec<&str> = c.blocked.iter().map(|b| b.id.as_str()).collect();
+    assert_eq!(blocked, ["gone-from-catalog", "rustyfiles"]);
+    assert!(c.plan.steps.iter().all(|s| !s.id.starts_with("uninstall")));
+}
+
+#[test]
+fn the_uninstall_process_follows_the_recorded_source() {
+    let cat = Catalog::embedded();
+    let mut state = applied(&cat, &sel(&[], &[]));
+    state
+        .installed
+        .insert("kopuz".into(), installed(SourceKind::Scoop));
+    let c = changes(&cat, &state, &sel(&[], &[]));
+    let step = c
+        .plan
+        .steps
+        .iter()
+        .find(|s| s.id == "uninstall:kopuz")
+        .expect("step");
+    assert_eq!(step.process, Process::User);
+}
+
+#[test]
+fn a_new_app_triggers_the_post_of_one_already_there() {
+    let cat = Catalog::embedded();
+    let before = sel(&["frame-rust", "topbar"], &[]);
+    let after = sel(&["frame-rust", "topbar", "rust-explorer"], &[]);
+    let c = changes(&cat, &applied(&cat, &before), &after);
+    let ids = step_ids(&c);
+    assert!(ids.contains(&"winrust:rust-explorer"), "{ids:?}");
+    assert!(ids.contains(&"post:frame-rust"), "{ids:?}");
+    let post = c
+        .plan
+        .steps
+        .iter()
+        .find(|s| s.id == "post:frame-rust")
+        .expect("post");
+    assert_eq!(post.deps, vec!["winrust:rust-explorer".to_string()]);
+    assert!(
+        c.plan
+            .manual
+            .iter()
+            .any(|m| m.starts_with("frame-rust con WinRust")),
+        "{:?}",
+        c.plan.manual
+    );
+}
+
+#[test]
+fn only_new_drivers_are_installed() {
+    let cat = Catalog::embedded();
+    let mut before = sel(&[], &[]);
+    before.drivers = vec!["wu-1".into()];
+    let state = applied(&cat, &before);
+    assert!(changes(&cat, &state, &before).plan.steps.is_empty());
+    let mut after = before.clone();
+    after.drivers.push("wu-2".into());
+    let c = changes(&cat, &state, &after);
+    assert_eq!(step_ids(&c), ["restore", "drivers", "summary"]);
+    assert_eq!(
+        c.plan.steps[1].action,
+        StepAction::Drivers(vec!["wu-2".into()])
+    );
+}
+
+#[test]
+fn only_package_manager_apps_are_ever_uninstalled() {
+    let cat = Catalog::embedded();
+    let env = Env::default();
+    let mut checked = 0;
+    for app in &cat.apps {
+        let s = sel(&[&app.id], &[]);
+        if !matches!(resolve(&cat, &s, &env), Ok(Resolution::Plan(_))) {
+            continue;
+        }
+        let state = applied(&cat, &s);
+        let c = changes(&cat, &state, &sel(&[], &[]));
+        for step in c
+            .plan
+            .steps
+            .iter()
+            .filter(|s| s.id.starts_with("uninstall:"))
+        {
+            let id = step.item().expect("item");
+            assert!(state.installed[id].source.uninstallable(), "{id}");
+            assert!(c.uninstall.iter().any(|u| u == id), "{id}");
+        }
+        for (id, entry) in state
+            .installed
+            .iter()
+            .filter(|(id, _)| !c.plan.items.contains(id))
+        {
+            assert_eq!(
+                c.uninstall.contains(id),
+                entry.source.uninstallable(),
+                "{id}"
+            );
+        }
+        checked += 1;
+    }
+    assert!(checked > 60, "{checked}");
 }
 
 #[test]
@@ -252,22 +465,10 @@ fn only_new_appx_names_are_removed() {
 fn questions_and_errors_pass_through() {
     let cat = Catalog::embedded();
     let state = applied(&cat, &sel(&[], &[]));
+    let env = Env::default();
     assert!(matches!(
-        diff(
-            &state,
-            &sel(&["glint", "rustyfiles"], &[]),
-            &cat,
-            &Env::default()
-        ),
+        diff(&state, &sel(&["glint", "rustyfiles"], &[]), &cat, &env),
         Ok(Diff::Questions(_))
     ));
-    assert!(
-        diff(
-            &state,
-            &sel(&["starship", "oh-my-posh"], &[]),
-            &cat,
-            &Env::default()
-        )
-        .is_err()
-    );
+    assert!(diff(&state, &sel(&["starship", "oh-my-posh"], &[]), &cat, &env).is_err());
 }

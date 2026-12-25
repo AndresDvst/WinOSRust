@@ -188,6 +188,15 @@ fn progress_counts_finished_steps() {
     assert_eq!(l.progress(&p), (2, 9));
 }
 
+fn replay(l: &Log, extra: &[Event]) -> Log {
+    let mut events: Vec<Event> = l
+        .steps()
+        .map(|(step, status)| ev(step, status, "b1"))
+        .collect();
+    events.extend(extra.iter().cloned());
+    Log::from_events(&events)
+}
+
 #[test]
 fn retry_runs_failed_items_and_what_they_held_back() {
     let p = plan();
@@ -202,11 +211,96 @@ fn retry_runs_failed_items_and_what_they_held_back() {
         ("post:kopuz", Skipped),
         ("summary", Ok),
     ]);
-    l.retry(&p, &["kopuz".to_string()]);
+    let events = l.retry(&p, &["kopuz".to_string()], "b1", 5);
     assert_eq!(l.status("install:kopuz"), None);
     assert_eq!(l.status("post:kopuz"), None);
     assert_eq!(l.status("summary"), None);
     assert_eq!(l.status("install:argus"), Some(Failed));
     assert_eq!(next_action(&p, &l, User, "b1"), run("install:kopuz"));
     assert_eq!(next_action(&p, &l, Worker, "b1"), Next::Done);
+    assert!(
+        events
+            .iter()
+            .all(|e| e.status == Retry && e.t == 5 && e.boot == "b1")
+    );
+    let steps: Vec<&str> = events.iter().map(|e| e.step.as_str()).collect();
+    assert_eq!(steps, ["install:kopuz", "post:kopuz", "summary"]);
+}
+
+#[test]
+fn retry_also_reruns_the_failed_steps_an_item_depends_on() {
+    let p = plan();
+    let mut l = log(&[
+        ("restore", Ok),
+        ("drivers", Ok),
+        ("install:git", Ok),
+        ("scoop", Failed),
+        ("install:kopuz", Skipped),
+        ("install:argus", Ok),
+        ("winrust:topbar", Ok),
+        ("post:kopuz", Skipped),
+        ("summary", Ok),
+    ]);
+    l.retry(&p, &["kopuz".to_string()], "b1", 5);
+    assert_eq!(next_action(&p, &l, User, "b1"), run("scoop"));
+    let after = replay(&l, &[ev("scoop", Ok, "b1")]);
+    assert_eq!(next_action(&p, &after, User, "b1"), run("install:kopuz"));
+}
+
+#[test]
+fn retry_reruns_failed_steps_without_an_item() {
+    let p = plan();
+    let mut l = log(&[
+        ("restore", Failed),
+        ("drivers", Skipped),
+        ("install:git", Ok),
+    ]);
+    l.retry(&p, &[], "b1", 5);
+    assert_eq!(l.status("restore"), None);
+    assert_eq!(l.status("drivers"), None);
+    assert_eq!(next_action(&p, &l, Worker, "b1"), run("restore"));
+}
+
+#[test]
+fn retry_events_replay_from_the_log_file() {
+    let p = plan();
+    let mut events = vec![
+        ev("restore", Ok, "b1"),
+        ev("drivers", Ok, "b1"),
+        ev("install:git", Ok, "b1"),
+        ev("scoop", Failed, "b1"),
+        ev("install:kopuz", Skipped, "b1"),
+    ];
+    for (i, e) in events.iter_mut().enumerate() {
+        e.t = i as u64;
+    }
+    let mut l = Log::from_events(&events);
+    let retry = l.retry(&p, &["kopuz".to_string()], "b1", 10);
+    events.extend(retry);
+    let text: String = events.iter().map(|e| e.to_line().expect("line")).collect();
+    let reread = Log::from_lines(&text).expect("log");
+    assert_eq!(reread, l);
+    assert_eq!(next_action(&p, &reread, User, "b2"), run("scoop"));
+}
+
+#[test]
+fn events_apply_in_time_order_and_ties_keep_file_order() {
+    let mut late = ev("restore", Failed, "b1");
+    late.t = 20;
+    let mut early = ev("restore", Ok, "b1");
+    early.t = 10;
+    assert_eq!(
+        Log::from_events(&[late.clone(), early.clone()]).status("restore"),
+        Some(Failed)
+    );
+    let mut tie = ev("restore", Ok, "b1");
+    tie.t = 20;
+    assert_eq!(
+        Log::from_events(&[late.clone(), tie.clone()]).status("restore"),
+        Some(Ok)
+    );
+    assert_eq!(
+        Log::from_events(&[tie, late]).status("restore"),
+        Some(Failed)
+    );
 }
