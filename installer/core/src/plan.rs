@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::catalog::{Action, App, Flag, Format, Hive, Role, Screen, Source};
-use crate::rules::{ItemId, Selection, TweakLevel};
+use crate::rules::{ItemId, Selection, TweakLevel, join};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Plan {
@@ -64,6 +64,54 @@ const WARN_FLAGS: [Flag; 4] = [Flag::SinFirmar, Flag::Joven, Flag::Privacidad, F
 
 fn is_assoc(key: &str) -> bool {
     key.starts_with('.') || matches!(key, "http" | "https" | "magnet" | "folders")
+}
+
+fn key_label(key: &str) -> String {
+    match key {
+        "alt-space" => "Alt+Espacio".to_owned(),
+        "print-screen" => "ImpPant".to_owned(),
+        "ctrl-shift-esc" => "Ctrl+Mayús+Esc".to_owned(),
+        "record" => "de grabar".to_owned(),
+        "media-keys" => "de las teclas multimedia".to_owned(),
+        _ => key
+            .split('-')
+            .map(|part| {
+                let mut chars = part.chars();
+                chars
+                    .next()
+                    .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+            })
+            .collect::<Vec<_>>()
+            .join("+"),
+    }
+}
+
+fn release_note(keys: &[String], loser: &App, owner: &App) -> String {
+    let labels: Vec<String> = keys.iter().map(|k| key_label(k)).collect();
+    let (what, it) = if labels.len() > 1 {
+        ("los atajos", "los")
+    } else {
+        ("el atajo", "lo")
+    };
+    format!(
+        "Desactiva {what} {} en {}: ahora {it} usa {}.",
+        join(&labels),
+        loser.name,
+        owner.name
+    )
+}
+
+fn in_order(mut pending: Vec<Step>) -> Vec<Step> {
+    pending.sort_by_key(|s| s.phase);
+    let mut out = Vec::with_capacity(pending.len());
+    while let Some(phase) = pending.first().map(|s| s.phase) {
+        let next = pending
+            .iter()
+            .position(|s| s.phase == phase && !pending.iter().any(|p| s.deps.contains(&p.id)))
+            .unwrap_or(0);
+        out.push(pending.remove(next));
+    }
+    out
 }
 
 fn step(id: &str, phase: u8, process: Process, action: StepAction, deps: Vec<String>) -> Step {
@@ -261,6 +309,18 @@ pub(crate) fn build(sel: &Selection, selected: &[&App], owners: &[RoleOwner<'_>]
     let mut assoc = Vec::new();
     let mut assoc_deps = Vec::new();
     for o in owners {
+        let keys: Vec<String> = o
+            .role
+            .owns
+            .iter()
+            .filter(|k| !is_assoc(k))
+            .cloned()
+            .collect();
+        if !keys.is_empty() {
+            for loser in o.others.iter().filter(|x| x.release.is_empty()) {
+                manual.push(release_note(&keys, loser, o.owner));
+            }
+        }
         for key in &o.role.owns {
             if is_assoc(key) {
                 assoc.push((key.clone(), o.owner.id.clone()));
@@ -293,7 +353,7 @@ pub(crate) fn build(sel: &Selection, selected: &[&App], owners: &[RoleOwner<'_>]
         StepAction::Summary,
         vec![],
     ));
-    steps.sort_by_key(|s| s.phase);
+    let steps = in_order(steps);
 
     let warnings = WARN_FLAGS
         .into_iter()

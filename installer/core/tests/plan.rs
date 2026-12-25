@@ -214,6 +214,82 @@ fn warnings_group_flags_in_catalogue_order() {
     );
 }
 
+fn position(plan: &Plan, id: &str) -> usize {
+    plan.steps
+        .iter()
+        .position(|s| s.id == id)
+        .unwrap_or_else(|| panic!("no step {id} in {:?}", plan.steps))
+}
+
+#[test]
+fn a_step_comes_after_what_it_needs_in_the_same_phase() {
+    let mut cat = Catalog::embedded();
+    let zed = cat.apps.iter_mut().find(|a| a.id == "zed").expect("zed");
+    zed.requires = strings(&["helix"]);
+    let p = plan(&cat, &sel(&["zed", "lapce"]));
+    assert_eq!(step(&p, "install:zed").deps, strings(&["install:helix"]));
+    assert_eq!(
+        step(&p, "install:helix").phase,
+        step(&p, "install:zed").phase
+    );
+    assert!(position(&p, "install:helix") < position(&p, "install:zed"));
+    assert!(position(&p, "install:zed") < position(&p, "install:lapce"));
+}
+
+fn answered(cat: &Catalog, ids: &[&str], role: &str, owner: &str) -> Plan {
+    let mut s = sel(ids);
+    s.answers = BTreeMap::from([(role.to_string(), owner.to_string())]);
+    plan(cat, &s)
+}
+
+#[test]
+fn losers_without_release_actions_get_a_manual_note() {
+    let cat = Catalog::embedded();
+    let p = answered(
+        &cat,
+        &["rust-search", "glint-index"],
+        "search",
+        "rust-search",
+    );
+    assert!(p.steps.iter().all(|s| !s.id.starts_with("release")));
+    assert_eq!(
+        p.manual,
+        strings(&[
+            "Desactiva los atajos Win+S y Alt+Espacio en Índice de Glint: ahora los usa rust-search."
+        ])
+    );
+    let p = answered(&cat, &["argus", "rtaskmgr-win32"], "task-manager", "argus");
+    assert_eq!(
+        p.manual,
+        strings(&["Desactiva el atajo Ctrl+Mayús+Esc en rtaskmgr-win32: ahora lo usa Argus."])
+    );
+}
+
+#[test]
+fn losers_with_release_actions_get_a_step_and_no_note() {
+    let mut cat = Catalog::embedded();
+    let index = cat
+        .apps
+        .iter_mut()
+        .find(|a| a.id == "glint-index")
+        .expect("glint-index");
+    index.release = vec![reg(Hive::Hkcu, "Release")];
+    let p = answered(
+        &cat,
+        &["rust-search", "glint-index"],
+        "search",
+        "rust-search",
+    );
+    assert_eq!(
+        step(&p, "release:glint-index").action,
+        StepAction::Config {
+            item: "glint-index".into(),
+            actions: vec![reg(Hive::Hkcu, "Release")],
+        }
+    );
+    assert!(p.manual.is_empty(), "{:?}", p.manual);
+}
+
 fn reg(hive: Hive, name: &str) -> Action {
     Action::Registry {
         hive,

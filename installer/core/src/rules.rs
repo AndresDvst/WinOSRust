@@ -221,7 +221,7 @@ impl Reason {
     }
 }
 
-fn join(names: &[String]) -> String {
+pub(crate) fn join(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
