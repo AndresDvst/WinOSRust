@@ -144,6 +144,11 @@ component Field inherits VerticalLayout {
         model: root.names;
         current-index <=> root.current;
         accessible-label: root.label;
+        changed has-focus => {
+            if self.has-focus {
+                Wizard.reveal(self.absolute-position.y, self.height);
+            }
+        }
     }
 }
 

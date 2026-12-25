@@ -6,7 +6,6 @@ export component CardGrid inherits Rectangle {
     in property <int> columns: 2;
     in property <bool> radio;
     in property <bool> tiles;
-    in property <bool> marks: true;
     in property <string> label;
     callback toggled(string);
     callback chose(string);
@@ -48,6 +47,10 @@ export component CardGrid inherits Rectangle {
                 root.step(1);
                 return accept;
             }
+            if event.text == Key.Space && !event.repeat {
+                root.step(0);
+                return accept;
+            }
             return reject;
         }
 
@@ -66,8 +69,7 @@ export component CardGrid inherits Rectangle {
                             blank: self.k >= root.count;
                             card: root.cards[self.k];
                             tile: root.tiles;
-                            mark: root.marks;
-                            focused: fs.has-focus && root.keyboard-focus && self.card.checked;
+                            focused: fs.has-focus && root.keyboard-focus && self.card.lead;
                             activate => {
                                 root.pointer-focus = true;
                                 fs.focus();
@@ -91,7 +93,6 @@ export component CardGrid inherits Rectangle {
                             blank: self.k >= root.count;
                             card: root.cards[self.k];
                             tile: root.tiles;
-                            mark: root.marks;
                             activate => {
                                 root.toggled(self.card.id);
                             }

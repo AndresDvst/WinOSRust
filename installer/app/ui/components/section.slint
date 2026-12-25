@@ -6,15 +6,17 @@ export component SectionView inherits VerticalLayout {
     in property <Section> section;
     in property <SectionLive> live;
     in property <bool> small-header;
+    in property <string> title: section.title;
+    in property <string> meta: section.meta;
 
     if !root.small-header: CatHeader {
         key: root.section.key;
-        title: root.section.title;
-        meta: root.section.meta;
+        title: root.title;
+        meta: root.meta;
     }
-    if root.small-header && root.section.title != "": GroupHeader {
+    if root.small-header && root.title != "": GroupHeader {
         key: root.section.key;
-        title: root.section.title;
+        title: root.title;
     }
     @children
     CardGrid {
@@ -22,7 +24,7 @@ export component SectionView inherits VerticalLayout {
         columns: root.section.columns;
         radio: root.section.radio;
         tiles: root.section.tiles;
-        label: root.section.title;
+        label: root.title;
         toggled(id) => {
             Wizard.toggled(id);
         }

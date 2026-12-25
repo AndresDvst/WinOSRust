@@ -156,6 +156,13 @@ fn wire(app: &AppWindow, choices: &Rc<RefCell<Choices>>) {
             true
         })
     });
+    let weak = app.as_weak();
+    let rescan = choices.clone();
+    wizard.on_rescan(move || {
+        if let Some(app) = weak.upgrade() {
+            rescan.borrow_mut().rescan(&app);
+        }
+    });
     let choices = choices.clone();
     wizard.on_driver_toggled(move |id| choices.borrow_mut().toggle_driver(&id));
 }

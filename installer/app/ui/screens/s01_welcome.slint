@@ -279,6 +279,7 @@ export component Welcome inherits Rectangle {
                                 alignment: start;
                                 spacing: 8px;
                                 use-button := Button {
+                                    in-content: true;
                                     text: @tr("Usar");
                                     kind: ButtonKind.primary;
                                     size: ButtonSize.big;
@@ -287,6 +288,7 @@ export component Welcome inherits Rectangle {
                                     }
                                 }
                                 if Wizard.startup: Button {
+                                    in-content: true;
                                     text: @tr("Ahora no");
                                     size: ButtonSize.big;
                                     clicked => {
@@ -296,6 +298,7 @@ export component Welcome inherits Rectangle {
                                 if Wizard.startup: VerticalLayout {
                                     alignment: center;
                                     Button {
+                                        in-content: true;
                                         text: @tr("No volver a mostrar");
                                         kind: ButtonKind.subtle;
                                         clicked => {
@@ -306,6 +309,7 @@ export component Welcome inherits Rectangle {
                                 if !Wizard.startup: VerticalLayout {
                                     alignment: center;
                                     Button {
+                                        in-content: true;
                                         text: @tr("Salir");
                                         kind: ButtonKind.subtle;
                                         clicked => {

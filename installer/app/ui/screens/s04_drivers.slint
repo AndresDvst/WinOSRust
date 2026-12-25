@@ -12,12 +12,13 @@ import { Page, Content } from "../components/page.slint";
 
 component Detected inherits Rectangle {
     in property <Hardware> item;
+    property <string> kind: item.kind == "gpu" ? @tr("Gráfica") : @tr("Procesador");
     border-radius: 10px;
     border-width: 1px;
     border-color: Theme.stroke;
     background: Theme.card;
     accessible-role: AccessibleRole.text;
-    accessible-label: item.kind + ": " + item.name;
+    accessible-label: root.kind + ": " + item.name;
 
     HorizontalLayout {
         padding: 12px;
@@ -29,7 +30,7 @@ component Detected inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Text {
-                text: root.item.kind;
+                text: root.kind;
                 font-size: 12px;
                 color: Theme.text2;
             }
@@ -101,6 +102,7 @@ export component Drivers inherits Rectangle {
                         VerticalLayout {
                             alignment: center;
                             Button {
+                                in-content: true;
                                 text: @tr("Buscar otra vez");
                                 size: ButtonSize.small;
                                 clicked => {

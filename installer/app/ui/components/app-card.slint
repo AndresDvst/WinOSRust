@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Wizard, Card, CardState, LogoKind, ChipData } from "../wizard.slint";
 import { Icon, Icons } from "icons.slint";
-import { Chip, ChipWords } from "chip.slint";
+import { Chip, ChipKind, ChipWords } from "chip.slint";
 import { CheckMark } from "checkbox.slint";
 import { Radio } from "level-card.slint";
 import { FocusRing } from "focus-ring.slint";
@@ -143,19 +143,23 @@ component CardBody inherits Rectangle {
     in property <bool> radio;
     in property <bool> tile;
     in property <bool> blank;
-    in property <bool> mark: true;
     in property <bool> hover;
     in property <bool> ring;
     callback activate();
 
     property <bool> off: card.state == CardState.off;
     property <bool> forced: card.state == CardState.forced;
-    out property <bool> live: !off && !forced;
+    property <bool> plain: !off && !forced;
+    out property <bool> live: plain || (off && card.checked);
+
+    function alert(i: int) -> string {
+        return root.card.chips[i].kind == ChipKind.warn ? " " + ChipWords.word(root.card.chips[i].text) + "." : "";
+    }
 
     visible: !blank;
     min-width: 0px;
     border-radius: tile ? 8px : 10px;
-    border-width: off ? 0px : card.checked ? 2px : 1px;
+    border-width: card.checked ? 2px : off ? 0px : 1px;
     border-color: card.checked ? Theme.accent-strong : root.hover && live ? Theme.stroke2 : Theme.stroke;
     background: off ? Theme.card2 : Theme.card;
     animate border-color { duration: Theme.reduce-motion ? 0ms : 120ms; }
@@ -163,7 +167,7 @@ component CardBody inherits Rectangle {
     accessible-checked: card.checked;
     accessible-enabled: live;
     accessible-label: card.name;
-    accessible-description: live ? card.desc : card.reason;
+    accessible-description: (plain && card.warn ? @tr("Aviso: {}", card.desc) : plain ? card.desc : card.reason) + alert(0) + alert(1) + alert(2) + alert(3) + alert(4) + alert(5);
     accessible-action-default => {
         if root.live {
             root.activate();
@@ -179,7 +183,7 @@ component CardBody inherits Rectangle {
         background: @linear-gradient(135deg, Theme.sel 0%, transparent 80%);
     }
 
-    if root.off: Dashed {
+    if root.off && !root.card.checked: Dashed {
         width: parent.width;
         height: parent.height;
         radius: parent.border-radius;
@@ -188,7 +192,7 @@ component CardBody inherits Rectangle {
 
     HorizontalLayout {
         padding: root.tile ? 8px : 12px;
-        padding-right: root.mark ? (root.tile ? 34px : 40px) : (root.tile ? 8px : 12px);
+        padding-right: root.tile ? 34px : 40px;
         spacing: root.tile ? 10px : 12px;
         VerticalLayout {
             alignment: root.tile ? center : start;
@@ -210,13 +214,13 @@ component CardBody inherits Rectangle {
                 color: root.off ? Theme.disabled : Theme.text;
                 wrap: word-wrap;
             }
-            if root.live && root.card.desc != "": Line {
+            if root.plain && root.card.desc != "": Line {
                 icon: root.card.warn ? Icons.warn : "";
                 tint: Theme.warn;
                 text: root.card.desc;
                 color: Theme.text2;
             }
-            if !root.live && root.card.reason != "": Line {
+            if !root.plain && root.card.reason != "": Line {
                 icon: root.tile ? "" : Icons.lock;
                 tint: Theme.text2;
                 text: root.card.reason;
@@ -231,13 +235,13 @@ component CardBody inherits Rectangle {
         }
     }
 
-    if root.mark && root.radio: Radio {
+    if root.radio: Radio {
         x: parent.width - self.width - (root.tile ? 10px : 12px);
         y: root.tile ? (parent.height - self.height) / 2 : 12px;
         checked: root.card.checked;
         opacity: root.live ? 1 : 0.45;
     }
-    if root.mark && !root.radio: CheckMark {
+    if !root.radio: CheckMark {
         x: parent.width - self.width - (root.tile ? 10px : 12px);
         y: root.tile ? (parent.height - self.height) / 2 : 12px;
         checked: root.card.checked;
@@ -260,7 +264,7 @@ export component CheckCard inherits CardBody {
     accessible-role: checkbox;
 
     ta := TouchArea {
-        enabled: root.live && root.mark && !root.blank;
+        enabled: root.live && !root.blank;
         clicked => {
             root.pointer-focus = true;
             fs.focus();
@@ -269,7 +273,7 @@ export component CheckCard inherits CardBody {
     }
 
     fs := FocusScope {
-        enabled: root.live && root.mark && !root.blank;
+        enabled: root.live && !root.blank;
         focus-on-click: false;
         focus-gained(reason) => {
             root.keyboard-focus = !root.pointer-focus && reason != FocusReason.pointer-click;

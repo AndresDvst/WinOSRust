@@ -1,7 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use slint::{ModelRc, SharedString, VecModel};
-use winosrust_core::catalog::{App, Catalog, Hardware, RoleMode, Source, Status as Waiting};
+use winosrust_core::catalog::Hardware;
 
 use crate::{Appx, Check, Level, Status};
 
@@ -144,8 +144,8 @@ pub fn appx() -> Vec<Appx> {
 
 pub fn detected() -> Vec<crate::Hardware> {
     [
-        ("Gráfica", "NVIDIA GeForce RTX 3060", "Nv"),
-        ("Procesador", "Intel Core i5-12400", "In"),
+        ("gpu", "NVIDIA GeForce RTX 3060", "Nv"),
+        ("cpu", "Intel Core i5-12400", "In"),
     ]
     .into_iter()
     .map(|(kind, name, mono)| crate::Hardware {
@@ -156,8 +156,8 @@ pub fn detected() -> Vec<crate::Hardware> {
     .collect()
 }
 
-pub fn vendors() -> Vec<Hardware> {
-    vec![Hardware::Nvidia, Hardware::Intel]
+pub fn vendors() -> BTreeSet<Hardware> {
+    BTreeSet::from([Hardware::Nvidia, Hardware::Intel])
 }
 
 pub struct Update {
@@ -225,195 +225,4 @@ pub fn picked() -> BTreeSet<String> {
     .into_iter()
     .map(String::from)
     .collect()
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Avail {
-    On,
-    Off(Reason),
-    Forced(Reason),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Reason {
-    Waiting(String),
-    NoHardware(Hardware),
-    OnlyWith { item: String, role: String },
-    Conflict { item: String, with: String },
-    Needs(String),
-    Max(u8),
-    Always,
-    RequiredBy(Vec<String>),
-    Replaces(String),
-}
-
-pub fn is_winrust(app: &App) -> bool {
-    matches!(app.source, Some(Source::Winrust { .. }))
-}
-
-fn exclusive_role(cat: &Catalog, app: &App) -> Option<String> {
-    app.roles
-        .iter()
-        .filter_map(|id| cat.roles.iter().find(|r| &r.id == id))
-        .find(|r| r.mode == RoleMode::Exclusive)
-        .map(|r| r.id.clone())
-}
-
-fn find<'a>(cat: &'a Catalog, id: &str) -> Option<&'a App> {
-    cat.apps.iter().find(|a| a.id == id)
-}
-
-fn conflict(cat: &Catalog, app: &App, picked: &BTreeSet<String>) -> Option<String> {
-    if exclusive_role(cat, app).is_some() {
-        return None;
-    }
-    app.conflicts
-        .iter()
-        .find(|c| picked.contains(*c))
-        .cloned()
-        .or_else(|| {
-            cat.apps
-                .iter()
-                .find(|b| picked.contains(&b.id) && b.conflicts.contains(&app.id))
-                .map(|b| b.id.clone())
-        })
-}
-
-pub fn availability(
-    cat: &Catalog,
-    picked: &BTreeSet<String>,
-    vendors: &[Hardware],
-) -> BTreeMap<String, Avail> {
-    let mut out = BTreeMap::new();
-    for app in &cat.apps {
-        let only_with = app.requires.iter().find_map(|r| {
-            let role = find(cat, r).and_then(|req| exclusive_role(cat, req))?;
-            (!picked.contains(r)).then(|| (r.clone(), role))
-        });
-        let avail = if app.always {
-            Avail::Forced(Reason::Always)
-        } else if let Some(hw) = app.requires_hw.filter(|hw| !vendors.contains(hw)) {
-            Avail::Off(Reason::NoHardware(hw))
-        } else if app.status == Waiting::EnEspera {
-            Avail::Off(Reason::Waiting(app.id.clone()))
-        } else if let Some((item, role)) = only_with {
-            Avail::Off(Reason::OnlyWith { item, role })
-        } else if let Some(with) = conflict(cat, app, picked) {
-            Avail::Off(Reason::Conflict {
-                item: app.id.clone(),
-                with,
-            })
-        } else {
-            Avail::On
-        };
-        out.insert(app.id.clone(), avail);
-    }
-    for app in &cat.apps {
-        if out[&app.id] != Avail::On || exclusive_role(cat, app).is_some() {
-            continue;
-        }
-        let blocked = app
-            .requires
-            .iter()
-            .find(|r| matches!(out.get(*r), Some(Avail::Off(_))));
-        if let Some(r) = blocked {
-            let reason = match &app.otherwise {
-                Some(alt) => Reason::Replaces(alt.clone()),
-                None => Reason::Needs(r.clone()),
-            };
-            out.insert(app.id.clone(), Avail::Off(reason));
-        }
-    }
-    for role in cat.roles.iter().filter(|r| r.mode == RoleMode::UpTo) {
-        let max = role.max.unwrap_or(1);
-        let members: Vec<&App> = cat
-            .apps
-            .iter()
-            .filter(|a| a.roles.contains(&role.id))
-            .collect();
-        let taken = members
-            .iter()
-            .filter(|a| picked.contains(&a.id) && out[&a.id] == Avail::On)
-            .count();
-        if taken >= usize::from(max) {
-            for app in members {
-                if !picked.contains(&app.id) && out[&app.id] == Avail::On {
-                    out.insert(app.id.clone(), Avail::Off(Reason::Max(max)));
-                }
-            }
-        }
-    }
-    let mut needed: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for app in cat
-        .apps
-        .iter()
-        .filter(|a| picked.contains(&a.id) && out[&a.id] == Avail::On)
-    {
-        for r in &app.requires {
-            if out.get(r) == Some(&Avail::On) {
-                needed.entry(r.clone()).or_default().push(app.id.clone());
-            }
-        }
-    }
-    for (id, by) in needed {
-        out.insert(id, Avail::Forced(Reason::RequiredBy(by)));
-    }
-    out
-}
-
-pub fn settle(
-    cat: &Catalog,
-    picked: &mut BTreeSet<String>,
-    vendors: &[Hardware],
-) -> BTreeMap<String, Avail> {
-    loop {
-        let avail = availability(cat, picked, vendors);
-        let before = picked.len();
-        picked.retain(|id| matches!(avail.get(id), Some(Avail::On | Avail::Forced(_))));
-        if picked.len() == before {
-            return avail;
-        }
-    }
-}
-
-pub fn chosen(avail: &BTreeMap<String, Avail>, picked: &BTreeSet<String>, id: &str) -> bool {
-    match avail.get(id) {
-        Some(Avail::Forced(_)) => true,
-        Some(Avail::On) => picked.contains(id),
-        _ => false,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Ask {
-    pub role: String,
-    pub candidates: Vec<String>,
-    pub default: String,
-}
-
-pub fn questions(
-    cat: &Catalog,
-    avail: &BTreeMap<String, Avail>,
-    picked: &BTreeSet<String>,
-) -> Vec<Ask> {
-    cat.roles
-        .iter()
-        .filter(|r| r.mode != RoleMode::Exclusive)
-        .filter_map(|role| {
-            let mut candidates: Vec<&App> = cat
-                .apps
-                .iter()
-                .filter(|a| a.roles.contains(&role.id) && chosen(avail, picked, &a.id))
-                .collect();
-            if candidates.len() < 2 {
-                return None;
-            }
-            candidates.sort_by_key(|a| is_winrust(a));
-            Some(Ask {
-                role: role.id.clone(),
-                default: candidates[0].id.clone(),
-                candidates: candidates.iter().map(|a| a.id.clone()).collect(),
-            })
-        })
-        .collect()
 }

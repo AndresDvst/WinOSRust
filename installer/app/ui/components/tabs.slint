@@ -1,5 +1,5 @@
 import { Theme } from "../theme.slint";
-import { TabInfo } from "../wizard.slint";
+import { Wizard, TabInfo } from "../wizard.slint";
 import { Icon, Icons } from "icons.slint";
 import { Cats } from "cat.slint";
 import { FocusRing } from "focus-ring.slint";
@@ -75,6 +75,9 @@ export component Tabs inherits Rectangle {
         focus-on-click: false;
         focus-gained(reason) => {
             root.keyboard-focus = !root.pointer-focus && reason != FocusReason.pointer-click;
+            if root.keyboard-focus {
+                Wizard.reveal(root.absolute-position.y, root.height);
+            }
         }
         focus-lost => {
             root.pointer-focus = false;
@@ -111,7 +114,7 @@ export component Tabs inherits Rectangle {
 
 export component SearchBox inherits Rectangle {
     in property <string> placeholder;
-    out property <string> text: input.text;
+    in-out property <string> text <=> input.text;
     callback edited(string);
     forward-focus: input;
     min-width: 200px;
@@ -162,6 +165,11 @@ export component SearchBox inherits Rectangle {
                 single-line: true;
                 accessible-label: root.placeholder;
                 accessible-placeholder-text: root.placeholder;
+                changed has-focus => {
+                    if self.has-focus {
+                        Wizard.reveal(root.absolute-position.y, root.height);
+                    }
+                }
                 edited => {
                     root.edited(self.text);
                 }

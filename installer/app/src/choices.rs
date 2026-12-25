@@ -3,10 +3,12 @@ use std::rc::Rc;
 
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 use winosrust_core::catalog::{
-    App, Catalog, Flag, Hardware, RoleMode, Savings, Screen, Source, Status as Waiting, Theme,
+    App, Catalog, Flag, RoleMode, Savings, Screen, Source, Status as Waiting, Theme,
 };
+use winosrust_core::rules::{self, Avail, Env, Reason, Resolution, Selection};
+use winosrust_core::text::fold;
 
-use crate::sys::fake::{self, Avail, Reason};
+use crate::sys::fake;
 use crate::{
     AppWindow, Card, CardState, ChipData, ChipKind, LogoKind, Logos, PromptTheme, Question,
     Section, SectionLive, TabInfo, Wizard,
@@ -34,9 +36,8 @@ struct Slot {
 pub struct Choices {
     cat: Catalog,
     icons: HashMap<String, Image>,
-    vendors: Vec<Hardware>,
-    picked: BTreeSet<String>,
-    answers: BTreeMap<String, String>,
+    env: Env,
+    sel: Selection,
     drivers: BTreeSet<String>,
     query: String,
     avail: BTreeMap<String, Avail>,
@@ -46,40 +47,19 @@ pub struct Choices {
     optional: Vec<(usize, usize)>,
     tabs: Rc<VecModel<TabInfo>>,
     updates: Rc<VecModel<Card>>,
-    asked: Vec<fake::Ask>,
+    asked: Vec<rules::Question>,
     questions: Rc<VecModel<Question>>,
     question_cards: Vec<Rc<VecModel<Card>>>,
 }
 
-pub fn fold(text: &str) -> String {
-    text.chars()
-        .flat_map(char::to_lowercase)
-        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
-        .map(|c| match c {
-            'á' | 'à' | 'ä' | 'â' | 'ã' => 'a',
-            'é' | 'è' | 'ë' | 'ê' => 'e',
-            'í' | 'ì' | 'ï' | 'î' => 'i',
-            'ó' | 'ò' | 'ö' | 'ô' | 'õ' => 'o',
-            'ú' | 'ù' | 'ü' | 'û' => 'u',
-            'ñ' => 'n',
-            'ç' => 'c',
-            c => c,
-        })
-        .collect()
+fn is_winrust(app: &App) -> bool {
+    matches!(app.source, Some(Source::Winrust { .. }))
 }
 
 fn chip(text: &str, kind: ChipKind) -> ChipData {
     ChipData {
         text: text.into(),
         kind,
-    }
-}
-
-fn names(items: &[String]) -> String {
-    match items {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} y {last}", rest.join(", ")),
     }
 }
 
@@ -122,6 +102,7 @@ fn themes(list: &[Theme]) -> (ModelRc<PromptTheme>, ModelRc<SharedString>) {
 
 fn same(a: &Card, b: &Card) -> bool {
     a.checked == b.checked
+        && a.lead == b.lead
         && a.state == b.state
         && a.reason == b.reason
         && a.name == b.name
@@ -156,9 +137,14 @@ impl Choices {
         let mut this = Self {
             cat,
             icons,
-            vendors: fake::vendors(),
-            picked: fake::picked(),
-            answers: BTreeMap::new(),
+            env: Env {
+                vendors: fake::vendors(),
+                appx: BTreeSet::new(),
+            },
+            sel: Selection {
+                picked: fake::picked(),
+                ..Selection::default()
+            },
             drivers: fake::updates().iter().map(|u| u.id.to_owned()).collect(),
             query: String::new(),
             avail: BTreeMap::new(),
@@ -212,7 +198,7 @@ impl Choices {
             .iter()
             .filter(|a| a.roles.iter().any(|r| r == role))
             .collect();
-        apps.sort_by_key(|a| fake::is_winrust(a));
+        apps.sort_by_key(|a| is_winrust(a));
         apps.into_iter().map(|a| a.id.clone()).collect()
     }
 
@@ -277,7 +263,6 @@ impl Choices {
                     Section {
                         key: "winrust".into(),
                         title: title.into(),
-                        meta: "Opcionales · se quitan todas juntas con «Deshacer»".into(),
                         columns: 2,
                         tab: -1,
                         cards: self.model(slot),
@@ -418,7 +403,7 @@ impl Choices {
             out.extend(savings.map(|s| chip(s, ChipKind::Plain)));
             return out;
         }
-        let winrust = fake::is_winrust(app);
+        let winrust = is_winrust(app);
         let builtin = matches!(app.source, Some(Source::Builtin {}));
         if app.flags.contains(&Flag::Recomendado) {
             out.push(chip("@recomendado", ChipKind::Rec));
@@ -463,43 +448,6 @@ impl Choices {
             .map_or_else(|| id.to_owned(), |a| a.name.clone())
     }
 
-    fn reason(&self, app: &App, reason: &Reason) -> String {
-        match reason {
-            Reason::Waiting(_) => app.why_off.clone().unwrap_or_default(),
-            Reason::NoHardware(hw) => format!(
-                "No hay hardware {}.",
-                match hw {
-                    Hardware::Nvidia => "NVIDIA",
-                    Hardware::Amd => "AMD",
-                    Hardware::Intel => "Intel",
-                }
-            ),
-            Reason::OnlyWith { item, role } => {
-                let role = self
-                    .cat
-                    .roles
-                    .iter()
-                    .find(|r| &r.id == role)
-                    .map_or_else(|| role.clone(), |r| r.name.to_lowercase());
-                format!("Solo con {} como {role}.", self.name(item))
-            }
-            Reason::Conflict { with, .. } => format!("No se puede con {}.", self.name(with)),
-            Reason::Needs(id) => format!("Necesita {}.", self.name(id)),
-            Reason::Max(max) => format!("Ya tienes {max}. Desmarca una."),
-            Reason::Always => "Se instala siempre: lo necesitan otras herramientas.".to_owned(),
-            Reason::RequiredBy(by) => {
-                let by: Vec<String> = by.iter().map(|id| self.name(id)).collect();
-                let verb = if by.len() > 1 {
-                    "Lo necesitan"
-                } else {
-                    "Lo necesita"
-                };
-                format!("{verb} {}.", names(&by))
-            }
-            Reason::Replaces(alt) => format!("Se usa {} en su lugar.", self.name(alt)),
-        }
-    }
-
     fn card(&self, app: &App, slot: &Slot) -> Card {
         let label = slot.role.as_ref().and_then(|r| app.labels.get(r));
         let name = label
@@ -509,8 +457,8 @@ impl Choices {
             .and_then(|l| l.desc.clone())
             .unwrap_or_else(|| app.desc.clone());
         let (state, reason) = match self.avail.get(&app.id) {
-            Some(Avail::Off(r)) => (CardState::Off, self.reason(app, r)),
-            Some(Avail::Forced(r)) => (CardState::Forced, self.reason(app, r)),
+            Some(Avail::Off(r)) => (CardState::Off, r.text(&self.cat)),
+            Some(Avail::Forced(r)) => (CardState::Forced, r.text(&self.cat)),
             _ => (CardState::On, String::new()),
         };
         let chips = match state {
@@ -529,7 +477,8 @@ impl Choices {
             logo,
             icon,
             chips: ModelRc::new(VecModel::from(chips)),
-            checked: fake::chosen(&self.avail, &self.picked, &app.id),
+            checked: self.chosen(&app.id),
+            lead: false,
             state,
             reason: reason.into(),
             warn: app.screen == Screen::Opcionales && app.risk.is_some(),
@@ -541,20 +490,22 @@ impl Choices {
         Card {
             id: app.id.as_str().into(),
             name: app.name.as_str().into(),
-            desc: if fake::is_winrust(app) { "WinRust" } else { "" }.into(),
+            desc: if is_winrust(app) { "WinRust" } else { "" }.into(),
             mono: app.mono.as_str().into(),
             logo,
             icon,
             checked: app.id == answer,
+            lead: app.id == answer,
             ..Default::default()
         }
     }
 
-    fn visible(&self, slot: &Slot, query: &str) -> Vec<Card> {
-        slot.ids
+    fn visible(&self, slot: &Slot, query: &str, replaced: &BTreeSet<String>) -> Vec<Card> {
+        let mut cards: Vec<Card> = slot
+            .ids
             .iter()
+            .filter(|id| !replaced.contains(*id))
             .filter_map(|id| self.app(id))
-            .filter(|a| !matches!(self.avail.get(&a.id), Some(Avail::Off(Reason::Replaces(_)))))
             .filter(|a| {
                 !slot.search
                     || query.is_empty()
@@ -562,11 +513,33 @@ impl Choices {
                     || fold(&a.desc).contains(query)
             })
             .map(|a| self.card(a, slot))
-            .collect()
+            .collect();
+        if slot.radio {
+            let lead = cards
+                .iter()
+                .position(|c| c.checked)
+                .or_else(|| cards.iter().position(|c| c.state == CardState::On));
+            if let Some(i) = lead {
+                cards[i].lead = true;
+            }
+        }
+        cards
+    }
+
+    fn builtin_of_empty_role(&self, id: &str) -> bool {
+        self.cat.roles.iter().any(|r| {
+            r.mode == RoleMode::Exclusive
+                && r.builtin.as_deref() == Some(id)
+                && !self.cat.apps.iter().any(|a| {
+                    a.id != id && a.roles.contains(&r.id) && self.sel.picked.contains(&a.id)
+                })
+        })
     }
 
     fn chosen(&self, id: &str) -> bool {
-        fake::chosen(&self.avail, &self.picked, id)
+        matches!(self.avail.get(id), Some(Avail::Forced(_)))
+            || self.sel.picked.contains(id)
+            || self.builtin_of_empty_role(id)
     }
 
     fn role_pick(&self, role: &str) -> Option<&App> {
@@ -577,10 +550,18 @@ impl Choices {
     }
 
     pub fn refresh(&mut self, app: &AppWindow) {
-        self.avail = fake::settle(&self.cat, &mut self.picked, &self.vendors);
+        self.avail = rules::availability(&self.cat, &self.sel, &self.env);
+        let replaced: BTreeSet<String> = self
+            .avail
+            .values()
+            .filter_map(|a| match a {
+                Avail::Forced(Reason::Replaces(id)) => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
         let query = fold(self.query.trim());
         for slot in &self.slots {
-            update(&slot.model, self.visible(slot, &query));
+            update(&slot.model, self.visible(slot, &query, &replaced));
         }
         let wizard = app.global::<Wizard>();
 
@@ -662,7 +643,9 @@ impl Choices {
             }
         }
         wizard.set_optional_picked(total);
-        wizard.set_query(self.query.as_str().into());
+        if wizard.get_query() != self.query.as_str() {
+            wizard.set_query(self.query.as_str().into());
+        }
         wizard.set_matches(
             self.optional
                 .iter()
@@ -691,17 +674,27 @@ impl Choices {
     }
 
     fn ask(&mut self) {
-        let asked = fake::questions(&self.cat, &self.avail, &self.picked);
+        let open = Selection {
+            answers: BTreeMap::new(),
+            ..self.sel.clone()
+        };
+        let asked = match rules::resolve(&self.cat, &open, &self.env) {
+            Ok(Resolution::Questions(asked)) => asked,
+            _ => Vec::new(),
+        };
+        self.sel
+            .answers
+            .retain(|role, _| asked.iter().any(|q| &q.role == role));
         for q in &asked {
-            let current = self.answers.get(&q.role);
+            let current = self.sel.answers.get(&q.role);
             if !current.is_some_and(|a| q.candidates.contains(a)) {
-                self.answers.insert(q.role.clone(), q.default.clone());
+                self.sel.answers.insert(q.role.clone(), q.default.clone());
             }
         }
         let cards: Vec<Vec<Card>> = asked
             .iter()
             .map(|q| {
-                let answer = self.answers.get(&q.role).map_or("", String::as_str);
+                let answer = self.sel.answers.get(&q.role).map_or("", String::as_str);
                 q.candidates
                     .iter()
                     .filter_map(|id| self.app(id))
@@ -740,12 +733,13 @@ impl Choices {
     }
 
     pub fn toggle(&mut self, id: &str) -> bool {
+        if self.sel.picked.remove(id) {
+            return true;
+        }
         if self.avail.get(id) != Some(&Avail::On) {
             return false;
         }
-        if !self.picked.remove(id) {
-            self.picked.insert(id.to_owned());
-        }
+        self.sel.picked.insert(id.to_owned());
         true
     }
 
@@ -755,9 +749,16 @@ impl Choices {
             return false;
         }
         for m in &members {
-            self.picked.remove(m);
+            self.sel.picked.remove(m);
         }
-        self.picked.insert(id.to_owned());
+        let builtin = self
+            .cat
+            .roles
+            .iter()
+            .any(|r| r.id == role && r.builtin.as_deref() == Some(id));
+        if !builtin {
+            self.sel.picked.insert(id.to_owned());
+        }
         true
     }
 
@@ -775,7 +776,15 @@ impl Choices {
     }
 
     fn next(cards: &[Card], delta: i32) -> Option<String> {
-        let current = cards.iter().position(|c| c.checked)?;
+        let Some(current) = cards.iter().position(|c| c.checked) else {
+            return cards
+                .iter()
+                .find(|c| c.lead && c.state == CardState::On)
+                .map(|c| c.id.to_string());
+        };
+        if delta == 0 {
+            return None;
+        }
         let mut i = current as i32 + delta.signum();
         while i >= 0 && (i as usize) < cards.len() {
             let card = &cards[i as usize];
@@ -793,7 +802,7 @@ impl Choices {
             .iter()
             .any(|q| q.role == role && q.candidates.iter().any(|c| c == id));
         if valid {
-            self.answers.insert(role.to_owned(), id.to_owned());
+            self.sel.answers.insert(role.to_owned(), id.to_owned());
         }
         valid
     }
@@ -807,6 +816,15 @@ impl Choices {
             Some(id) => self.answer(role, &id),
             None => false,
         }
+    }
+
+    pub fn rescan(&mut self, app: &AppWindow) {
+        self.env.vendors = fake::vendors();
+        app.global::<Wizard>()
+            .set_hardware(ModelRc::new(VecModel::from(fake::detected())));
+        let found: Vec<&str> = fake::updates().iter().map(|u| u.id).collect();
+        self.drivers.retain(|id| found.contains(&id.as_str()));
+        self.refresh(app);
     }
 
     pub fn toggle_driver(&mut self, id: &str) {

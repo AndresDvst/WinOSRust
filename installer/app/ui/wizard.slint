@@ -40,6 +40,7 @@ export struct Card {
     icon: image,
     chips: [ChipData],
     checked: bool,
+    lead: bool,
     state: CardState,
     reason: string,
     warn: bool,
@@ -135,7 +136,7 @@ export global Wizard {
     in property <[TabInfo]> tabs;
     in-out property <int> tab;
     in property <[Section]> optional;
-    in property <string> query;
+    in-out property <string> query;
     in property <int> matches;
     in property <int> optional-picked;
     in property <string> personal-summary;

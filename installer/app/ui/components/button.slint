@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { Wizard } from "../wizard.slint";
 import { FocusRing } from "focus-ring.slint";
 
 export enum ButtonKind { standard, primary, subtle }
@@ -8,6 +9,7 @@ export component Button inherits Rectangle {
     in property <string> text;
     in property <ButtonKind> kind: ButtonKind.standard;
     in property <ButtonSize> size: ButtonSize.normal;
+    in property <bool> in-content;
     out property <bool> has-focus: fs.has-focus;
     callback clicked();
 
@@ -50,6 +52,9 @@ export component Button inherits Rectangle {
     fs := FocusScope {
         focus-gained(reason) => {
             root.keyboard-focus = !root.pointer-focus && reason != FocusReason.pointer-click;
+            if root.keyboard-focus && root.in-content {
+                Wizard.reveal(root.absolute-position.y, root.height);
+            }
         }
         focus-lost => {
             root.pointer-focus = false;

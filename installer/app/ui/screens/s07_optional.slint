@@ -43,6 +43,7 @@ export component Optional inherits Rectangle {
                         alignment: center;
                         SearchBox {
                             placeholder: @tr("Buscar en todas");
+                            text <=> Wizard.query;
                             edited(text) => {
                                 Wizard.search(text);
                             }
@@ -60,6 +61,7 @@ export component Optional inherits Rectangle {
                     VerticalLayout {
                         alignment: center;
                         Button {
+                            in-content: true;
                             text: @tr("Cambiar");
                             kind: ButtonKind.subtle;
                             size: ButtonSize.small;

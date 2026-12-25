@@ -229,12 +229,20 @@ fn flag() -> Rc<Cell<bool>> {
 }
 
 fn region(size: PhysicalSize, pixels: &[Rgb8Pixel], x: u32, y0: u32, y1: u32) -> Vec<Rgb8Pixel> {
-    (y0..y1)
-        .flat_map(|y| {
-            let row = (y * size.width) as usize;
-            pixels[row + x as usize..row + size.width as usize].to_vec()
-        })
-        .collect()
+    area(size, pixels, x..size.width, y0..y1)
+}
+
+fn area(
+    size: PhysicalSize,
+    pixels: &[Rgb8Pixel],
+    x: std::ops::Range<u32>,
+    y: std::ops::Range<u32>,
+) -> Vec<Rgb8Pixel> {
+    y.flat_map(|y| {
+        let row = (y * size.width) as usize;
+        pixels[row + x.start as usize..row + x.end as usize].to_vec()
+    })
+    .collect()
 }
 
 #[test]
@@ -522,9 +530,15 @@ fn interface_radio_moves_with_arrows_and_unlocks_pieces() {
     assert_eq!(card(section("winrust"), "topbar").state, CardState::Off);
     assert_eq!(
         card(section("winrust"), "topbar").reason,
-        "No se puede con Norbanner."
+        "No se puede con Norbanner: las dos quieren la barra y la tecla Win."
     );
-    assert!(!ids(section("explorer")).contains(&"rust-explorer".to_owned()));
+    let explorer = card(section("explorer"), "rust-explorer");
+    assert_eq!(explorer.state, CardState::Off);
+    assert_eq!(explorer.reason, "Necesita topbar.");
+    assert_eq!(
+        card(section("explorer"), "rust-explorer-app").state,
+        CardState::On
+    );
     assert_eq!(
         card(section("search"), "smooth-search").state,
         CardState::Off
@@ -547,11 +561,16 @@ fn interface_radio_moves_with_arrows_and_unlocks_pieces() {
     assert_eq!(topbar.state, CardState::Forced);
     assert!(topbar.checked);
     assert_eq!(topbar.reason, "Lo necesita WinRust.");
-    assert!(ids(section("explorer")).contains(&"rust-explorer".to_owned()));
+    assert_eq!(
+        card(section("explorer"), "rust-explorer").state,
+        CardState::On
+    );
     h.snapshot("s05-winrust");
 
     h.click(420.0, 200.0);
     assert_eq!(wizard.get_interface_id(), "windows-shell");
+    assert!(card(section("interface"), "windows-shell").checked);
+    assert!(!card(section("interface"), "winrust").checked);
     assert_eq!(card(section("winrust"), "topbar").state, CardState::On);
 
     assert_eq!(wizard.get_scroll(), 0.0);
@@ -560,6 +579,168 @@ fn interface_radio_moves_with_arrows_and_unlocks_pieces() {
     }
     assert!(wizard.get_scroll() < 0.0);
     h.snapshot("s05-tabbed");
+}
+
+#[test]
+fn a_replaced_pick_hides_and_an_off_pick_stays_checked() {
+    let h = harness();
+    let app = h.open_past_splash(quiet());
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_go_to(5);
+    let section = |key: &str| {
+        wizard
+            .get_personal()
+            .iter()
+            .find(|s| s.key == key)
+            .unwrap()
+            .cards
+    };
+
+    wizard.invoke_pick("interface".into(), "winrust".into());
+    wizard.invoke_toggled("rust-explorer".into());
+    assert!(card(section("explorer"), "rust-explorer").checked);
+    wizard.invoke_pick("interface".into(), "norbanner".into());
+    assert!(!ids(section("explorer")).contains(&"rust-explorer".to_owned()));
+    assert!(!ids(section("winrust")).contains(&"rust-explorer".to_owned()));
+    let app_card = card(section("explorer"), "rust-explorer-app");
+    assert_eq!(app_card.state, CardState::Forced);
+    assert!(app_card.checked);
+    assert_eq!(app_card.reason, "Va en lugar de rust-explorer.");
+
+    wizard.invoke_pick("interface".into(), "smooth".into());
+    wizard.invoke_toggled("smooth-search".into());
+    assert!(card(section("search"), "smooth-search").checked);
+    wizard.invoke_pick("interface".into(), "norbanner".into());
+    let search = card(section("search"), "smooth-search");
+    assert_eq!(search.state, CardState::Off);
+    assert!(search.checked);
+    assert_eq!(search.reason, "Solo con Smooth como interfaz.");
+    wizard.invoke_toggled("smooth-search".into());
+    let search = card(section("search"), "smooth-search");
+    assert!(!search.checked);
+    assert_eq!(search.state, CardState::Off);
+    wizard.invoke_toggled("smooth-search".into());
+    assert!(!card(section("search"), "smooth-search").checked);
+}
+
+#[test]
+fn an_empty_interface_shows_windows_and_takes_the_keyboard() {
+    let h = harness();
+    let app = h.open_past_splash(quiet());
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_go_to(5);
+    wizard.invoke_pick("interface".into(), "windows-shell".into());
+    h.render();
+    let interface = || {
+        wizard
+            .get_personal()
+            .iter()
+            .find(|s| s.key == "interface")
+            .unwrap()
+            .cards
+    };
+    let checked: Vec<String> = interface()
+        .iter()
+        .filter(|c| c.checked)
+        .map(|c| c.id.to_string())
+        .collect();
+    assert_eq!(checked, ["windows-shell"]);
+    assert_eq!(wizard.get_interface_id(), "windows-shell");
+    let (size, before) = h.render();
+    let before = region(size, &before, 0, 150, 260);
+    h.key(Key::Tab);
+    h.key(Key::Tab);
+    let (_, ringed) = h.render();
+    assert!(region(size, &ringed, 0, 150, 260) != before);
+    h.key(Key::Space);
+    assert_eq!(wizard.get_interface_id(), "windows-shell");
+    h.key(Key::RightArrow);
+    assert_ne!(wizard.get_interface_id(), "windows-shell");
+    h.key(Key::LeftArrow);
+    assert_eq!(wizard.get_interface_id(), "windows-shell");
+}
+
+#[test]
+fn prompt_radio_switches_and_falls_back_to_none() {
+    let h = harness();
+    let app = h.open_past_splash(quiet());
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_go_to(6);
+    h.render();
+    let prompt = |id: &str| card(wizard.get_prompts(), id);
+    assert_eq!(wizard.get_prompt_id(), "oh-my-posh");
+    assert!(prompt("oh-my-posh").checked);
+    assert!(!prompt("prompt-none").checked);
+
+    wizard.invoke_pick("prompt".into(), "starship".into());
+    assert_eq!(wizard.get_prompt_id(), "starship");
+    assert!(prompt("starship").checked);
+    assert!(!prompt("oh-my-posh").checked);
+
+    wizard.invoke_step("prompt".into(), -1);
+    assert_ne!(wizard.get_prompt_id(), "starship");
+    wizard.invoke_pick("prompt".into(), "prompt-none".into());
+    assert_eq!(wizard.get_prompt_id(), "prompt-none");
+    assert!(prompt("prompt-none").checked);
+    assert_eq!(wizard.get_prompts().iter().filter(|c| c.checked).count(), 1);
+    h.snapshot("s06-no-prompt");
+}
+
+#[test]
+fn drivers_toggle_and_survive_a_rescan() {
+    let h = harness();
+    let app = h.open_past_splash(quiet());
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_go_to(4);
+    h.render();
+    let driver = |id: &str| card(wizard.get_updates(), id);
+    assert_eq!(wizard.get_updates().row_count(), 3);
+    assert!(driver("intel-system").checked);
+
+    wizard.invoke_driver_toggled("intel-system".into());
+    assert!(!driver("intel-system").checked);
+    assert!(driver("nvidia-display").checked);
+    wizard.invoke_rescan();
+    assert_eq!(wizard.get_hardware().row_count(), 2);
+    assert!(!driver("intel-system").checked);
+    wizard.invoke_driver_toggled("intel-system".into());
+    assert!(driver("intel-system").checked);
+
+    let kinds: Vec<String> = wizard
+        .get_hardware()
+        .iter()
+        .map(|hw| hw.kind.to_string())
+        .collect();
+    assert_eq!(kinds, ["gpu", "cpu"]);
+    assert_eq!(
+        card(wizard.get_vendor_apps(), "amd-software").reason,
+        "No hay hardware AMD."
+    );
+}
+
+#[test]
+fn no_card_has_more_chips_than_the_flow_shows() {
+    let h = harness();
+    let app = h.open_past_splash(quiet());
+    let wizard = app.global::<Wizard>();
+    let mut models: Vec<ModelRc<Card>> = vec![
+        wizard.get_vendor_apps(),
+        wizard.get_always(),
+        wizard.get_terminals(),
+        wizard.get_prompts(),
+        wizard.get_fastfetch(),
+        wizard.get_shells(),
+        wizard.get_cli(),
+    ];
+    models.extend(wizard.get_personal().iter().map(|s| s.cards));
+    models.extend(wizard.get_optional().iter().map(|s| s.cards));
+    let most = models
+        .iter()
+        .flat_map(|m| m.iter())
+        .map(|c| c.chips.row_count())
+        .max()
+        .unwrap();
+    assert!(most <= 6, "{most}");
 }
 
 #[test]
@@ -577,6 +758,8 @@ fn search_folds_accents_across_tabs() {
             .collect()
     };
     let all = shown().len();
+    let (size, blank) = h.render();
+    let placeholder = area(size, &blank, 700..960, 95..125);
     let tabs: Vec<i32> = wizard.get_tabs().iter().map(|t| t.picked).collect();
     assert_eq!(tabs, [2, 0, 2]);
     assert_eq!(wizard.get_optional_picked(), 4);
@@ -604,6 +787,16 @@ fn search_folds_accents_across_tabs() {
     h.type_text("zzz");
     assert!(shown().is_empty());
     assert_eq!(wizard.get_matches(), 0);
+
+    h.click(825.0, 652.0);
+    assert_eq!(wizard.get_screen(), 6);
+    h.render();
+    h.click(921.0, 652.0);
+    assert_eq!(wizard.get_screen(), 7);
+    let (size, kept) = h.render();
+    assert!(shown().is_empty());
+    assert_eq!(wizard.get_query(), "zzz");
+    assert!(area(size, &kept, 700..960, 95..125) != placeholder);
 
     wizard.invoke_search("".into());
     assert_eq!(shown().len(), all);
@@ -647,9 +840,9 @@ fn questions_keep_the_default_and_take_an_answer() {
     h.key(Key::LeftArrow);
     assert_eq!(answer("explorer").as_deref(), Some("glint"));
     h.key(Key::Tab);
-    h.key(Key::RightArrow);
+    h.key(Key::LeftArrow);
     assert_eq!(answer("task-manager").as_deref(), Some("rtaskmgr-win32"));
-    h.key(Key::RightArrow);
+    h.key(Key::LeftArrow);
     assert_eq!(answer("task-manager").as_deref(), Some("rtaskmgr-win32"));
     h.snapshot("s08-answered");
 

@@ -35,6 +35,8 @@ export component Personal inherits Rectangle {
                     SectionView {
                         section: section;
                         live: Wizard.personal-live[i];
+                        title: section.key == "winrust" ? @tr("Piezas de WinRust") : section.title;
+                        meta: section.key == "winrust" ? @tr("Opcionales · se quitan todas juntas con «Deshacer»") : section.meta;
                         if section.key == "winrust" && root.other-shell: VerticalLayout {
                             padding-bottom: 8px;
                             InfoBar {

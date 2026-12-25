@@ -98,6 +98,7 @@ export component Checks inherits Rectangle {
                     VerticalLayout {
                         alignment: center;
                         Button {
+                            in-content: true;
                             text: @tr("Volver a comprobar");
                             size: ButtonSize.small;
                             clicked => {

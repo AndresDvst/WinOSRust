@@ -99,6 +99,7 @@ component AppxBlock inherits VerticalLayout {
                 VerticalLayout {
                     alignment: center;
                     Button {
+                        in-content: true;
                         text: Wizard.appx-expanded ? @tr("Ocultar la lista") : @tr("Ver la lista ({})", root.total);
                         kind: ButtonKind.subtle;
                         size: ButtonSize.small;
