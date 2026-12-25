@@ -330,12 +330,15 @@ pub fn check_schema(schema: u32) -> Result<(), StateError> {
     }
 }
 
-fn checked<'p>(state: &State, plan: &'p Plan, event: &Event) -> Result<&'p Step, StateError> {
+fn checked<'p>(plan: &'p Plan, from: Process, event: &Event) -> Result<&'p Step, StateError> {
     let step = plan
         .steps
         .iter()
         .find(|s| s.id == event.step)
         .ok_or_else(|| StateError::UnknownStep(event.step.clone()))?;
+    if step.process != from {
+        return Err(StateError::WrongProcess(event.step.clone()));
+    }
     if let Some(foreign) = event.undo.iter().find(|e| e.step() != event.step) {
         return Err(StateError::WrongStep {
             step: event.step.clone(),
@@ -365,29 +368,17 @@ fn checked<'p>(state: &State, plan: &'p Plan, event: &Event) -> Result<&'p Step,
             });
         }
     }
-    if let StepAction::Uninstall(id) = &step.action {
-        let scoop = state
-            .installed
-            .get(id)
-            .is_some_and(|i| i.source == SourceKind::Scoop);
-        let owner = if scoop {
-            Process::User
-        } else {
-            Process::Worker
-        };
-        if step.process != owner {
-            return Err(StateError::WrongProcess(event.step.clone()));
-        }
-    }
     Ok(step)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn apply_event(
     state: &mut State,
     record: &mut UndoRecord,
     cat: &Catalog,
     plan: &Plan,
     log: &Log,
+    from: Process,
     run: &str,
     event: &Event,
 ) -> Result<(), StateError> {
@@ -395,7 +386,7 @@ pub fn apply_event(
     if !failed && !event.status.succeeded() {
         return Ok(());
     }
-    let step = checked(state, plan, event)?;
+    let step = checked(plan, from, event)?;
     let preexisting = event.status == StepStatus::AlreadyDone;
     for entry in &event.undo {
         if preexisting && matches!(entry, UndoEntry::Winrust { .. }) {

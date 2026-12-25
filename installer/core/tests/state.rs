@@ -247,8 +247,13 @@ fn apply(
     events: &[Event],
 ) -> Result<(), StateError> {
     for (i, e) in events.iter().enumerate() {
+        let from = p
+            .steps
+            .iter()
+            .find(|s| s.id == e.step)
+            .map_or(Process::Worker, |s| s.process);
         let log = Log::from_events(&events[..=i]);
-        apply_event(state, record, cat, p, &log, "r1", e)?;
+        apply_event(state, record, cat, p, &log, from, "r1", e)?;
     }
     Ok(())
 }
@@ -722,57 +727,75 @@ fn events_for_steps_outside_the_plan_are_rejected() {
 }
 
 #[test]
-fn only_the_process_that_owns_the_package_may_uninstall_it() {
+fn events_count_only_from_the_file_of_the_process_that_owns_the_step() {
     let cat = Catalog::embedded();
-    let mut state = State::new(Mode::Installed, "0.1.0", sel(&[]));
-    for (id, source) in [("argus", SourceKind::Winget), ("kopuz", SourceKind::Scoop)] {
-        state.installed.insert(
-            id.into(),
-            Installed {
-                source,
-                run: "r1".into(),
-                preexisting: false,
-            },
+    let p = plan(&cat, &sel(&["argus"]));
+    let mut state = State::new(Mode::Installed, "0.1.0", sel(&["argus"]));
+    state.installed.insert(
+        "argus".into(),
+        Installed {
+            source: SourceKind::Winget,
+            run: "r1".into(),
+            preexisting: false,
+        },
+    );
+    let mut uninstall = p.clone();
+    uninstall
+        .steps
+        .push(uninstall_step("argus", Process::Worker));
+    let mut record = UndoRecord::new();
+    for (plan, step) in [(&p, "install:argus"), (&uninstall, "uninstall:argus")] {
+        let e = ev(step, StepStatus::Ok, vec![]);
+        assert_eq!(
+            apply_event(
+                &mut state,
+                &mut record,
+                &cat,
+                plan,
+                &Log::default(),
+                Process::User,
+                "r1",
+                &e
+            ),
+            Err(StateError::WrongProcess(step.into()))
         );
     }
-    let uninstall = |id: &str, process: Process| Step {
+    assert!(state.installed.contains_key("argus"));
+    assert!(record.entries().is_empty());
+}
+
+fn uninstall_step(id: &str, process: Process) -> Step {
+    Step {
         id: format!("uninstall:{id}"),
         phase: 6,
         process,
         action: StepAction::Uninstall(id.into()),
         deps: vec![],
-    };
-    let mut record = UndoRecord::new();
-    for (id, process) in [("argus", Process::User), ("kopuz", Process::Worker)] {
-        let p = Plan {
-            steps: vec![uninstall(id, process)],
-            ..Plan::default()
-        };
-        let step = format!("uninstall:{id}");
-        assert_eq!(
-            apply(
-                &mut state,
-                &mut record,
-                &cat,
-                &p,
-                &[ev(&step, StepStatus::Ok, vec![])]
-            ),
-            Err(StateError::WrongProcess(step.clone()))
-        );
-        assert!(state.installed.contains_key(id));
     }
+}
+
+#[test]
+fn replaying_a_scoop_uninstall_is_harmless() {
+    let cat = Catalog::embedded();
+    let mut state = State::new(Mode::Installed, "0.1.0", sel(&[]));
+    state.installed.insert(
+        "kopuz".into(),
+        Installed {
+            source: SourceKind::Scoop,
+            run: "r1".into(),
+            preexisting: false,
+        },
+    );
     let p = Plan {
-        steps: vec![
-            uninstall("argus", Process::Worker),
-            uninstall("kopuz", Process::User),
-        ],
+        steps: vec![uninstall_step("kopuz", Process::User)],
         ..Plan::default()
     };
-    let events = [
-        ev("uninstall:argus", StepStatus::Ok, vec![]),
-        ev("uninstall:kopuz", StepStatus::Ok, vec![]),
-    ];
-    apply(&mut state, &mut record, &cat, &p, &events).expect("uninstalls");
+    let mut record = UndoRecord::new();
+    let e = ev("uninstall:kopuz", StepStatus::Ok, vec![]);
+    apply(&mut state, &mut record, &cat, &p, std::slice::from_ref(&e)).expect("uninstall");
+    let after = state.clone();
+    apply(&mut state, &mut record, &cat, &p, &[e]).expect("replay");
+    assert_eq!(state, after);
     assert!(state.installed.is_empty());
 }
 

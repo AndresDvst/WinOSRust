@@ -64,7 +64,17 @@ fn applied_with(cat: &Catalog, s: &Selection, statuses: &[(&str, StepStatus)]) -
         events.push(event(&step.id, status, undo));
         let log = Log::from_events(&events);
         let last = events.last().expect("event");
-        apply_event(&mut state, &mut record, cat, &plan, &log, "r1", last).expect("event");
+        apply_event(
+            &mut state,
+            &mut record,
+            cat,
+            &plan,
+            &log,
+            step.process,
+            "r1",
+            last,
+        )
+        .expect("event");
     }
     state
 }
@@ -323,6 +333,7 @@ fn a_dropped_association_ends_with_a_summary_that_forgets_it() {
         &cat,
         &c.plan,
         &Log::default(),
+        Process::User,
         "r2",
         &summary,
     )
