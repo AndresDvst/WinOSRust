@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use winosrust_core::catalog::{Action, Catalog, Hive, RegType, WinrustComponent};
-use winosrust_core::plan::Plan;
-use winosrust_core::rules::{Env, Resolution, Selection, resolve};
+use winosrust_core::diff::{Diff, diff};
+use winosrust_core::plan::{Plan, Process, Step, StepAction};
+use winosrust_core::rules::{Env, Resolution, Selection, TweakLevel, resolve};
 use winosrust_core::run::{Event, Log, StepStatus};
 use winosrust_core::state::{
     Installed, Mode, Pending, SCHEMA, SourceKind, State, StateError, UndoEntry, UndoRecord,
@@ -292,6 +293,8 @@ fn successful_steps_update_the_state_and_the_record() {
     let cat = Catalog::embedded();
     let mut s = sel(&["argus", "rtaskmgr-win32", "paperbat", "kopuz"]);
     s.answers = BTreeMap::from([("task-manager".to_string(), "rtaskmgr-win32".to_string())]);
+    s.tweak_level = Some(TweakLevel::Medio);
+    s.appx_remove = BTreeSet::from(["Microsoft.BingNews".to_string()]);
     let p = plan(&cat, &s);
     let mut state = State::new(Mode::Once, "0.1.0", s.clone());
     let mut record = UndoRecord::new();
@@ -342,6 +345,7 @@ fn successful_steps_update_the_state_and_the_record() {
         BTreeSet::from(["rtaskmgr-win32".to_string()])
     );
     assert_eq!(state.tweaks, vec!["WPFTweaksTele".to_string()]);
+    assert_eq!(state.applied.tweak_level, Some(TweakLevel::Medio));
     assert_eq!(
         state.appx_removed,
         BTreeSet::from(["Microsoft.BingNews".to_string()])
@@ -404,7 +408,9 @@ fn an_app_already_recorded_keeps_its_entry_when_found_again() {
 #[test]
 fn a_summary_before_the_reboot_keeps_it_pending_and_temp_exe_stays() {
     let cat = Catalog::embedded();
-    let p = plan(&cat, &sel(&["argus"]));
+    let mut s = sel(&["argus"]);
+    s.drivers = vec!["wu-1".into()];
+    let p = plan(&cat, &s);
     let mut state = State::new(Mode::Once, "0.1.0", sel(&["argus"]));
     state.pending = Some(Pending {
         run: "r0".into(),
@@ -465,7 +471,9 @@ fn a_failed_claim_does_not_make_an_owner() {
 #[test]
 fn a_replayed_event_adds_its_undo_entries_once() {
     let cat = Catalog::embedded();
-    let p = plan(&cat, &sel(&[]));
+    let mut s = sel(&[]);
+    s.tweak_level = Some(TweakLevel::Medio);
+    let p = plan(&cat, &s);
     let mut state = State::new(Mode::Installed, "0.1.0", sel(&[]));
     let mut record = UndoRecord::new();
     let e = ev("tweaks", StepStatus::Ok, vec![tweaks_entry()]);
@@ -488,11 +496,14 @@ fn uninstalling_forgets_the_app_its_keys_and_its_files() {
         .collect();
     apply(&mut state, &mut record, &cat, &p, &events).expect("events");
     assert_eq!(state.owners["ctrl-shift-esc"], "argus");
+    let Ok(Diff::Changes(c)) = diff(&state, &sel(&["paperbat"]), &cat, &Env::default()) else {
+        panic!("changes");
+    };
     apply(
         &mut state,
         &mut record,
         &cat,
-        &p,
+        &c.plan,
         &[ev("uninstall:argus", StepStatus::Ok, vec![])],
     )
     .expect("uninstall");
@@ -532,6 +543,283 @@ fn undo_entries_must_belong_to_their_step() {
     );
     assert!(record.entries().is_empty());
     assert!(state.installed.is_empty());
+}
+
+fn hkcu(step: &str, owner: &str) -> UndoEntry {
+    UndoEntry::Registry {
+        run: "r1".into(),
+        step: step.into(),
+        hive: Hive::Hkcu,
+        key: r"Software\Zed".into(),
+        name: "x".into(),
+        value_type: RegType::Dword,
+        before: None,
+        after: Some("1".into()),
+        owner: owner.into(),
+        target: None,
+    }
+}
+
+fn file(step: &str, path: &str) -> UndoEntry {
+    UndoEntry::File {
+        run: "r1".into(),
+        step: step.into(),
+        path: path.into(),
+        before: None,
+        owner: "zed".into(),
+        target: None,
+    }
+}
+
+#[test]
+fn events_from_user_steps_may_only_touch_the_user_hive() {
+    let cat = Catalog::embedded();
+    let s = sel(&["zed", "argus"]);
+    let p = plan(&cat, &s);
+    let process = |id: &str| p.steps.iter().find(|st| st.id == id).expect(id).process;
+    assert_eq!(process("post:zed"), Process::User);
+    assert_eq!(process("summary"), Process::User);
+    let settings = r"%APPDATA%\Zed\settings.json";
+    let mut hklm = registry("summary", "argus");
+    if let UndoEntry::Registry { key, name, .. } = &mut hklm {
+        *key = r"SYSTEM\CurrentControlSet\Services\X".into();
+        *name = "ImagePath".into();
+    }
+    let forged = [
+        (ev("summary", StepStatus::Failed, vec![hklm]), "registry"),
+        (
+            ev(
+                "post:zed",
+                StepStatus::Ok,
+                vec![registry("post:zed", "zed")],
+            ),
+            "registry",
+        ),
+        (
+            ev(
+                "post:zed",
+                StepStatus::Ok,
+                vec![file("post:zed", r"C:\Windows\win.ini")],
+            ),
+            "file",
+        ),
+        (
+            ev(
+                "summary",
+                StepStatus::Ok,
+                vec![UndoEntry::Tweaks {
+                    run: "r1".into(),
+                    step: "summary".into(),
+                    ids: vec!["WPFTweaksTele".into()],
+                    winutil: "26.12.13".into(),
+                    undoable: true,
+                }],
+            ),
+            "tweaks",
+        ),
+        (
+            ev(
+                "summary",
+                StepStatus::Ok,
+                vec![UndoEntry::Appx {
+                    run: "r1".into(),
+                    step: "summary".into(),
+                    names: vec!["Microsoft.BingNews".into()],
+                    undoable: false,
+                }],
+            ),
+            "appx",
+        ),
+        (
+            ev(
+                "summary",
+                StepStatus::Ok,
+                vec![UndoEntry::Winrust {
+                    run: "r1".into(),
+                    step: "summary".into(),
+                    component: WinrustComponent::Topbar,
+                }],
+            ),
+            "winrust",
+        ),
+        (
+            ev(
+                "summary",
+                StepStatus::Ok,
+                vec![UndoEntry::Assoc {
+                    run: "r1".into(),
+                    step: "summary".into(),
+                    before: "a.xml".into(),
+                }],
+            ),
+            "assoc",
+        ),
+    ];
+    for (event, kind) in forged {
+        let mut state = State::new(Mode::Installed, "0.1.0", s.clone());
+        let mut record = UndoRecord::new();
+        assert_eq!(
+            apply(
+                &mut state,
+                &mut record,
+                &cat,
+                &p,
+                std::slice::from_ref(&event)
+            ),
+            Err(StateError::Forbidden {
+                step: event.step.clone(),
+                entry: kind.into()
+            }),
+            "{event:?}"
+        );
+        assert!(record.entries().is_empty());
+        assert_eq!(state.owners, BTreeMap::new());
+    }
+    let mut state = State::new(Mode::Installed, "0.1.0", s.clone());
+    let mut record = UndoRecord::new();
+    let allowed = ev(
+        "post:zed",
+        StepStatus::Ok,
+        vec![hkcu("post:zed", "zed"), file("post:zed", settings)],
+    );
+    apply(&mut state, &mut record, &cat, &p, &[allowed]).expect("user hive and catalogue file");
+    assert_eq!(record.entries().len(), 2);
+    let tweaks = ev(
+        "install:argus",
+        StepStatus::Ok,
+        vec![registry("install:argus", "argus")],
+    );
+    apply(&mut state, &mut record, &cat, &p, &[tweaks]).expect("worker step");
+}
+
+#[test]
+fn events_for_steps_outside_the_plan_are_rejected() {
+    let cat = Catalog::embedded();
+    let p = plan(&cat, &sel(&["argus"]));
+    let mut state = State::new(Mode::Installed, "0.1.0", sel(&["argus"]));
+    let mut record = UndoRecord::new();
+    for step in ["tweaks", "install:glint", "uninstall:argus"] {
+        assert_eq!(
+            apply(
+                &mut state,
+                &mut record,
+                &cat,
+                &p,
+                &[ev(step, StepStatus::Ok, vec![])]
+            ),
+            Err(StateError::UnknownStep(step.into()))
+        );
+    }
+    apply(
+        &mut state,
+        &mut record,
+        &cat,
+        &p,
+        &[ev("install:argus", StepStatus::Ok, vec![])],
+    )
+    .expect("argus");
+    assert!(state.installed.contains_key("argus"));
+}
+
+#[test]
+fn only_the_process_that_owns_the_package_may_uninstall_it() {
+    let cat = Catalog::embedded();
+    let mut state = State::new(Mode::Installed, "0.1.0", sel(&[]));
+    for (id, source) in [("argus", SourceKind::Winget), ("kopuz", SourceKind::Scoop)] {
+        state.installed.insert(
+            id.into(),
+            Installed {
+                source,
+                run: "r1".into(),
+                preexisting: false,
+            },
+        );
+    }
+    let uninstall = |id: &str, process: Process| Step {
+        id: format!("uninstall:{id}"),
+        phase: 6,
+        process,
+        action: StepAction::Uninstall(id.into()),
+        deps: vec![],
+    };
+    let mut record = UndoRecord::new();
+    for (id, process) in [("argus", Process::User), ("kopuz", Process::Worker)] {
+        let p = Plan {
+            steps: vec![uninstall(id, process)],
+            ..Plan::default()
+        };
+        let step = format!("uninstall:{id}");
+        assert_eq!(
+            apply(
+                &mut state,
+                &mut record,
+                &cat,
+                &p,
+                &[ev(&step, StepStatus::Ok, vec![])]
+            ),
+            Err(StateError::WrongProcess(step.clone()))
+        );
+        assert!(state.installed.contains_key(id));
+    }
+    let p = Plan {
+        steps: vec![
+            uninstall("argus", Process::Worker),
+            uninstall("kopuz", Process::User),
+        ],
+        ..Plan::default()
+    };
+    let events = [
+        ev("uninstall:argus", StepStatus::Ok, vec![]),
+        ev("uninstall:kopuz", StepStatus::Ok, vec![]),
+    ];
+    apply(&mut state, &mut record, &cat, &p, &events).expect("uninstalls");
+    assert!(state.installed.is_empty());
+}
+
+#[test]
+fn a_piece_that_was_already_there_is_never_undone() {
+    let cat = Catalog::embedded();
+    let s = sel(&["rtaskmgr-win32"]);
+    let p = plan(&cat, &s);
+    let mut state = State::new(Mode::Installed, "0.1.0", s.clone());
+    let mut record = UndoRecord::new();
+    let e = ev(
+        "winrust:rtaskmgr-win32",
+        StepStatus::AlreadyDone,
+        vec![winrust(WinrustComponent::RtaskmgrWin32)],
+    );
+    apply(&mut state, &mut record, &cat, &p, &[e]).expect("event");
+    assert!(record.entries().is_empty());
+    assert!(state.installed["rtaskmgr-win32"].preexisting);
+}
+
+#[test]
+fn applied_levels_and_drivers_need_their_step_to_succeed() {
+    let cat = Catalog::embedded();
+    let mut s = sel(&[]);
+    s.tweak_level = Some(TweakLevel::Medio);
+    s.drivers = vec!["wu-1".into(), "wu-2".into()];
+    let p = plan(&cat, &s);
+    let mut state = State::new(Mode::Installed, "0.1.0", s.clone());
+    let mut record = UndoRecord::new();
+    let events = [
+        ev("tweaks", StepStatus::Failed, vec![tweaks_entry()]),
+        ev("drivers", StepStatus::Failed, vec![]),
+    ];
+    apply(&mut state, &mut record, &cat, &p, &events).expect("failed");
+    assert_eq!(state.applied.tweak_level, None);
+    assert!(state.applied.drivers.is_empty());
+    assert_eq!(state.tweaks, vec!["WPFTweaksTele".to_string()]);
+    let events = [
+        ev("tweaks", StepStatus::Ok, vec![tweaks_entry()]),
+        ev("drivers", StepStatus::RebootNeeded, vec![]),
+    ];
+    apply(&mut state, &mut record, &cat, &p, &events).expect("ok");
+    assert_eq!(state.applied.tweak_level, Some(TweakLevel::Medio));
+    assert_eq!(
+        state.applied.drivers,
+        BTreeSet::from(["wu-1".to_string(), "wu-2".to_string()])
+    );
 }
 
 #[test]

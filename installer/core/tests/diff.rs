@@ -33,7 +33,7 @@ fn event(step: &str, status: StepStatus, undo: Vec<UndoEntry>) -> Event {
     }
 }
 
-fn applied_with(cat: &Catalog, s: &Selection, already: &[&str]) -> State {
+fn applied_with(cat: &Catalog, s: &Selection, statuses: &[(&str, StepStatus)]) -> State {
     let Ok(Resolution::Plan(plan)) = resolve(cat, s, &Env::default()) else {
         panic!("no plan for {s:?}");
     };
@@ -41,11 +41,10 @@ fn applied_with(cat: &Catalog, s: &Selection, already: &[&str]) -> State {
     let mut record = UndoRecord::new();
     let mut events = Vec::new();
     for step in &plan.steps {
-        let status = if step.item().is_some_and(|i| already.contains(&i)) {
-            StepStatus::AlreadyDone
-        } else {
-            StepStatus::Ok
-        };
+        let status = statuses
+            .iter()
+            .find(|(id, _)| *id == step.id)
+            .map_or(StepStatus::Ok, |(_, status)| *status);
         let undo = match step.id.as_str() {
             "tweaks" => vec![UndoEntry::Tweaks {
                 run: "r1".into(),
@@ -184,7 +183,7 @@ fn an_old_owner_without_release_actions_gets_a_note() {
 fn new_apps_install_and_unpicked_clean_ones_uninstall() {
     let cat = Catalog::embedded();
     let before = sel(&["glint", "argus", "kopuz", "paperbat"], &[]);
-    let mut state = applied_with(&cat, &before, &["argus"]);
+    let mut state = applied_with(&cat, &before, &[("install:argus", StepStatus::AlreadyDone)]);
     state.appx_removed = BTreeSet::from(["Microsoft.BingNews".to_string()]);
     let after = sel(&["rustyfiles"], &[]);
     let c = changes(&cat, &state, &after);
@@ -275,12 +274,12 @@ fn tweak_levels_record_the_change_and_only_apply_upwards() {
 }
 
 #[test]
-fn a_level_that_never_applied_counts_as_nothing() {
+fn a_partial_tweaks_step_is_offered_again() {
     let cat = Catalog::embedded();
     let mut medio = sel(&[], &[]);
     medio.tweak_level = Some(TweakLevel::Medio);
-    let mut state = applied(&cat, &medio);
-    state.tweaks.clear();
+    let state = applied_with(&cat, &medio, &[("tweaks", StepStatus::Failed)]);
+    assert!(!state.tweaks.is_empty());
     let again = changes(&cat, &state, &medio);
     assert_eq!(
         again.tweaks,
@@ -389,6 +388,36 @@ fn a_new_app_triggers_the_post_of_one_already_there() {
         "{:?}",
         c.plan.manual
     );
+}
+
+#[test]
+fn a_machine_wide_post_is_triggered_too() {
+    let mut cat = Catalog::embedded();
+    let frame = cat
+        .apps
+        .iter_mut()
+        .find(|a| a.id == "frame-rust")
+        .expect("frame-rust");
+    for action in frame.post_when.iter_mut().flat_map(|w| &mut w.actions) {
+        if let Action::Registry { hive, .. } = action {
+            *hive = Hive::Hklm;
+        }
+    }
+    let before = sel(&["frame-rust", "topbar"], &[]);
+    let after = sel(&["frame-rust", "topbar", "rust-explorer"], &[]);
+    let c = changes(&cat, &applied(&cat, &before), &after);
+    let ids = step_ids(&c);
+    assert!(ids.contains(&"post-hklm:frame-rust"), "{ids:?}");
+}
+
+#[test]
+fn a_failed_drivers_step_is_offered_again() {
+    let cat = Catalog::embedded();
+    let mut s = sel(&[], &[]);
+    s.drivers = vec!["wu-1".into()];
+    let state = applied_with(&cat, &s, &[("drivers", StepStatus::Failed)]);
+    let c = changes(&cat, &state, &s);
+    assert_eq!(step_ids(&c), ["restore", "drivers", "summary"]);
 }
 
 #[test]

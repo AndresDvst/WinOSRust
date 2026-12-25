@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "mode": "once",
+  "catalog_version": "0.3.0",
+  "selection": {
+    "picked": ["argus", "glint"],
+    "tweak_level": "medio",
+    "drivers": ["wu-1"]
+  },
+  "installed": {
+    "argus": { "source": "winget", "run": "r1", "preexisting": true },
+    "glint": { "source": "msstore", "run": "r1", "preexisting": false }
+  },
+  "applied": { "tweak_level": "basico", "drivers": ["wu-1"] },
+  "pending": null
+}

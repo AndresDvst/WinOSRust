@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use winosrust_core::atomic::write_atomic;
 use winosrust_core::catalog::{Catalog, Hive, WinrustComponent};
 use winosrust_core::rules::{Env, Prompt, Resolution, Selection, TweakLevel, resolve};
-use winosrust_core::run::{Event, Log, LogError, StepStatus};
+use winosrust_core::run::{Event, Log, LogError, StepStatus, append_line};
 use winosrust_core::state::{
     Installed, Mode, SourceKind, State, StateError, UndoEntry, UndoRecord, undo_plan,
 };
@@ -12,6 +12,8 @@ use winosrust_core::state::{
 const STATE_V1: &str = include_str!("fixtures/state-v1.json");
 const RECORD_V1: &str = include_str!("fixtures/record-v1.json");
 const SELECTION_V1: &str = include_str!("fixtures/selection-v1.json");
+const STATE_V1_FIELDS: &str = include_str!("fixtures/state-v1-fields.json");
+const RECORD_V1_FIELDS: &str = include_str!("fixtures/record-v1-fields.json");
 
 #[test]
 fn schema_one_state_still_loads() {
@@ -175,10 +177,10 @@ fn events_are_one_json_object_per_line() {
         "{line:?}"
     );
     let text = format!("{line}{}", b.to_line().expect("line"));
-    assert_eq!(Log::parse(&text), Ok(vec![a, b]));
-    let log = Log::from_lines(&text).expect("log");
+    assert_eq!(Log::parse(text.as_bytes()), Ok(vec![a, b]));
+    let log = Log::from_lines(text.as_bytes()).expect("log");
     assert_eq!(log.status("winrust:topbar"), Some(StepStatus::Ok));
-    assert_eq!(Log::from_lines(""), Ok(Log::default()));
+    assert_eq!(Log::from_lines(b""), Ok(Log::default()));
 }
 
 #[test]
@@ -186,13 +188,13 @@ fn a_truncated_last_line_is_skipped() {
     let ok = event("restore", StepStatus::Ok).to_line().expect("line");
     let cut = &event("drivers", StepStatus::Ok).to_line().expect("line")[..20];
     let text = format!("{ok}{cut}");
-    let log = Log::from_lines(&text).expect("log");
+    let log = Log::from_lines(text.as_bytes()).expect("log");
     assert_eq!(log.status("restore"), Some(StepStatus::Ok));
     assert_eq!(log.status("drivers"), None);
     let whole = event("drivers", StepStatus::Ok).to_line().expect("line");
     let unterminated = format!("{ok}{}", whole.trim_end());
     assert_eq!(
-        Log::from_lines(&unterminated)
+        Log::from_lines(unterminated.as_bytes())
             .expect("log")
             .status("drivers"),
         Some(StepStatus::Ok)
@@ -204,17 +206,17 @@ fn a_bad_line_in_the_middle_is_an_error() {
     let ok = event("restore", StepStatus::Ok).to_line().expect("line");
     let text = format!("{ok}{{\"broken\"\n{ok}");
     assert!(matches!(
-        Log::from_lines(&text),
+        Log::from_lines(text.as_bytes()),
         Err(LogError { line: 2, .. })
     ));
     let terminated = format!("{ok}{{\"broken\"\n");
     assert!(matches!(
-        Log::from_lines(&terminated),
+        Log::from_lines(terminated.as_bytes()),
         Err(LogError { line: 2, .. })
     ));
     let unknown = format!("{ok}{}\n", ok.trim_end().replacen('{', "{\"extra\":1,", 1));
     assert!(matches!(
-        Log::from_lines(&unknown),
+        Log::from_lines(unknown.as_bytes()),
         Err(LogError { line: 2, .. })
     ));
     let err: Box<dyn std::error::Error> = Box::new(LogError {
@@ -222,6 +224,68 @@ fn a_bad_line_in_the_middle_is_an_error() {
         message: "eof".into(),
     });
     assert_eq!(err.to_string(), "event line 2: eof");
+}
+
+#[test]
+fn a_line_cut_inside_a_character_counts_as_truncated() {
+    let ok = event("restore", StepStatus::Ok).to_line().expect("line");
+    let whole = event("drivers", StepStatus::Ok).to_line().expect("line");
+    let cut = whole.find('í').expect("accent") + 1;
+    let mut bytes = ok.clone().into_bytes();
+    bytes.extend_from_slice(&whole.as_bytes()[..cut]);
+    assert!(std::str::from_utf8(&bytes).is_err());
+    let log = Log::from_lines(&bytes).expect("log");
+    assert_eq!(log.status("restore"), Some(StepStatus::Ok));
+    assert_eq!(log.status("drivers"), None);
+    let mut middle = whole.as_bytes()[..cut].to_vec();
+    middle.extend_from_slice(b"\n");
+    middle.extend_from_slice(ok.as_bytes());
+    assert!(matches!(
+        Log::from_lines(&middle),
+        Err(LogError { line: 1, .. })
+    ));
+}
+
+#[test]
+fn appending_after_a_power_cut_drops_the_partial_line() {
+    let dir = scratch("append");
+    let path = dir.join("worker.log");
+    let first = event("restore", StepStatus::Ok);
+    let second = event("drivers", StepStatus::Ok);
+    append_line(&path, &first).expect("first");
+    let line = first.to_line().expect("line");
+    let mut bytes = fs::read(&path).expect("read");
+    assert_eq!(bytes, line.as_bytes());
+    bytes.extend_from_slice(&second.to_line().expect("line").as_bytes()[..30]);
+    fs::write(&path, &bytes).expect("cut");
+    append_line(&path, &second).expect("second");
+    let events = Log::parse(&fs::read(&path).expect("read")).expect("events");
+    assert_eq!(events, vec![first.clone(), second.clone()]);
+    fs::write(&path, line.trim_end()).expect("unterminated");
+    append_line(&path, &second).expect("after unterminated");
+    let events = Log::parse(&fs::read(&path).expect("read")).expect("events");
+    assert_eq!(events, vec![first, second]);
+}
+
+#[test]
+fn schema_one_files_with_the_newer_fields_load() {
+    let state = State::from_bytes(STATE_V1_FIELDS.as_bytes()).expect("state");
+    assert!(state.installed["argus"].preexisting);
+    assert!(!state.installed["glint"].preexisting);
+    assert_eq!(state.applied.tweak_level, Some(TweakLevel::Basico));
+    assert_eq!(state.applied.drivers.len(), 1);
+    let bytes = state.to_bytes().expect("bytes");
+    assert_eq!(State::from_bytes(&bytes), Ok(state));
+    let record = UndoRecord::from_bytes(RECORD_V1_FIELDS.as_bytes()).expect("record");
+    assert!(matches!(
+        &record.entries()[1],
+        UndoEntry::Registry { owner, target: Some(t), .. } if owner == "frame-rust" && t == "rust-explorer"
+    ));
+    let undo = undo_plan(&record);
+    let steps: Vec<&str> = undo.steps.iter().map(UndoEntry::step).collect();
+    assert_eq!(steps, ["post:frame-rust", "winrust:rust-explorer"]);
+    let bytes = record.to_bytes().expect("bytes");
+    assert_eq!(UndoRecord::from_bytes(&bytes), Ok(record));
 }
 
 fn scratch(name: &str) -> PathBuf {

@@ -151,11 +151,7 @@ pub fn diff(
         .collect();
     let owners = owner_changes(&state.owners, &hotkeys);
     let assoc = owner_changes(&state.assoc, &full.assoc.iter().cloned().collect());
-    let old_level = if state.tweaks.is_empty() {
-        None
-    } else {
-        state.selection.tweak_level
-    };
+    let old_level = state.applied.tweak_level;
     let tweaks = (old_level != sel.tweak_level).then_some(TweakChange {
         from: old_level,
         to: sel.tweak_level,
@@ -168,7 +164,7 @@ pub fn diff(
     let new_drivers: Vec<String> = sel
         .drivers
         .iter()
-        .filter(|d| !state.selection.drivers.contains(d))
+        .filter(|d| !state.applied.drivers.contains(*d))
         .cloned()
         .collect();
 
@@ -187,7 +183,7 @@ pub fn diff(
             StepAction::Config { item, .. } => match kind_of {
                 "claim" | "claim-hklm" => claims.contains(item.as_str()),
                 "release" | "release-hklm" => losers.contains(item.as_str()),
-                "post" => install.contains(item) || triggered.contains(item),
+                "post" | "post-hklm" => install.contains(item) || triggered.contains(item),
                 _ => install.contains(item),
             },
             StepAction::Assoc(_) => !assoc.is_empty(),

@@ -1,5 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::fs::OpenOptions;
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -83,15 +86,15 @@ impl Event {
 }
 
 impl Log {
-    pub fn parse(text: &str) -> Result<Vec<Event>, LogError> {
-        let complete = text.ends_with('\n');
-        let lines: Vec<&str> = text.lines().collect();
+    pub fn parse(bytes: &[u8]) -> Result<Vec<Event>, LogError> {
+        let complete = bytes.ends_with(b"\n");
+        let lines: Vec<&[u8]> = bytes.split(|b| *b == b'\n').collect();
         let mut events = Vec::with_capacity(lines.len());
         for (i, line) in lines.iter().enumerate() {
-            if line.trim().is_empty() {
+            if line.trim_ascii().is_empty() {
                 continue;
             }
-            match serde_json::from_str::<Event>(line) {
+            match serde_json::from_slice::<Event>(line) {
                 Ok(event) => events.push(event),
                 Err(_) if !complete && i + 1 == lines.len() => {}
                 Err(err) => {
@@ -105,15 +108,21 @@ impl Log {
         Ok(events)
     }
 
-    pub fn from_lines(text: &str) -> Result<Log, LogError> {
-        Log::parse(text).map(|events| Log::from_events(&events))
+    pub fn from_lines(bytes: &[u8]) -> Result<Log, LogError> {
+        Log::parse(bytes).map(|events| Log::from_events(&events))
+    }
+
+    pub fn from_files(plan: &Plan, user: &[Event], worker: &[Event]) -> Log {
+        Log::from_events(owned(plan, Process::User, user).chain(owned(
+            plan,
+            Process::Worker,
+            worker,
+        )))
     }
 
     pub fn from_events<'e, I: IntoIterator<Item = &'e Event>>(events: I) -> Log {
-        let mut ordered: Vec<&Event> = events.into_iter().collect();
-        ordered.sort_by_key(|e| e.t);
         let mut last = BTreeMap::new();
-        for e in ordered {
+        for e in events {
             if e.status == StepStatus::Retry {
                 last.remove(&e.step);
             } else {
@@ -142,36 +151,39 @@ impl Log {
         (done, plan.steps.len())
     }
 
-    pub fn retry(&mut self, plan: &Plan, items: &[ItemId], boot: &str, t: u64) -> Vec<Event> {
+    pub fn retry(
+        &mut self,
+        plan: &Plan,
+        items: &[ItemId],
+        me: Process,
+        boot: &str,
+        t: u64,
+    ) -> Vec<Event> {
         let by_id: BTreeMap<&str, &Step> = plan.steps.iter().map(|s| (s.id.as_str(), s)).collect();
-        let bad = |id: &str| {
-            matches!(
-                self.status(id),
-                Some(StepStatus::Failed | StepStatus::Skipped)
-            )
-        };
+        let mut held: BTreeSet<&str> = BTreeSet::new();
         let mut stack: Vec<&Step> = plan
             .steps
             .iter()
-            .filter(|s| bad(&s.id) && s.item().is_none_or(|i| items.iter().any(|x| x == i)))
-            .collect();
-        let mut clear: BTreeSet<&str> = plan
-            .steps
-            .iter()
-            .filter(|s| s.phase == 9 || self.status(&s.id) == Some(StepStatus::Skipped))
-            .map(|s| s.id.as_str())
+            .filter(|s| s.item().is_some_and(|i| items.iter().any(|x| x == i)))
             .collect();
         while let Some(s) = stack.pop() {
-            if clear.insert(&s.id) || s.phase != 9 {
-                stack.extend(
-                    s.deps
-                        .iter()
-                        .filter(|d| bad(d) && !clear.contains(d.as_str()))
-                        .filter_map(|d| by_id.get(d.as_str()).copied()),
-                );
+            if held.insert(&s.id) {
+                stack.extend(s.deps.iter().filter_map(|d| by_id.get(d.as_str()).copied()));
             }
         }
-        let clear: BTreeSet<String> = clear.into_iter().map(str::to_owned).collect();
+        let clear: Vec<String> = plan
+            .steps
+            .iter()
+            .filter(|s| s.process == me)
+            .filter(|s| match self.status(&s.id) {
+                None => false,
+                Some(_) if s.phase == 9 => true,
+                Some(StepStatus::Skipped) => true,
+                Some(StepStatus::Failed) => s.item().is_none() || held.contains(s.id.as_str()),
+                Some(_) => false,
+            })
+            .map(|s| s.id.clone())
+            .collect();
         let mut events = Vec::new();
         for s in &plan.steps {
             if clear.contains(&s.id) && self.last.remove(&s.id).is_some() {
@@ -195,6 +207,37 @@ impl Log {
             .values()
             .any(|(status, boot)| *status == StepStatus::RebootNeeded && boot == boot_id)
     }
+}
+
+pub fn owned<'e>(
+    plan: &'e Plan,
+    me: Process,
+    events: &'e [Event],
+) -> impl Iterator<Item = &'e Event> + 'e {
+    events
+        .iter()
+        .filter(move |e| plan.steps.iter().any(|s| s.id == e.step && s.process == me))
+}
+
+pub fn append_line(path: &Path, event: &Event) -> io::Result<()> {
+    let mut line = event.to_line().map_err(io::Error::other)?;
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    let mut old = Vec::new();
+    file.read_to_end(&mut old)?;
+    let mut keep = old.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+    if keep < old.len() && serde_json::from_slice::<Event>(&old[keep..]).is_ok() {
+        keep = old.len();
+        line.insert(0, '\n');
+    }
+    file.set_len(keep as u64)?;
+    file.seek(SeekFrom::Start(keep as u64))?;
+    file.write_all(line.as_bytes())?;
+    file.sync_all()
 }
 
 pub fn next_action(plan: &Plan, log: &Log, me: Process, boot_id: &str) -> Next {

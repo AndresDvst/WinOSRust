@@ -130,12 +130,13 @@ fn powershell_runs_a_file_with_the_absolute_path() {
 
 #[test]
 fn plugin_launcher_installs_pieces_and_never_debloats() {
-    let launcher = r"C:\ProgramData\WinOSRust\work\plugin-launcher.exe";
+    let path = r"C:\ProgramData\WinOSRust\work\plugin-launcher.exe";
+    let launcher = &WinPath::new(path).expect("launcher");
     let pieces = [WinrustComponent::Topbar, WinrustComponent::RtaskmgrWin32];
     assert_eq!(
         plugin_launcher(launcher, &pieces, true).expect("pieces"),
         Cmd {
-            program: launcher.into(),
+            program: path.into(),
             args: strings(&["install", "topbar", "rtaskmgr-win32", "--dry-run", "--json"]),
         }
     );
@@ -183,11 +184,19 @@ fn component_ids_match_the_catalogue_spelling() {
 #[test]
 fn plugin_launcher_needs_at_least_one_piece() {
     assert_eq!(
-        plugin_launcher(r"C:\x\plugin-launcher.exe", &[], false),
+        plugin_launcher(
+            &WinPath::new(r"C:\x\plugin-launcher.exe").expect("path"),
+            &[],
+            false
+        ),
         None
     );
     assert_eq!(
-        plugin_launcher(r"C:\x\plugin-launcher.exe", &[], true),
+        plugin_launcher(
+            &WinPath::new(r"C:\x\plugin-launcher.exe").expect("path"),
+            &[],
+            true
+        ),
         None
     );
 }

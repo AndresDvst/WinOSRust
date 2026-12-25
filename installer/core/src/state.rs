@@ -4,9 +4,9 @@ use std::fmt;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::{Catalog, Hive, RegType, Source, WinrustComponent};
-use crate::plan::Plan;
-use crate::rules::{ItemId, Selection};
+use crate::catalog::{Action, Catalog, Hive, RegType, Source, WinrustComponent};
+use crate::plan::{Plan, Process, Step, StepAction};
+use crate::rules::{ItemId, Selection, TweakLevel};
 use crate::run::{Event, Log, StepStatus};
 
 pub const SCHEMA: u32 = 1;
@@ -68,7 +68,18 @@ pub struct State {
     pub appx_removed: BTreeSet<String>,
     #[serde(default)]
     pub winrust: BTreeSet<ItemId>,
+    #[serde(default)]
+    pub applied: Applied,
     pub pending: Option<Pending>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Applied {
+    #[serde(default)]
+    pub tweak_level: Option<TweakLevel>,
+    #[serde(default)]
+    pub drivers: BTreeSet<ItemId>,
 }
 
 fn yes() -> bool {
@@ -139,6 +150,17 @@ impl UndoEntry {
         }
     }
 
+    fn kind(&self) -> &'static str {
+        match self {
+            UndoEntry::Tweaks { .. } => "tweaks",
+            UndoEntry::Winrust { .. } => "winrust",
+            UndoEntry::Registry { .. } => "registry",
+            UndoEntry::File { .. } => "file",
+            UndoEntry::Assoc { .. } => "assoc",
+            UndoEntry::Appx { .. } => "appx",
+        }
+    }
+
     pub fn step(&self) -> &str {
         match self {
             UndoEntry::Tweaks { step, .. }
@@ -206,6 +228,9 @@ pub enum StateError {
     NoSchema,
     TooNew(u32),
     WrongStep { step: String, entry: String },
+    UnknownStep(String),
+    Forbidden { step: String, entry: String },
+    WrongProcess(String),
     Invalid(String),
 }
 
@@ -221,6 +246,12 @@ impl StateError {
             StateError::WrongStep { step, .. } => {
                 format!("El paso «{step}» devolvió un registro de deshacer que no es suyo.")
             }
+            StateError::UnknownStep(step) => {
+                format!("El registro habla de un paso «{step}» que no está en el plan.")
+            }
+            StateError::Forbidden { step, .. } | StateError::WrongProcess(step) => {
+                format!("El paso «{step}» intentó un cambio que no le corresponde: se descartó.")
+            }
             StateError::Invalid(_) => {
                 "Los datos guardados están dañados y no se pueden leer.".to_owned()
             }
@@ -235,6 +266,13 @@ impl fmt::Display for StateError {
             StateError::TooNew(found) => write!(f, "schema {found} is newer than {SCHEMA}"),
             StateError::WrongStep { step, entry } => {
                 write!(f, "step {step} returned an undo entry for {entry}")
+            }
+            StateError::UnknownStep(step) => write!(f, "step {step} is not in the plan"),
+            StateError::Forbidden { step, entry } => {
+                write!(f, "user step {step} cannot record a {entry} undo entry")
+            }
+            StateError::WrongProcess(step) => {
+                write!(f, "step {step} does not run in the process that owns it")
             }
             StateError::Invalid(message) => write!(f, "invalid JSON: {message}"),
         }
@@ -278,6 +316,7 @@ impl State {
             tweaks: Vec::new(),
             appx_removed: BTreeSet::new(),
             winrust: BTreeSet::new(),
+            applied: Applied::default(),
             pending: None,
         }
     }
@@ -289,6 +328,58 @@ pub fn check_schema(schema: u32) -> Result<(), StateError> {
         s if s > SCHEMA => Err(StateError::TooNew(s)),
         _ => Ok(()),
     }
+}
+
+fn checked<'p>(state: &State, plan: &'p Plan, event: &Event) -> Result<&'p Step, StateError> {
+    let step = plan
+        .steps
+        .iter()
+        .find(|s| s.id == event.step)
+        .ok_or_else(|| StateError::UnknownStep(event.step.clone()))?;
+    if let Some(foreign) = event.undo.iter().find(|e| e.step() != event.step) {
+        return Err(StateError::WrongStep {
+            step: event.step.clone(),
+            entry: foreign.step().to_owned(),
+        });
+    }
+    if step.process == Process::User {
+        let files: Vec<&str> = match &step.action {
+            StepAction::Config { actions, .. } => actions
+                .iter()
+                .filter_map(|a| match a {
+                    Action::File { path, .. } => Some(path.as_str()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let allowed = |e: &UndoEntry| match e {
+            UndoEntry::Registry { hive, .. } => *hive == Hive::Hkcu,
+            UndoEntry::File { path, .. } => files.contains(&path.as_str()),
+            _ => false,
+        };
+        if let Some(bad) = event.undo.iter().find(|e| !allowed(e)) {
+            return Err(StateError::Forbidden {
+                step: event.step.clone(),
+                entry: bad.kind().to_owned(),
+            });
+        }
+    }
+    if let StepAction::Uninstall(id) = &step.action {
+        let scoop = state
+            .installed
+            .get(id)
+            .is_some_and(|i| i.source == SourceKind::Scoop);
+        let owner = if scoop {
+            Process::User
+        } else {
+            Process::Worker
+        };
+        if step.process != owner {
+            return Err(StateError::WrongProcess(event.step.clone()));
+        }
+    }
+    Ok(step)
 }
 
 pub fn apply_event(
@@ -304,13 +395,12 @@ pub fn apply_event(
     if !failed && !event.status.succeeded() {
         return Ok(());
     }
-    if let Some(foreign) = event.undo.iter().find(|e| e.step() != event.step) {
-        return Err(StateError::WrongStep {
-            step: event.step.clone(),
-            entry: foreign.step().to_owned(),
-        });
-    }
+    let step = checked(state, plan, event)?;
+    let preexisting = event.status == StepStatus::AlreadyDone;
     for entry in &event.undo {
+        if preexisting && matches!(entry, UndoEntry::Winrust { .. }) {
+            continue;
+        }
         record.push(entry.clone());
         match entry {
             UndoEntry::Tweaks { ids, .. } => {
@@ -327,7 +417,11 @@ pub fn apply_event(
     if failed {
         return Ok(());
     }
-    let preexisting = event.status == StepStatus::AlreadyDone;
+    match &step.action {
+        StepAction::Tweaks(level) => state.applied.tweak_level = Some(*level),
+        StepAction::Drivers(ids) => state.applied.drivers.extend(ids.iter().cloned()),
+        _ => {}
+    }
     match event.step.split_once(':') {
         Some((kind @ ("install" | "winrust"), id)) => {
             let source = cat
