@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "mode": "installed",
+  "catalog_version": "0.3.0",
+  "selection": {
+    "catalog_version": "0.3.0",
+    "picked": ["argus", "glint", "starship"],
+    "answers": { "explorer": "glint" },
+    "tweak_level": "medio",
+    "drivers": ["wu-1"],
+    "appx_remove": ["Microsoft.BingNews"],
+    "themes": { "prompt": { "starship": "tokyo-night" }, "fastfetch": "examples/13" },
+    "retry": []
+  },
+  "installed": {
+    "argus": { "source": "winget", "run": "r1" },
+    "glint": { "source": "msstore", "run": "r1" },
+    "rtaskmgr-win32": { "source": "winrust", "run": "r2" }
+  },
+  "owners": { "ctrl-shift-esc": "argus", "win-e": "glint" },
+  "assoc": { ".pdf": "paperbat", "folders": "glint" },
+  "tweaks": ["WPFTweaksTele"],
+  "appx_removed": ["Microsoft.BingNews"],
+  "winrust": ["rtaskmgr-win32"],
+  "pending": { "run": "r2", "reboot": true, "boot": "b1", "temp_exe": null }
+}

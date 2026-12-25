@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
@@ -60,7 +61,53 @@ impl StepStatus {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogError {
+    pub line: usize,
+    pub message: String,
+}
+
+impl fmt::Display for LogError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "event line {}: {}", self.line, self.message)
+    }
+}
+
+impl std::error::Error for LogError {}
+
+impl Event {
+    pub fn to_line(&self) -> serde_json::Result<String> {
+        serde_json::to_string(self).map(|line| line + "\n")
+    }
+}
+
 impl Log {
+    pub fn parse(text: &str) -> Result<Vec<Event>, LogError> {
+        let complete = text.ends_with('\n');
+        let lines: Vec<&str> = text.lines().collect();
+        let mut events = Vec::with_capacity(lines.len());
+        for (i, line) in lines.iter().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<Event>(line) {
+                Ok(event) => events.push(event),
+                Err(_) if !complete && i + 1 == lines.len() => {}
+                Err(err) => {
+                    return Err(LogError {
+                        line: i + 1,
+                        message: err.to_string(),
+                    });
+                }
+            }
+        }
+        Ok(events)
+    }
+
+    pub fn from_lines(text: &str) -> Result<Log, LogError> {
+        Log::parse(text).map(|events| Log::from_events(&events))
+    }
+
     pub fn from_events<'e, I: IntoIterator<Item = &'e Event>>(events: I) -> Log {
         let mut last = BTreeMap::new();
         for e in events {

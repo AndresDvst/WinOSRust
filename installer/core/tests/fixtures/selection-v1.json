@@ -1,0 +1,10 @@
+{
+  "catalog_version": "0.3.0",
+  "picked": ["argus", "rtaskmgr-win32", "starship", "glint", "rustyfiles"],
+  "answers": { "task-manager": "argus", "explorer": "rustyfiles" },
+  "tweak_level": "basico",
+  "drivers": ["wu-1"],
+  "appx_remove": ["Microsoft.BingNews", "Microsoft.ZuneMusic"],
+  "themes": { "prompt": { "starship": "tokyo-night" }, "fastfetch": "examples/13" },
+  "retry": ["argus"]
+}

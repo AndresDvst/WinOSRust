@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{Catalog, Hive, RegType, Source, WinrustComponent};
@@ -197,6 +198,7 @@ pub enum StateError {
     NoSchema,
     TooNew(u32),
     WrongStep { step: String, entry: String },
+    Invalid(String),
 }
 
 impl StateError {
@@ -211,6 +213,9 @@ impl StateError {
             StateError::WrongStep { step, .. } => {
                 format!("El paso «{step}» devolvió un registro de deshacer que no es suyo.")
             }
+            StateError::Invalid(_) => {
+                "Los datos guardados están dañados y no se pueden leer.".to_owned()
+            }
         }
     }
 }
@@ -223,6 +228,7 @@ impl fmt::Display for StateError {
             StateError::WrongStep { step, entry } => {
                 write!(f, "step {step} returned an undo entry for {entry}")
             }
+            StateError::Invalid(message) => write!(f, "invalid JSON: {message}"),
         }
     }
 }
@@ -406,4 +412,53 @@ pub fn undo_plan(record: &UndoRecord) -> UndoPlan {
         }
     }
     plan
+}
+
+#[derive(Deserialize)]
+struct Head {
+    schema: Option<u32>,
+}
+
+fn invalid(err: serde_json::Error) -> StateError {
+    StateError::Invalid(err.to_string())
+}
+
+fn from_versioned<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, StateError> {
+    let head: Head = serde_json::from_slice(bytes).map_err(invalid)?;
+    check_schema(head.schema.unwrap_or(0))?;
+    serde_json::from_slice(bytes).map_err(invalid)
+}
+
+fn to_json<T: Serialize>(value: &T) -> Result<Vec<u8>, StateError> {
+    serde_json::to_vec_pretty(value).map_err(invalid)
+}
+
+impl State {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, StateError> {
+        to_json(self)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<State, StateError> {
+        from_versioned(bytes)
+    }
+}
+
+impl UndoRecord {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, StateError> {
+        to_json(self)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<UndoRecord, StateError> {
+        from_versioned(bytes)
+    }
+}
+
+impl Selection {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, StateError> {
+        to_json(self)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Selection, StateError> {
+        serde_json::from_slice(bytes).map_err(invalid)
+    }
 }

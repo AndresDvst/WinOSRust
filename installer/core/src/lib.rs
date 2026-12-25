@@ -1,4 +1,5 @@
 pub mod args;
+pub mod atomic;
 pub mod catalog;
 pub mod cli;
 pub mod diff;
