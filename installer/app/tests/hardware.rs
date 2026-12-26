@@ -9,8 +9,8 @@ use winosrust_app::choices::{ALL_DRIVERS, SEARCH_CRASHED};
 use winosrust_app::live::ELEVATED;
 use winosrust_app::{CardState, DriverScan, Wizard, ui};
 use winosrust_core::catalog::Hardware;
-use winosrust_core::drivers::{DriverUpdate, Search};
-use winosrust_core::hw::{Device, DeviceKind};
+use winosrust_core::drivers::{DriverUpdate, FIRMWARE, Search};
+use winosrust_core::hw::{Device, DeviceKind, PnpDevice};
 use winosrust_core::run::StepStatus;
 use winosrust_worker::exec::Outcome;
 
@@ -26,6 +26,7 @@ fn update(id: &str, title: &str, class: &str) -> DriverUpdate {
         title: title.into(),
         class: class.into(),
         manufacturer: title.split(" - ").next().unwrap_or_default().into(),
+        ..DriverUpdate::default()
     }
 }
 
@@ -79,12 +80,9 @@ fn the_drivers_screen_shows_the_hardware_and_updates_the_host_found() {
     let audio = card(wizard.get_updates(), RT);
     assert!(audio.checked);
     assert_eq!(audio.name, "Realtek · MEDIA");
-    assert_eq!(audio.desc, "Audio · 6.0.9600.1");
+    assert_eq!(audio.desc, "Nuevo: 6.0.9600.1 · Realtek");
     assert_eq!(audio.mono, "Re");
-    assert_eq!(
-        card(wizard.get_vendor_apps(), "intel-dsa").state,
-        CardState::Off
-    );
+    assert_eq!(ids(wizard.get_vendor_apps()), ["amd-software"]);
     assert_eq!(host.searches.load(Ordering::SeqCst), 1);
 }
 
@@ -167,10 +165,142 @@ fn a_rescan_searches_again_and_keeps_what_was_unchecked() {
     assert!(card(wizard.get_updates(), NV).checked);
     assert!(!card(wizard.get_updates(), RT).checked);
     assert_eq!(wizard.get_hardware().row_count(), 2);
+    assert_eq!(ids(wizard.get_vendor_apps()), ["amd-software"]);
+}
+
+fn device(name: &str, class: &str, id: &str, problem: Option<u32>, date: &str) -> PnpDevice {
+    PnpDevice {
+        name: name.into(),
+        class: class.into(),
+        hardware: vec![id.into()],
+        problem,
+        date: date.into(),
+        version: "1.0".into(),
+        ..PnpDevice::default()
+    }
+}
+
+fn found_on(id: &str, title: &str, hwid: &str, date: &str) -> DriverUpdate {
+    DriverUpdate {
+        hwid: hwid.into(),
+        date: date.into(),
+        ..update(id, title, title.split(" - ").nth(1).unwrap_or_default())
+    }
+}
+
+#[test]
+fn drivers_are_grouped_by_device_and_only_what_needs_something_shows() {
+    let h = harness();
+    let host = TestHost::new("hw-groups", vec![]);
+    *host.pnp.lock().expect("pnp") = vec![
+        device(
+            "Realtek High Definition Audio",
+            "MEDIA",
+            r"HDAUDIO\FUNC_01&VEN_10EC",
+            None,
+            "2023-01-01",
+        ),
+        device(
+            "RTX 3060",
+            "Display",
+            r"PCI\VEN_10DE&DEV_2504",
+            None,
+            "2024-06-01",
+        ),
+        device("Controladora PCI", "", r"PCI\VEN_1B21", Some(28), ""),
+        device("Wi-Fi", "Net", r"PCI\VEN_14E4", Some(22), ""),
+        device("Teclado", "Keyboard", r"HID\VID_1", None, "2020-01-01"),
+    ];
+    let fw = "f1f2f3f4-0000-4000-8000-000000000001";
+    *host.search.lock().expect("search") = Search::Found(vec![
+        found_on(
+            RT,
+            "Realtek - MEDIA - 6.0.9600.1",
+            r"hdaudio\func_01&ven_10ec",
+            "2024-01-01",
+        ),
+        found_on(
+            NV,
+            "NVIDIA - Display - 31.0.1",
+            r"PCI\VEN_10DE&DEV_2504",
+            "2024-01-01",
+        ),
+        found_on(fw, "Dell - Firmware - 1.2.0", "", "2024-01-01"),
+    ]);
+    let host = Arc::new(host);
+    let app = open(&h, &host, quiet());
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_go_to(4);
+    h.render();
+
+    let groups: Vec<(String, Vec<String>)> = wizard
+        .get_driver_groups()
+        .iter()
+        .map(|g| (g.title.to_string(), ids(g.cards)))
+        .collect();
     assert_eq!(
-        card(wizard.get_vendor_apps(), "intel-dsa").state,
-        CardState::Off
+        groups,
+        [
+            ("Sonido".to_owned(), vec![RT.to_owned()]),
+            ("Otros".to_owned(), vec![fw.to_owned(), "dev:2".to_owned()]),
+        ]
     );
+    assert_eq!(ids(wizard.get_updates()), [RT, fw]);
+    assert_eq!(
+        wizard.get_driver_status(),
+        "Búsqueda hecha: 2 drivers disponibles"
+    );
+    let audio = card(wizard.get_updates(), RT);
+    assert_eq!(audio.name, "Realtek High Definition Audio");
+    assert!(audio.checked);
+    let firmware = card(wizard.get_updates(), fw);
+    assert!(!firmware.checked);
+    assert!(firmware.warn);
+    assert_eq!(firmware.desc, FIRMWARE);
+
+    let groups = wizard.get_driver_groups();
+    let info = card(groups.row_data(1).expect("otros").cards, "dev:2");
+    assert_eq!(info.state, CardState::Off);
+    assert!(!info.checked);
+    assert_eq!(
+        info.reason.replace('\u{200b}', ""),
+        r"Windows Update no tiene driver (código 28) · PCI\VEN_1B21"
+    );
+    wizard.invoke_driver_toggled("dev:2".into());
+    wizard.invoke_driver_toggled("c0ffee00-0000-0000-0000-000000000000".into());
+    assert!(!card(groups.row_data(1).expect("otros").cards, "dev:2").checked);
+    wizard.invoke_go_to(ui::PREVIEW);
+    let names: Vec<String> = wizard
+        .get_phases()
+        .iter()
+        .flat_map(|p| p.rows.iter().collect::<Vec<_>>())
+        .filter(|s| s.id == "drivers")
+        .map(|s| s.name.to_string())
+        .collect();
+    assert_eq!(names, ["Realtek · MEDIA"]);
+
+    wizard.invoke_driver_toggled(fw.into());
+    assert!(card(wizard.get_updates(), fw).checked);
+    *host.search.lock().expect("search") = Search::Found(vec![]);
+    wizard.invoke_rescan();
+    searched(&h, &wizard);
+    let groups: Vec<String> = wizard
+        .get_driver_groups()
+        .iter()
+        .map(|g| g.title.to_string())
+        .collect();
+    assert_eq!(groups, ["Otros"]);
+    assert_eq!(
+        wizard.get_driver_status(),
+        "Búsqueda hecha: sin drivers nuevos"
+    );
+    host.pnp.lock().expect("pnp").truncate(2);
+    wizard.invoke_rescan();
+    searched(&h, &wizard);
+    assert_eq!(wizard.get_driver_groups().row_count(), 0);
+    assert_eq!(wizard.get_driver_status(), "Búsqueda hecha: todo al día");
+    wizard.invoke_go_to(4);
+    h.render();
 }
 
 fn step_ids(wizard: &Wizard) -> Vec<String> {
@@ -196,6 +326,11 @@ fn without_a_search_one_checkbox_installs_whatever_windows_update_offers() {
     let all = card(wizard.get_updates(), ALL_DRIVERS);
     assert!(all.checked);
     assert_eq!(all.name, "Instalar los drivers que ofrezca Windows Update");
+    assert_eq!(
+        all.desc,
+        "Se buscan con permiso de administrador. Sin firmware ni BIOS."
+    );
+    assert_eq!(wizard.get_driver_status(), "Se buscarán al instalar");
     wizard.invoke_go_to(ui::PREVIEW);
     assert!(step_ids(&wizard).contains(&"drivers".to_owned()));
     wizard.invoke_driver_toggled(ALL_DRIVERS.into());
@@ -267,6 +402,45 @@ fn a_first_search_that_fails_still_checks_everything_found_later() {
     wizard.invoke_rescan();
     searched(&h, &wizard);
     assert!(card(wizard.get_updates(), NV).checked);
+}
+
+#[test]
+fn without_a_successful_search_devices_with_no_driver_still_show() {
+    let h = harness();
+    let offline = host_with("hw-offline", Search::Failed("sin red".into()));
+    let admin = host_with("hw-admin-local", Search::NeedsAdmin);
+    let mut elevated = TestHost::new("hw-elevated-local", vec![]);
+    elevated.elevated = true;
+    for (host, scan) in [
+        (offline, DriverScan::Failed),
+        (admin, DriverScan::Later),
+        (elevated, DriverScan::Failed),
+    ] {
+        *host.pnp.lock().expect("pnp") = vec![
+            device("Ethernet", "Net", r"PCI\VEN_8086&DEV_15F3", Some(28), ""),
+            device("Teclado", "Keyboard", r"HID\VID_1", None, "2020-01-01"),
+        ];
+        let host = Arc::new(host);
+        let app = open(&h, &host, quiet());
+        let wizard = app.global::<Wizard>();
+        assert_eq!(wizard.get_driver_scan(), scan);
+        let groups = wizard.get_driver_groups();
+        assert_eq!(groups.row_count(), 1);
+        let info = card(groups.row_data(0).expect("red").cards, "dev:0");
+        assert_eq!(info.state, CardState::Off);
+        assert_eq!(
+            info.reason.replace('\u{200b}', ""),
+            r"Sin driver (código 28) · PCI\VEN_8086&DEV_15F3"
+        );
+        let all: Vec<String> = ids(wizard.get_updates());
+        if scan == DriverScan::Later {
+            assert_eq!(all, [ALL_DRIVERS]);
+        } else {
+            assert!(all.is_empty());
+        }
+        wizard.invoke_go_to(4);
+        h.render();
+    }
 }
 
 #[test]

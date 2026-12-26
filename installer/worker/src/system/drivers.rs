@@ -163,9 +163,12 @@ impl<R: Runner> System<R> {
             ));
         }
         if chosen.is_none() && done.ok.is_empty() && done.failed.is_empty() {
-            outcome
-                .tail
-                .push("Windows Update no ofrece ningún driver nuevo.".to_owned());
+            outcome.tail.push(if done.skipped_firmware {
+                "Windows Update no ofrece ningún driver nuevo (el firmware no se instala aquí)."
+                    .to_owned()
+            } else {
+                "Windows Update no ofrece ningún driver nuevo.".to_owned()
+            });
         }
         outcome.tail.extend(installed_line(&done));
         if !done.failed.is_empty() {

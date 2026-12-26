@@ -84,6 +84,27 @@ export global Cats {
         if key == "updates" {
             return Icons.reboot;
         }
+        if key == "drivers-display" {
+            return Icons.ui;
+        }
+        if key == "drivers-sound" {
+            return Icons.music;
+        }
+        if key == "drivers-net" {
+            return Icons.globe;
+        }
+        if key == "drivers-usb" || key == "drivers-system" {
+            return Icons.chip;
+        }
+        if key == "drivers-storage" {
+            return Icons.archive;
+        }
+        if key == "drivers-input" {
+            return Icons.tune;
+        }
+        if key == "drivers-camera" {
+            return Icons.image;
+        }
         if key == "hotkeys" {
             return Icons.ui;
         }
@@ -184,7 +205,7 @@ export global Cats {
         if key == "more" {
             return 320;
         }
-        if key == "updates" {
+        if key == "updates" || key == "drivers-display" || key == "drivers-sound" || key == "drivers-net" || key == "drivers-usb" || key == "drivers-system" || key == "drivers-storage" || key == "drivers-input" || key == "drivers-camera" || key == "drivers-other" {
             return 205;
         }
         if key == "vendor" {

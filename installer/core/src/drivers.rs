@@ -1,4 +1,8 @@
+use std::collections::BTreeSet;
+
 use serde::Deserialize;
+
+use crate::hw::PnpDevice;
 
 pub const SEARCH_SCRIPT: &str = include_str!("../../../scripts/drivers-search.ps1");
 pub const INSTALL_SCRIPT: &str = include_str!("../../../scripts/drivers-install.ps1");
@@ -7,6 +11,11 @@ pub const NEEDS_ADMIN: i32 = 5;
 const TITLE_CAP: usize = 120;
 const FIELD_CAP: usize = 60;
 const LIST_CAP: usize = 200;
+const HWID_CAP: usize = 200;
+const IGNORED: [u32; 3] = [22, 24, 45];
+const MISSING: [u32; 3] = [1, 18, 28];
+pub const FIRMWARE: &str =
+    "Firmware: instálalo solo si lo necesitas; si falla, el equipo puede no arrancar.";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -15,6 +24,79 @@ pub struct DriverUpdate {
     pub title: String,
     pub class: String,
     pub manufacturer: String,
+    pub hwid: String,
+    pub model: String,
+    pub date: String,
+    pub problem: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Group {
+    Display,
+    Sound,
+    Net,
+    Usb,
+    System,
+    Storage,
+    Input,
+    Camera,
+    Other,
+}
+
+impl Group {
+    pub fn title(self) -> &'static str {
+        match self {
+            Group::Display => "Gráfica",
+            Group::Sound => "Sonido",
+            Group::Net => "Red",
+            Group::Usb => "USB",
+            Group::System => "Chipset y sistema",
+            Group::Storage => "Almacenamiento",
+            Group::Input => "Entrada",
+            Group::Camera => "Cámara",
+            Group::Other => "Otros",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Group::Display => "drivers-display",
+            Group::Sound => "drivers-sound",
+            Group::Net => "drivers-net",
+            Group::Usb => "drivers-usb",
+            Group::System => "drivers-system",
+            Group::Storage => "drivers-storage",
+            Group::Input => "drivers-input",
+            Group::Camera => "drivers-camera",
+            Group::Other => "drivers-other",
+        }
+    }
+}
+
+pub fn group(class: &str) -> Group {
+    match class.to_ascii_lowercase().as_str() {
+        "display" => Group::Display,
+        "media" => Group::Sound,
+        "net" | "bluetooth" => Group::Net,
+        "usb" | "usbdevice" => Group::Usb,
+        "system" => Group::System,
+        "hdc" | "scsiadapter" | "diskdrive" => Group::Storage,
+        "hidclass" | "keyboard" | "mouse" => Group::Input,
+        "camera" | "image" => Group::Camera,
+        _ => Group::Other,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub id: String,
+    pub group: Group,
+    pub name: String,
+    pub detail: String,
+    pub maker: String,
+    pub info: bool,
+    pub firmware: bool,
+    pub flag: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +113,7 @@ pub struct Installed {
     pub missing: Vec<String>,
     pub reboot: bool,
     pub titles: Vec<(String, String)>,
+    pub skipped_firmware: bool,
 }
 
 pub fn update_id(text: &str) -> Option<String> {
@@ -53,7 +136,24 @@ pub fn chosen_found(chosen: &[String], found: &[String]) -> Vec<String> {
     out
 }
 
+fn shown(c: &char) -> bool {
+    !c.is_control()
+        && !matches!(
+            c,
+            '\u{00ad}'
+                | '\u{061c}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{feff}'
+        )
+}
+
 fn cap(text: &str, max: usize) -> String {
+    let text: String = text.chars().filter(shown).collect();
     text.trim().chars().take(max).collect()
 }
 
@@ -94,6 +194,14 @@ pub fn parse_search(code: Option<i32>, bytes: &[u8], tail: &[String]) -> Search 
             title,
             class: cap(&u.class, FIELD_CAP),
             manufacturer: cap(&u.manufacturer, FIELD_CAP),
+            hwid: cap(&u.hwid, HWID_CAP),
+            model: cap(&u.model, TITLE_CAP),
+            date: if known(u.date.trim()) {
+                u.date.trim().to_owned()
+            } else {
+                String::new()
+            },
+            problem: u.problem,
         });
     }
     Search::Found(list)
@@ -105,12 +213,14 @@ pub fn parse_install(text: &str, chosen: Option<&[String]>) -> Installed {
     let mut failed: Vec<(String, String)> = Vec::new();
     let mut titles: Vec<(String, String)> = Vec::new();
     let mut reboot = false;
+    let mut skipped_firmware = false;
     for line in text.lines() {
         let mut words = line.trim_start_matches('\u{feff}').trim().splitn(3, ' ');
         let (word, id) = (words.next(), words.next().and_then(update_id));
         let rest = words.next().unwrap_or_default().trim();
         match (word, id) {
             (Some("reboot"), None) => reboot = true,
+            (Some("firmware"), Some(_)) => skipped_firmware = true,
             (Some("found"), Some(id)) => found.push(id),
             (Some("ok"), Some(id)) => ok.push(id),
             (Some("failed"), Some(id)) => failed.push((id, rest.to_owned())),
@@ -125,6 +235,7 @@ pub fn parse_install(text: &str, chosen: Option<&[String]>) -> Installed {
     let target = chosen_found(chosen, &found);
     let mut result = Installed {
         reboot,
+        skipped_firmware,
         ..Installed::default()
     };
     for id in &target {
@@ -154,20 +265,6 @@ fn parts(u: &DriverUpdate) -> Option<(&str, &str, &str)> {
     it.next().is_none().then_some((a, b, c))
 }
 
-fn class_name(class: &str) -> String {
-    match class.to_ascii_lowercase().as_str() {
-        "display" => "Gráfica".into(),
-        "media" => "Audio".into(),
-        "net" => "Red".into(),
-        "system" => "Sistema".into(),
-        "hidclass" => "Entrada".into(),
-        "image" | "camera" => "Cámara".into(),
-        "printer" => "Impresora".into(),
-        "" => "Driver".into(),
-        _ => class.to_owned(),
-    }
-}
-
 pub fn card_name(u: &DriverUpdate) -> String {
     parts(u).map_or_else(
         || u.title.clone(),
@@ -176,10 +273,201 @@ pub fn card_name(u: &DriverUpdate) -> String {
 }
 
 pub fn card_detail(u: &DriverUpdate) -> String {
-    let class = class_name(&u.class);
-    parts(u).map_or(class.clone(), |(_, _, version)| {
-        format!("{class} · {version}")
-    })
+    let what = parts(u)
+        .map(|(_, _, version)| version.trim())
+        .filter(|v| !v.is_empty())
+        .or((!u.date.is_empty()).then_some(u.date.as_str()));
+    match (what, u.manufacturer.as_str()) {
+        (Some(what), "") => format!("Nuevo: {what}"),
+        (Some(what), maker) => format!("Nuevo: {what} · {maker}"),
+        (None, maker) => maker.to_owned(),
+    }
+}
+
+fn is_date(text: &str) -> bool {
+    text.len() == 10
+        && text.char_indices().all(|(i, c)| match i {
+            4 | 7 => c == '-',
+            _ => c.is_ascii_digit(),
+        })
+}
+
+fn known(text: &str) -> bool {
+    is_date(text) && &text[..4] >= "1980"
+}
+
+fn numbers(version: &str) -> Option<Vec<u64>> {
+    version.trim().split('.').map(|p| p.parse().ok()).collect()
+}
+
+fn missing(d: &PnpDevice) -> bool {
+    match d.problem {
+        Some(code) if IGNORED.contains(&code) => false,
+        Some(code) if MISSING.contains(&code) => true,
+        Some(_) => d.class.trim().is_empty() || d.class.trim().eq_ignore_ascii_case("Unknown"),
+        None => d.class.trim().eq_ignore_ascii_case("Unknown"),
+    }
+}
+
+fn faulty(d: &PnpDevice) -> bool {
+    d.problem.is_some_and(|code| !IGNORED.contains(&code))
+}
+
+pub fn matched(u: &DriverUpdate, pnp: &[PnpDevice]) -> Vec<usize> {
+    let hwid = u.hwid.trim();
+    if hwid.is_empty() {
+        return Vec::new();
+    }
+    let hit = |ids: fn(&PnpDevice) -> &[String]| -> Vec<usize> {
+        (0..pnp.len())
+            .filter(|&i| {
+                ids(&pnp[i])
+                    .iter()
+                    .any(|id| id.trim().eq_ignore_ascii_case(hwid))
+            })
+            .collect()
+    };
+    let by_hardware = hit(|d| &d.hardware);
+    if by_hardware.is_empty() {
+        hit(|d| &d.compatible)
+    } else {
+        by_hardware
+    }
+}
+
+pub fn newer(u: &DriverUpdate, d: &PnpDevice) -> bool {
+    if missing(d) || faulty(d) || !known(&u.date) || !known(&d.date) {
+        return true;
+    }
+    match u.date.cmp(&d.date) {
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Equal => {
+            let offered = parts(u).and_then(|(_, _, v)| numbers(v));
+            match (offered, numbers(&d.version)) {
+                (Some(a), Some(b)) => a > b,
+                _ => true,
+            }
+        }
+    }
+}
+
+pub fn offered(found: Vec<DriverUpdate>, pnp: &[PnpDevice]) -> Vec<DriverUpdate> {
+    found
+        .into_iter()
+        .filter(|u| {
+            let hits = matched(u, pnp);
+            hits.is_empty() || hits.iter().any(|&i| newer(u, &pnp[i]))
+        })
+        .collect()
+}
+
+pub fn firmware(u: &DriverUpdate, pnp: &[PnpDevice]) -> bool {
+    u.class.trim().eq_ignore_ascii_case("Firmware")
+        || matched(u, pnp)
+            .iter()
+            .any(|&i| pnp[i].class.trim().eq_ignore_ascii_case("Firmware"))
+}
+
+fn trouble(d: &PnpDevice, searched: bool) -> Option<String> {
+    if missing(d) {
+        let lead = if searched {
+            "Windows Update no tiene driver"
+        } else {
+            "Sin driver"
+        };
+        let text = match d.problem {
+            Some(code) => format!("{lead} (código {code})"),
+            None => lead.to_owned(),
+        };
+        let id = d
+            .hardware
+            .first()
+            .map(|id| cap(id, HWID_CAP))
+            .unwrap_or_default();
+        return Some(match id.as_str() {
+            "" => text,
+            id => format!(
+                "{text} · {}",
+                id.replace('&', "&\u{200b}").replace('\\', "\\\u{200b}")
+            ),
+        });
+    }
+    match d.problem {
+        Some(code) if !IGNORED.contains(&code) => Some(format!("Con error (código {code})")),
+        _ => None,
+    }
+}
+
+fn device_name(d: &PnpDevice) -> String {
+    match cap(&d.name, TITLE_CAP) {
+        name if name.is_empty() => "Dispositivo sin nombre".to_owned(),
+        name => name,
+    }
+}
+
+fn rank(d: &PnpDevice) -> u8 {
+    if missing(d) {
+        0
+    } else if faulty(d) {
+        1
+    } else {
+        2
+    }
+}
+
+pub fn entries(found: Option<&[DriverUpdate]>, pnp: &[PnpDevice]) -> Vec<Entry> {
+    let mut covered = BTreeSet::new();
+    let mut out: Vec<Entry> = found
+        .unwrap_or_default()
+        .iter()
+        .map(|u| {
+            let hits = matched(u, pnp);
+            covered.extend(hits.iter().copied());
+            let device = hits.iter().map(|&i| &pnp[i]).min_by_key(|d| rank(d));
+            let firmware = firmware(u, pnp);
+            let lost = u32::try_from(u.problem).is_ok_and(|code| MISSING.contains(&code));
+            let flag = match device {
+                Some(d) if missing(d) => Some("Sin driver"),
+                None if lost => Some("Sin driver"),
+                Some(d) if faulty(d) => Some("Con error"),
+                _ => None,
+            };
+            Entry {
+                id: u.id.clone(),
+                group: device.map_or(Group::Other, |d| group(&d.class)),
+                name: device.map_or_else(|| card_name(u), device_name),
+                detail: if firmware {
+                    FIRMWARE.to_owned()
+                } else {
+                    card_detail(u)
+                },
+                maker: u.manufacturer.clone(),
+                info: false,
+                firmware,
+                flag,
+            }
+        })
+        .collect();
+    for (i, d) in pnp.iter().enumerate() {
+        if covered.contains(&i) {
+            continue;
+        }
+        if let Some(detail) = trouble(d, found.is_some()) {
+            out.push(Entry {
+                id: format!("dev:{i}"),
+                group: group(&d.class),
+                name: device_name(d),
+                detail,
+                maker: cap(&d.name, TITLE_CAP),
+                info: true,
+                firmware: false,
+                flag: None,
+            });
+        }
+    }
+    out.sort_by_key(|e| e.group);
+    out
 }
 
 pub fn mono(name: &str) -> String {

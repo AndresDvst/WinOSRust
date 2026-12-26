@@ -28,6 +28,10 @@ $list = @(foreach ($u in $found.Updates) {
         title = [string]$u.Title
         class = [string]$u.DriverClass
         manufacturer = [string]$u.DriverManufacturer
+        hwid = [string]$u.DriverHardwareID
+        model = [string]$u.DriverModel
+        date = if ($u.DriverVerDate -and $u.DriverVerDate.Year -gt 1980) { $u.DriverVerDate.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) } else { '' }
+        problem = [int]$u.DeviceProblemNumber
     }
 })
 $json = ConvertTo-Json -InputObject $list -Compress -Depth 2

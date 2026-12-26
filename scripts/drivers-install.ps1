@@ -22,6 +22,10 @@ $found = $session.CreateUpdateSearcher().Search("IsInstalled=0 and Type='Driver'
 $chosen = New-Object -ComObject 'Microsoft.Update.UpdateColl'
 foreach ($u in $found.Updates) {
     $id = [string]$u.Identity.UpdateID
+    if ($all -and ([string]$u.DriverClass -eq 'Firmware' -or [string]$u.Title -match '\b(Firmware|BIOS|UEFI)\b' -or @($u.Categories | Where-Object { [string]$_.Name -match 'Firmware' }).Count -gt 0)) {
+        Write-Result "firmware $id"
+        continue
+    }
     Write-Result "found $id"
     Write-Result ("title $id " + ([string]$u.Title -replace '[\r\n]', ' '))
     if (-not ($all -or $ids -contains $id)) {

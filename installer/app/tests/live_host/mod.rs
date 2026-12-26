@@ -20,7 +20,7 @@ use winosrust_app::ui::{self, Options};
 use winosrust_app::{AppWindow, DriverScan, StepState, Wizard};
 use winosrust_core::catalog::{App, Catalog};
 use winosrust_core::drivers::Search;
-use winosrust_core::hw::{Detected, Device, vendors_of};
+use winosrust_core::hw::{Detected, Device, PnpDevice, vendors_of};
 use winosrust_core::plan::{Plan, Process, Step};
 use winosrust_core::rules::Env;
 use winosrust_core::run::StepStatus;
@@ -185,6 +185,7 @@ pub struct TestHost {
     pub opened: Mutex<Vec<PathBuf>>,
     pub reboots: AtomicUsize,
     pub devices: Mutex<Vec<Device>>,
+    pub pnp: Mutex<Vec<PnpDevice>>,
     pub search: Mutex<Search>,
     pub searches: AtomicUsize,
     pub search_gate: Option<Arc<Gate>>,
@@ -277,6 +278,7 @@ impl TestHost {
             opened: Mutex::new(Vec::new()),
             reboots: AtomicUsize::new(0),
             devices: Mutex::new(fake::devices()),
+            pnp: Mutex::new(Vec::new()),
             search: Mutex::new(Search::Found(fake::updates())),
             searches: AtomicUsize::new(0),
             search_gate: None,
@@ -496,12 +498,14 @@ impl Host for TestHost {
 
     fn hardware(&self, _: &Catalog) -> Detected {
         let devices = self.devices.lock().expect("devices").clone();
+        let pnp = self.pnp.lock().expect("pnp").clone();
         let env = Env {
-            vendors: vendors_of(&devices),
+            vendors: vendors_of(&devices, &pnp),
             appx: BTreeSet::new(),
         };
         Detected {
             devices,
+            pnp,
             env,
             error: self.hardware_error.lock().expect("error").clone(),
         }

@@ -10,14 +10,21 @@ use std::ptr::{null, null_mut};
 use std::time::Duration;
 
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
-    DIGCF_PRESENT, GUID_DEVCLASS_DISPLAY, HDEVINFO, SETUP_DI_REGISTRY_PROPERTY, SP_DEVINFO_DATA,
-    SPDRP_DEVICEDESC, SPDRP_HARDWAREID, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo,
-    SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW,
+    CM_Get_DevNode_Status, CR_SUCCESS, DIGCF_ALLCLASSES, DIGCF_PRESENT, DN_HAS_PROBLEM, HDEVINFO,
+    SETUP_DI_REGISTRY_PROPERTY, SP_DEVINFO_DATA, SPDRP_CLASS, SPDRP_COMPATIBLEIDS,
+    SPDRP_DEVICEDESC, SPDRP_FRIENDLYNAME, SPDRP_HARDWAREID, SetupDiDestroyDeviceInfoList,
+    SetupDiEnumDeviceInfo, SetupDiGetClassDevsW, SetupDiGetDevicePropertyW,
+    SetupDiGetDeviceRegistryPropertyW,
+};
+use windows_sys::Win32::Devices::Properties::{
+    DEVPKEY_Device_DriverDate, DEVPKEY_Device_DriverVersion, DEVPROP_TYPE_FILETIME,
+    DEVPROP_TYPE_STRING,
 };
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_CANCELLED, ERROR_FILE_NOT_FOUND,
-    ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, GENERIC_READ, GENERIC_WRITE,
-    GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree, STILL_ACTIVE, WAIT_TIMEOUT,
+    CloseHandle, DEVPROPKEY, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_CANCELLED,
+    ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS,
+    GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
+    STILL_ACTIVE, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
@@ -76,7 +83,9 @@ use windows_sys::core::{GUID, PWSTR};
 use winosrust_core::args::{SystemRoot, WinPath};
 use winosrust_core::catalog::Catalog;
 use winosrust_core::cli::WorkerTask;
-use winosrust_core::hw::{Detected, Device, devices, vendors_of};
+use winosrust_core::hw::{
+    Detected, Device, PnpDevice, adapters, devices, filetime_date, multi_sz, vendors_of,
+};
 use winosrust_core::plan::Process;
 use winosrust_core::rules::Env;
 use winosrust_core::task::{RUN_KEY, RUN_VALUE};
@@ -530,12 +539,19 @@ pub fn winget_path(program_files: &Path) -> Option<WinPath> {
 
 const CPU_KEY: &str = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0";
 
-fn device_text(
+fn device_bytes(
     set: HDEVINFO,
     info: &SP_DEVINFO_DATA,
     property: SETUP_DI_REGISTRY_PROPERTY,
-) -> Option<String> {
-    let mut buf = [0u16; 1024];
+) -> Option<Vec<u16>> {
+    let mut size = 0u32;
+    unsafe {
+        SetupDiGetDeviceRegistryPropertyW(set, info, property, null_mut(), null_mut(), 0, &mut size)
+    };
+    if size == 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; (size as usize).div_ceil(2) + 2];
     let ok = unsafe {
         SetupDiGetDeviceRegistryPropertyW(
             set,
@@ -543,16 +559,96 @@ fn device_text(
             property,
             null_mut(),
             buf.as_mut_ptr().cast(),
-            size_of_val(&buf) as u32,
+            (buf.len() * 2) as u32,
             null_mut(),
         )
     };
-    (ok != 0).then(|| until_nul(&buf))
+    (ok != 0).then_some(buf)
 }
 
-fn display_adapters() -> io::Result<Vec<(String, String)>> {
-    let set =
-        unsafe { SetupDiGetClassDevsW(&GUID_DEVCLASS_DISPLAY, null(), null_mut(), DIGCF_PRESENT) };
+fn device_text(
+    set: HDEVINFO,
+    info: &SP_DEVINFO_DATA,
+    property: SETUP_DI_REGISTRY_PROPERTY,
+) -> Option<String> {
+    device_bytes(set, info, property)
+        .map(|buf| until_nul(&buf))
+        .filter(|text| !text.trim().is_empty())
+}
+
+fn device_list(
+    set: HDEVINFO,
+    info: &SP_DEVINFO_DATA,
+    property: SETUP_DI_REGISTRY_PROPERTY,
+) -> Vec<String> {
+    device_bytes(set, info, property)
+        .map(|buf| multi_sz(&buf))
+        .unwrap_or_default()
+}
+
+fn device_property(
+    set: HDEVINFO,
+    info: &SP_DEVINFO_DATA,
+    key: &DEVPROPKEY,
+    want: u32,
+) -> Option<Vec<u8>> {
+    let (mut kind, mut size) = (0u32, 0u32);
+    unsafe { SetupDiGetDevicePropertyW(set, info, key, &mut kind, null_mut(), 0, &mut size, 0) };
+    if size == 0 {
+        return None;
+    }
+    let mut buf = vec![0u8; size as usize];
+    let ok = unsafe {
+        SetupDiGetDevicePropertyW(
+            set,
+            info,
+            key,
+            &mut kind,
+            buf.as_mut_ptr(),
+            size,
+            null_mut(),
+            0,
+        )
+    };
+    (ok != 0 && kind == want).then_some(buf)
+}
+
+fn driver_date(set: HDEVINFO, info: &SP_DEVINFO_DATA) -> String {
+    device_property(set, info, &DEVPKEY_Device_DriverDate, DEVPROP_TYPE_FILETIME)
+        .and_then(|buf| Some(u64::from_le_bytes(buf.get(..8)?.try_into().ok()?)))
+        .map(filetime_date)
+        .unwrap_or_default()
+}
+
+fn driver_version(set: HDEVINFO, info: &SP_DEVINFO_DATA) -> String {
+    device_property(
+        set,
+        info,
+        &DEVPKEY_Device_DriverVersion,
+        DEVPROP_TYPE_STRING,
+    )
+    .map(|buf| {
+        let wide: Vec<u16> = buf
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
+        until_nul(&wide)
+    })
+    .unwrap_or_default()
+}
+
+fn problem(info: &SP_DEVINFO_DATA) -> Option<u32> {
+    let (mut status, mut code) = (0u32, 0u32);
+    let rc = unsafe { CM_Get_DevNode_Status(&mut status, &mut code, info.DevInst, 0) };
+    (rc == CR_SUCCESS && status & DN_HAS_PROBLEM != 0).then_some(code)
+}
+
+pub fn pnp_devices() -> io::Result<Vec<PnpDevice>> {
+    let set = unsafe {
+        SetupDiGetClassDevsW(null(), null(), null_mut(), DIGCF_ALLCLASSES | DIGCF_PRESENT)
+    };
     if set == -1 {
         return Err(io::Error::last_os_error());
     }
@@ -570,12 +666,17 @@ fn display_adapters() -> io::Result<Vec<(String, String)>> {
             }
             break;
         }
-        if let (Some(name), Some(id)) = (
-            device_text(set, &info, SPDRP_DEVICEDESC),
-            device_text(set, &info, SPDRP_HARDWAREID),
-        ) {
-            found.push((name, id));
-        }
+        found.push(PnpDevice {
+            name: device_text(set, &info, SPDRP_FRIENDLYNAME)
+                .or_else(|| device_text(set, &info, SPDRP_DEVICEDESC))
+                .unwrap_or_default(),
+            class: device_text(set, &info, SPDRP_CLASS).unwrap_or_default(),
+            hardware: device_list(set, &info, SPDRP_HARDWAREID),
+            compatible: device_list(set, &info, SPDRP_COMPATIBLEIDS),
+            problem: problem(&info),
+            date: driver_date(set, &info),
+            version: driver_version(set, &info),
+        });
     }
     unsafe { SetupDiDestroyDeviceInfoList(set) };
     failed.map_or(Ok(found), Err)
@@ -600,21 +701,21 @@ fn machine_text(key: &str, name: &str) -> Option<String> {
     (rc == ERROR_SUCCESS).then(|| until_nul(&buf))
 }
 
-pub fn hardware() -> (Vec<Device>, Option<String>) {
+pub fn hardware() -> (Vec<Device>, Vec<PnpDevice>, Option<String>) {
     let cpu =
         machine_text(CPU_KEY, "VendorIdentifier").zip(machine_text(CPU_KEY, "ProcessorNameString"));
-    let (adapters, error) = match display_adapters() {
-        Ok(adapters) => (adapters, None),
+    let (pnp, error) = match pnp_devices() {
+        Ok(pnp) => (pnp, None),
         Err(err) => (
             Vec::new(),
             Some(format!("No se pudo leer el hardware: {err}")),
         ),
     };
-    (devices(&adapters, cpu), error)
+    (devices(&adapters(&pnp), cpu), pnp, error)
 }
 
 pub fn detect(catalog: &Catalog) -> Detected {
-    let (found, error) = hardware();
+    let (found, pnp, error) = hardware();
     let appx = catalog
         .roles
         .iter()
@@ -622,11 +723,12 @@ pub fn detect(catalog: &Catalog) -> Detected {
         .filter(|name| !packages(&format!("{name}{MICROSOFT}")).is_empty())
         .collect();
     let env = Env {
-        vendors: vendors_of(&found),
+        vendors: vendors_of(&found, &pnp),
         appx,
     };
     Detected {
         devices: found,
+        pnp,
         env,
         error,
     }

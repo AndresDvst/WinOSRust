@@ -26,6 +26,7 @@ where
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Detected {
     pub devices: Vec<Device>,
+    pub pnp: Vec<PnpDevice>,
     pub env: Env,
     pub error: Option<String>,
 }
@@ -69,6 +70,53 @@ pub fn devices(adapters: &[(String, String)], cpu: Option<(String, String)>) -> 
     found
 }
 
-pub fn vendors_of(devices: &[Device]) -> BTreeSet<Hardware> {
-    devices.iter().filter_map(|d| d.vendor).collect()
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PnpDevice {
+    pub name: String,
+    pub class: String,
+    pub hardware: Vec<String>,
+    pub compatible: Vec<String>,
+    pub problem: Option<u32>,
+    pub date: String,
+    pub version: String,
+}
+
+fn intel(id: &str) -> bool {
+    let id = id.to_ascii_uppercase();
+    vendors([&id]).contains(&Hardware::Intel) || id.contains("VID_8086") || id.contains("VID_8087")
+}
+
+pub fn vendors_of(devices: &[Device], pnp: &[PnpDevice]) -> BTreeSet<Hardware> {
+    let mut found: BTreeSet<Hardware> = devices.iter().filter_map(|d| d.vendor).collect();
+    if pnp.iter().flat_map(|d| &d.hardware).any(|id| intel(id)) {
+        found.insert(Hardware::Intel);
+    }
+    found
+}
+
+pub fn adapters(pnp: &[PnpDevice]) -> Vec<(String, String)> {
+    pnp.iter()
+        .filter(|d| d.class.eq_ignore_ascii_case("Display"))
+        .filter_map(|d| Some((d.name.clone(), d.hardware.first()?.clone())))
+        .collect()
+}
+
+pub fn multi_sz(buf: &[u16]) -> Vec<String> {
+    buf.split(|&c| c == 0)
+        .take_while(|s| !s.is_empty())
+        .map(String::from_utf16_lossy)
+        .collect()
+}
+
+pub fn filetime_date(ticks: u64) -> String {
+    let days = (ticks / 864_000_000_000) as i64 - 134_774 + 719_468;
+    let era = days.div_euclid(146_097);
+    let doe = days.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
 }

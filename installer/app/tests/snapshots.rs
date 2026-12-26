@@ -508,8 +508,8 @@ fn drivers_toggle_and_survive_a_rescan() {
     let (nvidia, intel) = (ids[0].as_str(), ids[1].as_str());
     assert_eq!(wizard.get_updates().row_count(), 3);
     assert!(driver(intel).checked);
-    assert_eq!(driver(nvidia).name, "NVIDIA · Display");
-    assert_eq!(driver(nvidia).desc, "Gráfica · 32.0.15.6094");
+    assert_eq!(driver(nvidia).name, "NVIDIA GeForce RTX 3060");
+    assert_eq!(driver(nvidia).desc, "Nuevo: 32.0.15.6094 · NVIDIA");
     assert_eq!(wizard.get_driver_scan(), DriverScan::Found);
 
     wizard.invoke_driver_toggled(intel.into());
@@ -528,9 +528,15 @@ fn drivers_toggle_and_survive_a_rescan() {
         .collect();
     assert_eq!(kinds, ["gpu", "cpu"]);
     assert_eq!(
-        card(wizard.get_vendor_apps(), "amd-software").reason,
-        "No hay hardware AMD."
+        common::ids(wizard.get_vendor_apps()),
+        ["nvidia-app", "intel-dsa"]
     );
+    let groups: Vec<String> = wizard
+        .get_driver_groups()
+        .iter()
+        .map(|g| g.title.to_string())
+        .collect();
+    assert_eq!(groups, ["Gráfica", "Sonido", "Chipset y sistema", "Otros"]);
 }
 
 #[test]
@@ -678,11 +684,7 @@ fn drivers_draw_monograms_for_the_vendor_brands() {
     let wizard = app.global::<Wizard>();
     wizard.invoke_go_to(4);
     h.render();
-    for (id, mono) in [
-        ("nvidia-app", "Nv"),
-        ("intel-dsa", "In"),
-        ("amd-software", "AM"),
-    ] {
+    for (id, mono) in [("nvidia-app", "Nv"), ("intel-dsa", "In")] {
         let found = card(wizard.get_vendor_apps(), id);
         assert_eq!(found.logo, LogoKind::Mono, "{id}");
         assert_eq!(found.mono, mono, "{id}");

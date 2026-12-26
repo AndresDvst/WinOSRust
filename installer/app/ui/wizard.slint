@@ -145,9 +145,11 @@ export global Wizard {
 
     in property <[Hardware]> hardware;
     in property <[Card]> updates;
+    in property <[Section]> driver-groups;
     in property <DriverScan> driver-scan: DriverScan.found;
     in property <string> driver-error;
     in property <bool> can-rescan: true;
+    out property <string> driver-status: driver-scan == DriverScan.searching ? @tr("Buscando drivers en Windows Update…") : driver-scan == DriverScan.later ? @tr("Se buscarán al instalar") : driver-scan == DriverScan.failed ? @tr("No se pudo buscar: {}", driver-error) : updates.length > 0 ? @tr("Búsqueda hecha: {n} driver disponible" | "Búsqueda hecha: {n} drivers disponibles" % updates.length) : driver-groups.length > 0 ? @tr("Búsqueda hecha: sin drivers nuevos") : @tr("Búsqueda hecha: todo al día");
     in property <string> hardware-error;
     in property <[Card]> vendor-apps;
 

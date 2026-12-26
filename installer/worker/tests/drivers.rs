@@ -207,6 +207,7 @@ fn the_search_runs_the_pinned_script_and_reads_its_json() {
             title: "NVIDIA - Display - 32.0.15.6094".into(),
             class: "Display".into(),
             manufacturer: "NVIDIA".into(),
+            ..DriverUpdate::default()
         }])
     );
     let (cmd, timeout) = &sh.seen[0];
@@ -282,6 +283,14 @@ fn installing_everything_sends_no_ids_and_names_what_went_in() {
     assert_eq!(
         out.tail.last().map(String::as_str),
         Some("Windows Update no ofrece ningún driver nuevo.")
+    );
+
+    let (mut s, dir) = system(shell(0, &format!("firmware {NV}\r\n")));
+    let out = s.run("r1", &all(), &attempt(&dir));
+    assert_eq!(out.status, StepStatus::Ok);
+    assert_eq!(
+        out.tail.last().map(String::as_str),
+        Some("Windows Update no ofrece ningún driver nuevo (el firmware no se instala aquí).")
     );
 }
 

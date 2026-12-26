@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use slint::{ModelRc, SharedString, VecModel};
 use winosrust_core::catalog::Hardware;
 use winosrust_core::drivers::DriverUpdate;
-use winosrust_core::hw::{Device, devices as devices_from, vendors_of};
+use winosrust_core::hw::{Device, PnpDevice, devices as devices_from, vendors_of};
 
 use crate::{Appx, Check, Level, Status};
 
@@ -160,8 +160,56 @@ pub fn devices() -> Vec<Device> {
     )
 }
 
+pub fn pnp() -> Vec<PnpDevice> {
+    [
+        (
+            "NVIDIA GeForce RTX 3060",
+            "Display",
+            r"PCI\VEN_10DE&DEV_2504&SUBSYS_88761043",
+            None,
+            "2024-03-12",
+            "31.0.15.5222",
+        ),
+        (
+            "Realtek High Definition Audio",
+            "MEDIA",
+            r"HDAUDIO\FUNC_01&VEN_10EC&DEV_0897&SUBSYS_10438797",
+            None,
+            "2023-07-20",
+            "6.0.9500.1",
+        ),
+        (
+            "Intel(R) Chipset LPC Controller",
+            "System",
+            r"PCI\VEN_8086&DEV_7A86",
+            None,
+            "2022-11-02",
+            "10.1.19.4",
+        ),
+        (
+            "Controladora PCI de comunicaciones",
+            "",
+            r"PCI\VEN_1B21&DEV_1242&SUBSYS_86751043",
+            Some(28),
+            "",
+            "",
+        ),
+    ]
+    .into_iter()
+    .map(|(name, class, id, problem, date, version)| PnpDevice {
+        name: name.into(),
+        class: class.into(),
+        hardware: vec![id.into()],
+        problem,
+        date: date.into(),
+        version: version.into(),
+        ..PnpDevice::default()
+    })
+    .collect()
+}
+
 pub fn vendors() -> BTreeSet<Hardware> {
-    vendors_of(&devices())
+    vendors_of(&devices(), &pnp())
 }
 
 pub fn updates() -> Vec<DriverUpdate> {
@@ -171,27 +219,38 @@ pub fn updates() -> Vec<DriverUpdate> {
             "NVIDIA - Display - 32.0.15.6094",
             "Display",
             "NVIDIA",
+            r"PCI\VEN_10DE&DEV_2504&SUBSYS_88761043",
+            "2024-09-18",
         ),
         (
             "5a6b7c8d-1e2f-4a3b-8c4d-5e6f7a8b9c0d",
             "Intel - System - 10.1.19.5",
             "System",
             "Intel",
+            r"PCI\VEN_8086&DEV_7A86",
+            "2024-02-01",
         ),
         (
             "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b",
             "Realtek - Media - 6.0.9600.1",
             "MEDIA",
             "Realtek",
+            r"hdaudio\func_01&ven_10ec&dev_0897&subsys_10438797",
+            "2024-05-30",
         ),
     ]
     .into_iter()
-    .map(|(id, title, class, manufacturer)| DriverUpdate {
-        id: id.into(),
-        title: title.into(),
-        class: class.into(),
-        manufacturer: manufacturer.into(),
-    })
+    .map(
+        |(id, title, class, manufacturer, hwid, date)| DriverUpdate {
+            id: id.into(),
+            title: title.into(),
+            class: class.into(),
+            manufacturer: manufacturer.into(),
+            hwid: hwid.into(),
+            date: date.into(),
+            ..DriverUpdate::default()
+        },
+    )
     .collect()
 }
 

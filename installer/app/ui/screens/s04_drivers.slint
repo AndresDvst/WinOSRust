@@ -45,8 +45,6 @@ component Detected inherits Rectangle {
 }
 
 export component Drivers inherits Rectangle {
-    property <int> found: Wizard.updates.length;
-
     Page {
         step: 4;
         icon: Icons.chip;
@@ -102,7 +100,7 @@ export component Drivers inherits Rectangle {
                         StatusLabel {
                             horizontal-stretch: 1;
                             status: Wizard.driver-scan == DriverScan.searching ? Status.run : Wizard.driver-scan == DriverScan.found ? Status.ok : Status.warn;
-                            word: Wizard.driver-scan == DriverScan.searching ? @tr("Buscando drivers en Windows Update…") : Wizard.driver-scan == DriverScan.later ? @tr("Se buscarán al instalar") : Wizard.driver-scan == DriverScan.failed ? @tr("No se pudo buscar: {}", Wizard.driver-error) : @tr("Búsqueda hecha: {n} driver disponible" | "Búsqueda hecha: {n} drivers disponibles" % root.found);
+                            word: Wizard.driver-status;
                         }
                         VerticalLayout {
                             alignment: center;
@@ -119,7 +117,7 @@ export component Drivers inherits Rectangle {
                     }
                 }
                 Rectangle { height: 8px; }
-                CardGrid {
+                if Wizard.driver-scan == DriverScan.later: CardGrid {
                     cards: Wizard.updates;
                     columns: 3;
                     label: @tr("Drivers de Windows Update");
@@ -127,18 +125,35 @@ export component Drivers inherits Rectangle {
                         Wizard.driver-toggled(id);
                     }
                 }
-                Rectangle { height: 24px; }
-                CatHeader {
-                    key: "vendor";
-                    title: @tr("App del fabricante");
-                    meta: @tr("Según el hardware detectado");
+                for group in Wizard.driver-groups: VerticalLayout {
+                    padding-top: 12px;
+                    CatHeader {
+                        key: group.key;
+                        title: group.title;
+                    }
+                    CardGrid {
+                        cards: group.cards;
+                        columns: group.columns;
+                        label: group.title;
+                        toggled(id) => {
+                            Wizard.driver-toggled(id);
+                        }
+                    }
                 }
-                CardGrid {
-                    cards: Wizard.vendor-apps;
-                    columns: 3;
-                    label: @tr("App del fabricante");
-                    toggled(id) => {
-                        Wizard.toggled(id);
+                if Wizard.vendor-apps.length > 0: VerticalLayout {
+                    padding-top: 24px;
+                    CatHeader {
+                        key: "vendor";
+                        title: @tr("App del fabricante");
+                        meta: @tr("Según el hardware detectado");
+                    }
+                    CardGrid {
+                        cards: Wizard.vendor-apps;
+                        columns: 3;
+                        label: @tr("App del fabricante");
+                        toggled(id) => {
+                            Wizard.toggled(id);
+                        }
                     }
                 }
                 Rectangle { height: 16px; }

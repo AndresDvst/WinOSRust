@@ -16,6 +16,7 @@ fn update(id: &str, title: &str, class: &str) -> DriverUpdate {
         title: title.into(),
         class: class.into(),
         manufacturer: title.split(" - ").next().unwrap_or_default().into(),
+        ..DriverUpdate::default()
     }
 }
 
@@ -94,16 +95,25 @@ fn the_search_result_is_parsed_and_bad_entries_are_dropped() {
 fn driver_cards_read_well_in_spanish() {
     let nv = update(NV, "NVIDIA - Display - 32.0.15.6094", "Display");
     assert_eq!(card_name(&nv), "NVIDIA · Display");
-    assert_eq!(card_detail(&nv), "Gráfica · 32.0.15.6094");
+    assert_eq!(card_detail(&nv), "Nuevo: 32.0.15.6094 · NVIDIA");
     let audio = update(
         RT,
         "Realtek Semiconductor Corp. - MEDIA - 6.0.9600.1",
         "MEDIA",
     );
-    assert_eq!(card_detail(&audio), "Audio · 6.0.9600.1");
+    assert_eq!(
+        card_detail(&audio),
+        "Nuevo: 6.0.9600.1 · Realtek Semiconductor Corp."
+    );
     let odd = update(RT, "Some vendor driver update", "Firmware");
     assert_eq!(card_name(&odd), "Some vendor driver update");
-    assert_eq!(card_detail(&odd), "Firmware");
+    assert_eq!(card_detail(&odd), "Some vendor driver update");
+    let dated = DriverUpdate {
+        date: "2025-03-04".into(),
+        manufacturer: String::new(),
+        ..odd
+    };
+    assert_eq!(card_detail(&dated), "Nuevo: 2025-03-04");
     assert_eq!(mono("NVIDIA"), "Nv");
     assert_eq!(mono("Intel"), "In");
     assert_eq!(mono("realtek"), "Re");
@@ -126,6 +136,7 @@ fn the_install_result_lists_what_went_in_and_asks_for_a_reboot() {
             missing: vec![RT.to_owned()],
             reboot: true,
             titles: vec![],
+            skipped_firmware: false,
         }
     );
     let text = format!(
@@ -139,6 +150,7 @@ fn the_install_result_lists_what_went_in_and_asks_for_a_reboot() {
             missing: vec![],
             reboot: false,
             titles: vec![(NV.to_owned(), "NVIDIA - Display - 32.0.15.6094".to_owned())],
+            skipped_firmware: false,
         }
     );
     assert_eq!(
@@ -148,6 +160,14 @@ fn the_install_result_lists_what_went_in_and_asks_for_a_reboot() {
             ..Installed::default()
         }
     );
+    assert_eq!(
+        parse_install(&format!("firmware {NV}\r\n"), None),
+        Installed {
+            skipped_firmware: true,
+            ..Installed::default()
+        }
+    );
+    assert!(!parse_install("firmware nope\r\n", None).skipped_firmware);
 }
 
 #[test]
@@ -198,6 +218,24 @@ fn the_scripts_reset_modules_and_never_evaluate_text() {
 }
 
 #[test]
+fn installing_everything_skips_firmware_before_it_is_counted() {
+    let skip = INSTALL_SCRIPT
+        .find("if ($all -and ([string]$u.DriverClass -eq 'Firmware' -or [string]$u.Title -match '\\b(Firmware|BIOS|UEFI)\\b' -or @($u.Categories | Where-Object { [string]$_.Name -match 'Firmware' }).Count -gt 0)) {")
+        .expect("firmware skip");
+    let found = INSTALL_SCRIPT
+        .find("Write-Result \"found $id\"")
+        .expect("found");
+    assert!(skip < found);
+    assert!(INSTALL_SCRIPT[skip..found].contains("Write-Result \"firmware $id\""));
+    assert!(INSTALL_SCRIPT[skip..found].contains("continue"));
+}
+
+#[test]
+fn a_zero_com_date_is_not_sent() {
+    assert!(SEARCH_SCRIPT.contains("$u.DriverVerDate -and $u.DriverVerDate.Year -gt 1980"));
+}
+
+#[test]
 fn devices_give_names_and_vendors() {
     let found = devices(
         &[
@@ -244,7 +282,7 @@ fn devices_give_names_and_vendors() {
         ]
     );
     assert_eq!(
-        vendors_of(&found),
+        vendors_of(&found, &[]),
         BTreeSet::from([Hardware::Nvidia, Hardware::Amd])
     );
 
@@ -266,7 +304,7 @@ fn devices_give_names_and_vendors() {
     assert_eq!(intel[0].vendor, Some(Hardware::Intel));
     assert_eq!(intel[1].kind, DeviceKind::Cpu);
     assert_eq!(intel[1].vendor, Some(Hardware::Intel));
-    assert_eq!(vendors_of(&intel), BTreeSet::from([Hardware::Intel]));
+    assert_eq!(vendors_of(&intel, &[]), BTreeSet::from([Hardware::Intel]));
 
     let vm = devices(
         &[(
@@ -283,6 +321,6 @@ fn devices_give_names_and_vendors() {
             vendor: None,
         }]
     );
-    assert!(vendors_of(&vm).is_empty());
+    assert!(vendors_of(&vm, &[]).is_empty());
     assert!(devices(&[], None).is_empty());
 }

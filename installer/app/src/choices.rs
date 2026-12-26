@@ -8,8 +8,10 @@ use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, Timer, 
 use winosrust_core::catalog::{
     App, Catalog, Flag, RoleMode, Savings, Screen, Source, Status as Waiting, Theme,
 };
-use winosrust_core::drivers::{DriverUpdate, Search, card_detail, card_name, chosen_found, mono};
-use winosrust_core::hw::{Detected, Device, DeviceKind, vendors_of};
+use winosrust_core::drivers::{
+    DriverUpdate, Entry, Group, Search, chosen_found, entries, firmware, mono, offered,
+};
+use winosrust_core::hw::{Detected, Device, DeviceKind, PnpDevice, vendors_of};
 use winosrust_core::rules::{self, Avail, Env, Reason, Resolution, RuleError, Selection};
 use winosrust_core::text::fold;
 
@@ -65,6 +67,10 @@ pub struct Choices {
     question_cards: Vec<Rc<VecModel<Card>>>,
     host: Option<Arc<dyn Host>>,
     found: Vec<DriverUpdate>,
+    pnp: Vec<PnpDevice>,
+    driver_groups: Rc<VecModel<Section>>,
+    group_models: Vec<(Group, Rc<VecModel<Card>>)>,
+    searched: bool,
     scan: DriverScan,
     all_drivers: bool,
     inbox: Option<Receiver<Search>>,
@@ -199,6 +205,10 @@ impl Choices {
             question_cards: Vec::new(),
             host,
             found: Vec::new(),
+            pnp: Vec::new(),
+            driver_groups: Rc::new(VecModel::default()),
+            group_models: Vec::new(),
+            searched: false,
             scan: DriverScan::Searching,
             all_drivers: true,
             inbox: None,
@@ -219,18 +229,20 @@ impl Choices {
         let found = match &self.host {
             Some(host) => host.hardware(&self.cat),
             None => {
-                let devices = fake::devices();
+                let (devices, pnp) = (fake::devices(), fake::pnp());
                 Detected {
                     env: Env {
-                        vendors: vendors_of(&devices),
+                        vendors: vendors_of(&devices, &pnp),
                         appx: BTreeSet::new(),
                     },
                     devices,
+                    pnp,
                     error: None,
                 }
             }
         };
         self.env = found.env;
+        self.pnp = found.pnp;
         let cards: Vec<crate::Hardware> = found.devices.iter().map(hardware_card).collect();
         let wizard = app.global::<Wizard>();
         wizard.set_hardware(ModelRc::new(VecModel::from(cards)));
@@ -370,15 +382,19 @@ impl Choices {
         let wizard = app.global::<Wizard>();
         let (scan, error) = match search {
             Search::Found(list) => {
+                let list = offered(list, &self.pnp);
                 let ids: Vec<String> = list.iter().map(|u| u.id.clone()).collect();
                 let kept: Vec<String> = self.drivers.iter().cloned().collect();
                 let mut drivers: BTreeSet<String> = chosen_found(&kept, &ids).into_iter().collect();
                 drivers.extend(
-                    ids.into_iter()
-                        .filter(|id| !self.found.iter().any(|u| &u.id == id)),
+                    list.iter()
+                        .filter(|u| !self.found.iter().any(|f| f.id == u.id))
+                        .filter(|u| !firmware(u, &self.pnp))
+                        .map(|u| u.id.clone()),
                 );
                 self.drivers = drivers;
                 self.found = list;
+                self.searched = true;
                 (DriverScan::Found, String::new())
             }
             Search::NeedsAdmin => (DriverScan::Later, String::new()),
@@ -437,6 +453,7 @@ impl Choices {
         let wizard = app.global::<Wizard>();
 
         wizard.set_updates(ModelRc::from(self.updates.clone()));
+        wizard.set_driver_groups(ModelRc::from(self.driver_groups.clone()));
         let vendor = self.ids(|a| a.screen == Screen::Drivers);
         let vendor = self.slot(vendor, None, Look::Plain);
         wizard.set_vendor_apps(self.model(vendor));
@@ -723,6 +740,7 @@ impl Choices {
             .ids
             .iter()
             .filter(|id| !self.replaced.contains(*id))
+            .filter(|id| !matches!(self.avail.get(*id), Some(Avail::Off(Reason::NoHardware(_)))))
             .filter_map(|id| self.app(id))
             .filter(|a| {
                 !slot.search
@@ -893,34 +911,90 @@ impl Choices {
         self.ask();
     }
 
-    fn drivers_refresh(&self) {
-        if self.scan == DriverScan::Later {
-            let all = Card {
+    fn driver_card(&self, e: &Entry) -> Card {
+        Card {
+            id: e.id.as_str().into(),
+            name: e.name.as_str().into(),
+            desc: if e.info { "" } else { e.detail.as_str() }.into(),
+            reason: if e.info { e.detail.as_str() } else { "" }.into(),
+            mono: mono(&e.maker).into(),
+            logo: LogoKind::Mono,
+            chips: ModelRc::new(VecModel::from(
+                e.flag
+                    .map(|text| chip(text, ChipKind::Warn))
+                    .into_iter()
+                    .collect::<Vec<_>>(),
+            )),
+            checked: !e.info && self.drivers.contains(&e.id),
+            state: if e.info {
+                CardState::Off
+            } else {
+                CardState::On
+            },
+            warn: e.firmware,
+            ..Default::default()
+        }
+    }
+
+    fn drivers_refresh(&mut self) {
+        let later = self.scan == DriverScan::Later;
+        let listed = entries(
+            (self.searched && !later).then_some(self.found.as_slice()),
+            &self.pnp,
+        );
+        let cards: Vec<Card> = if later {
+            vec![Card {
                 id: ALL_DRIVERS.into(),
                 name: "Instalar los drivers que ofrezca Windows Update".into(),
-                desc: "Se buscan con permiso de administrador.".into(),
+                desc: "Se buscan con permiso de administrador. Sin firmware ni BIOS.".into(),
                 mono: "WU".into(),
                 logo: LogoKind::Mono,
                 checked: self.all_drivers,
                 ..Default::default()
-            };
-            update(&self.updates, vec![all]);
+            }]
+        } else {
+            listed
+                .iter()
+                .filter(|e| !e.info)
+                .map(|e| self.driver_card(e))
+                .collect()
+        };
+        update(&self.updates, cards);
+        let mut groups: Vec<(Group, Vec<Card>)> = Vec::new();
+        for e in &listed {
+            let card = self.driver_card(e);
+            match groups.last_mut() {
+                Some((group, cards)) if *group == e.group => cards.push(card),
+                _ => groups.push((e.group, vec![card])),
+            }
+        }
+        let same_groups = groups.len() == self.group_models.len()
+            && groups
+                .iter()
+                .zip(&self.group_models)
+                .all(|((a, _), (b, _))| a == b);
+        if same_groups {
+            for ((_, cards), (_, model)) in groups.into_iter().zip(&self.group_models) {
+                update(model, cards);
+            }
             return;
         }
-        let cards: Vec<Card> = self
-            .found
+        self.group_models = groups
+            .into_iter()
+            .map(|(group, cards)| (group, Rc::new(VecModel::from(cards))))
+            .collect();
+        let sections: Vec<Section> = self
+            .group_models
             .iter()
-            .map(|u| Card {
-                id: u.id.as_str().into(),
-                name: card_name(u).into(),
-                desc: card_detail(u).into(),
-                mono: mono(&u.manufacturer).into(),
-                logo: LogoKind::Mono,
-                checked: self.drivers.contains(&u.id),
+            .map(|(group, model)| Section {
+                key: group.key().into(),
+                title: group.title().into(),
+                columns: 3,
+                cards: ModelRc::from(model.clone()),
                 ..Default::default()
             })
             .collect();
-        update(&self.updates, cards);
+        self.driver_groups.set_vec(sections);
     }
 
     fn ask(&mut self) {
@@ -1096,6 +1170,8 @@ impl Choices {
     pub fn toggle_driver(&mut self, id: &str) {
         if id == ALL_DRIVERS {
             self.all_drivers = !self.all_drivers;
+        } else if !self.found.iter().any(|u| u.id == id) {
+            return;
         } else if !self.drivers.remove(id) {
             self.drivers.insert(id.to_owned());
         }
