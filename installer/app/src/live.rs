@@ -37,6 +37,9 @@ pub const NOT_READY: &str = "El proceso de administrador no llegó a estar listo
 pub const UNCHECKED: &str = "No se pudo comprobar si WinOSRust ya está abierto";
 pub const ELEVATED: &str =
     "Abre WinOSRust sin \"Ejecutar como administrador\"; ya pedirá permiso cuando haga falta.";
+pub const NO_TASK: &str =
+    "No se pudo usar la tarea de reanudación, así que se vuelve a pedir permiso de administrador";
+pub const MANUAL: &str = "Después de reiniciar, abre WinOSRust a mano para terminar la instalación";
 pub const CRASHED: &str = "La instalación se detuvo por un fallo interno. Revisa el registro.";
 
 pub enum Launched {
@@ -60,6 +63,8 @@ pub trait Host: Send + Sync {
     fn reboot(&self) -> Result<(), String>;
     fn hardware(&self, catalog: &Catalog) -> Detected;
     fn search_drivers(&self) -> Search;
+    fn relaunch(&self, selection: &Path) -> Launched;
+    fn resume_at_logon(&self, on: bool) -> Result<(), String>;
 }
 
 pub fn machine_root(host: &dyn Host) -> Option<PathBuf> {
@@ -84,6 +89,7 @@ pub struct Job {
     pub boot: String,
     pub expected: Plan,
     pub ready: Option<Option<String>>,
+    pub relaunch: bool,
     pub cancel: Arc<AtomicBool>,
 }
 
@@ -175,7 +181,16 @@ fn session(job: &Job, tx: &Sender<Msg>, wake: &dyn Fn()) -> Result<UserExit, Str
         let _ = tx.send(Msg::Note(text));
         wake();
     };
-    let launched: Box<dyn Fn() -> bool + Send> = match host.launch(&user.join(SELECTION)) {
+    let selection = user.join(SELECTION);
+    let started = match job.relaunch.then(|| host.relaunch(&selection)) {
+        Some(Launched::Failed(text)) => {
+            note(format!("{NO_TASK} ({text})."));
+            host.launch(&selection)
+        }
+        Some(started) => started,
+        None => host.launch(&selection),
+    };
+    let launched: Box<dyn Fn() -> bool + Send> = match started {
         Launched::Running(alive) => alive,
         Launched::Denied if job.ready.is_some() => {
             return Err(format!(

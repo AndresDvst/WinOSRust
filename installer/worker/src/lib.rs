@@ -10,8 +10,10 @@ use winosrust_core::state::StateError;
 pub mod exec;
 pub mod files;
 pub mod gui;
+pub mod install;
 pub mod lock;
 pub mod process;
+pub mod resume;
 pub mod system;
 pub mod worker;
 
@@ -101,5 +103,16 @@ pub fn run_cli(task: WorkerTask) -> ExitCode {
 #[cfg(not(windows))]
 pub fn run_cli(task: WorkerTask) -> ExitCode {
     eprintln!("the worker only runs on Windows ({task:?})");
+    ExitCode::FAILURE
+}
+
+#[cfg(windows)]
+pub fn uninstall_cli() -> ExitCode {
+    windows::uninstall_main()
+}
+
+#[cfg(not(windows))]
+pub fn uninstall_cli() -> ExitCode {
+    eprintln!("--uninstall-self only runs on Windows");
     ExitCode::FAILURE
 }

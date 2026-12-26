@@ -116,3 +116,29 @@ fn cli_errors_are_std_errors() {
         "--worker needs an absolute path, not \"a.json\""
     );
 }
+
+#[test]
+fn the_worker_uninstalls_itself_only_when_asked_together_with_the_flag() {
+    assert_eq!(
+        run(&["--worker", "--uninstall-self"]),
+        Ok(Command::Worker(WorkerTask::UninstallSelf))
+    );
+    assert_eq!(
+        run(&["--uninstall-self", "--worker"]),
+        Ok(Command::Worker(WorkerTask::UninstallSelf))
+    );
+    assert_eq!(
+        run(&["--worker", r"C:\a.json", "--uninstall-self"]),
+        Err(CliError::Conflict(
+            "--worker <path>".into(),
+            "--uninstall-self".into()
+        ))
+    );
+    assert_eq!(
+        run(&["--worker", "--uninstall-self", "--undo"]),
+        Err(CliError::Conflict(
+            "--worker --uninstall-self".into(),
+            "--undo".into()
+        ))
+    );
+}

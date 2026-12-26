@@ -1050,3 +1050,65 @@ fn the_user_tweaks_step_may_only_record_tweaks_of_its_level() {
         assert!(record.entries().is_empty());
     }
 }
+
+fn self_install() -> UndoEntry {
+    UndoEntry::SelfInstall {
+        run: "r1".into(),
+        step: "self-install".into(),
+        exe: r"C:\Program Files\WinOSRust\winosrust.exe".into(),
+        shortcut: r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\WinOSRust.lnk".into(),
+        key: r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WinOSRust".into(),
+    }
+}
+
+#[test]
+fn the_installed_copy_is_recorded_but_undo_leaves_it_for_uninstall_self() {
+    let cat = Catalog::embedded();
+    let s = sel(&["argus"]);
+    let p = plan(&cat, &s);
+    let mut state = State::new(Mode::Installed, "0.1.0", s);
+    let mut record = UndoRecord::new();
+    apply(
+        &mut state,
+        &mut record,
+        &cat,
+        &p,
+        &[ev("self-install", StepStatus::Ok, vec![self_install()])],
+    )
+    .expect("self-install");
+    assert_eq!(record.entries(), vec![self_install()]);
+    let bytes = record.to_bytes().expect("bytes");
+    assert!(
+        String::from_utf8_lossy(&bytes).contains("\"kind\": \"selfinstall\""),
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    assert_eq!(UndoRecord::from_bytes(&bytes).expect("read"), record);
+    let undo = undo_plan(&record);
+    assert!(undo.steps.is_empty() && undo.cannot.is_empty(), "{undo:?}");
+}
+
+#[test]
+fn only_the_worker_step_may_record_the_installed_copy() {
+    let cat = Catalog::embedded();
+    let s = sel(&["argus"]);
+    let p = plan(&cat, &s);
+    let mut state = State::new(Mode::Installed, "0.1.0", s);
+    let mut record = UndoRecord::new();
+    let e = ev("self-install", StepStatus::Ok, vec![self_install()]);
+    let log = Log::from_events(std::slice::from_ref(&e));
+    assert!(
+        apply_event(
+            &mut state,
+            &mut record,
+            &cat,
+            &p,
+            &log,
+            Process::User,
+            "r1",
+            &e
+        )
+        .is_err()
+    );
+    assert!(record.entries().is_empty());
+}

@@ -430,6 +430,12 @@ fn prepare_resume(
     if run.borrow().host.is_some() {
         if let Err(text) = live_run::resume(app, choices, run) {
             note(app, &text);
+            let host = run.borrow().host.clone();
+            if text == live::ABSENT
+                && let Some(host) = host
+            {
+                let _ = host.resume_at_logon(false);
+            }
             if explicit {
                 wizard.set_resume_failed(true);
                 wizard.set_screen(RESUME);

@@ -82,6 +82,7 @@ impl Choices {
 
     fn step_row(&self, step: &Step) -> StepRow {
         let (kind, item, name) = match &step.action {
+            StepAction::SelfInstall => ("self-install", "", String::new()),
             StepAction::RestorePoint => ("restore", "", String::new()),
             StepAction::Tweaks(_) => ("tweaks", "", String::new()),
             StepAction::TweaksUser(_) => ("tweaks-user", "", String::new()),

@@ -114,7 +114,12 @@ fn attach(app: &AppWindow, run: &mut Run, live: Live) {
     run.live = Some(live);
 }
 
-fn begin(app: &AppWindow, shared: &Shared, ready: Option<Option<String>>) -> Result<(), String> {
+fn begin(
+    app: &AppWindow,
+    shared: &Shared,
+    ready: Option<Option<String>>,
+    relaunch: bool,
+) -> Result<(), String> {
     {
         let mut run = shared.borrow_mut();
         let live = run.live.as_mut().ok_or(live::ABSENT)?;
@@ -140,6 +145,7 @@ fn begin(app: &AppWindow, shared: &Shared, ready: Option<Option<String>>) -> Res
                 boot: live.boot.clone(),
                 expected: live.expected.clone(),
                 ready,
+                relaunch,
                 cancel: live.cancel.clone(),
             },
             tx,
@@ -179,7 +185,7 @@ pub fn install(
     gui::write_selection(&host.user_root(), &id, &selection).map_err(|err| err.to_string())?;
     let live = Live::new(host, id, boot, plan.clone(), plan, choices);
     attach(app, &mut shared.borrow_mut(), live);
-    begin(app, shared, None)
+    begin(app, shared, None, false)
 }
 
 pub fn retry(app: &AppWindow, shared: &Shared, item: &str) -> Result<(), String> {
@@ -220,7 +226,7 @@ pub fn retry(app: &AppWindow, shared: &Shared, item: &str) -> Result<(), String>
         stop: &|| false,
     };
     gui::retry(&cfg, &items).map_err(|err| err.to_string())?;
-    begin(app, shared, Some(before))
+    begin(app, shared, Some(before), false)
 }
 
 pub fn resume(
@@ -257,7 +263,12 @@ pub fn resume_now(app: &AppWindow, shared: &Shared) {
         return;
     }
     shared.borrow().clock.stop();
-    if let Err(text) = begin(app, shared, None) {
+    let before = shared.borrow().live.as_ref().map(|live| {
+        live::machine_dir(&*live.host, &live.run)
+            .as_deref()
+            .and_then(gui::ready_token)
+    });
+    if let Err(text) = begin(app, shared, before, true) {
         note(app, &text);
     }
 }
@@ -317,8 +328,19 @@ fn conclude(app: &AppWindow, run: &mut Run, result: Result<UserExit, String>) {
         return;
     };
     live.inbox = None;
-    if let Err(text) = result {
-        live.note(text);
+    match result {
+        Err(text) => live.note(text),
+        Ok(exit @ (UserExit::Done | UserExit::NeedReboot)) => {
+            let reboot = exit == UserExit::NeedReboot;
+            if let Err(text) = live.host.resume_at_logon(reboot) {
+                live.note(if reboot {
+                    format!("{} ({text}).", live::MANUAL)
+                } else {
+                    format!("No se pudo quitar la entrada de inicio de sesión: {text}")
+                });
+            }
+        }
+        Ok(UserExit::Stopped) => {}
     }
     let mut lines = live.notes.clone();
     for line in live::notes(&*live.host, &live.run, live.mark) {

@@ -3,19 +3,22 @@ use std::io;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use winosrust_core::args::{SystemRoot, WinPath, reboot};
 use winosrust_core::catalog::Catalog;
 use winosrust_core::drivers::Search;
 use winosrust_core::hw::Detected;
+use winosrust_core::task::{run_value, schtasks_run};
 use winosrust_worker::exec::Executor;
+use winosrust_worker::files::{READY, machine_run, run_id};
 use winosrust_worker::process::ProcessRunner;
 use winosrust_worker::system::drivers::{DRIVERS_TIMEOUT, search_drivers};
 use winosrust_worker::system::{INSTALL_TIMEOUT, LIST_TIMEOUT, System, TAIL};
 use winosrust_worker::windows::{
-    LaunchError, boot_id, detect, documents, elevated, launch_worker, local_app_data,
-    machine_trusted, program_data, program_files, system_root, winget_path,
+    LaunchError, boot_id, detect, documents, elevated, install_dir, installed_exe,
+    launch_worker, local_app_data, machine_trusted, program_data, program_files,
+    set_resume_at_logon, system_root, winget_path, worker_alive,
 };
 
 use crate::live::{Host, Launched};
@@ -27,6 +30,7 @@ const LONGEST: u64 = if DRIVERS_TIMEOUT.as_secs() > INSTALL_TIMEOUT.as_secs() {
     INSTALL_TIMEOUT.as_secs()
 };
 const QUIET: Duration = Duration::from_secs(2 * LIST_TIMEOUT.as_secs() + LONGEST + 5 * 60);
+const TASK_START: Duration = Duration::from_secs(60);
 
 pub struct WindowsHost {
     machine: PathBuf,
@@ -59,6 +63,29 @@ impl WindowsHost {
             kill_on_close,
         }
     }
+
+    fn hidden(&self, program: &str, args: &[String]) -> Result<(), String> {
+        let status = Command::new(program)
+            .args(args)
+            .current_dir(self.system32())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(NO_WINDOW)
+            .status()
+            .map_err(|err| format!("No se pudo ejecutar {program}: {err}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("{program} devolvió {status}"))
+        }
+    }
+}
+
+fn ready_pid(ready: &Path) -> Option<(String, u32)> {
+    let text = std::fs::read_to_string(ready).ok()?;
+    let pid = text.split_whitespace().next()?.parse().ok()?;
+    Some((text, pid))
 }
 
 impl Host for WindowsHost {
@@ -132,19 +159,40 @@ impl Host for WindowsHost {
 
     fn reboot(&self) -> Result<(), String> {
         let cmd = reboot(&self.root);
-        let status = Command::new(&cmd.program)
-            .args(&cmd.args)
-            .current_dir(self.system32())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(NO_WINDOW)
-            .status()
-            .map_err(|err| format!("No se pudo ejecutar {}: {err}", cmd.program))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("shutdown devolvió {status}"))
+        self.hidden(&cmd.program, &cmd.args)
+    }
+
+    fn relaunch(&self, selection: &Path) -> Launched {
+        let Ok(run) = run_id(selection) else {
+            return Launched::Failed(format!("{} no es una ruta válida", selection.display()));
+        };
+        let ready = machine_run(&self.machine, &run).join(READY);
+        let before = ready_pid(&ready).map(|(text, _)| text);
+        let cmd = schtasks_run(&self.root);
+        if let Err(text) = self.hidden(&cmd.program, &cmd.args) {
+            return Launched::Failed(text);
+        }
+        let started = Instant::now();
+        Launched::Running(Box::new(move || match ready_pid(&ready) {
+            Some((text, pid)) if before.as_deref() != Some(text.as_str()) => worker_alive(pid),
+            _ => started.elapsed() < TASK_START,
+        }))
+    }
+
+    fn resume_at_logon(&self, on: bool) -> Result<(), String> {
+        if !on {
+            return set_resume_at_logon(None).map_err(|err| err.to_string());
+        }
+        let exe = installed_exe().map_err(|err| err.to_string())?;
+        let trusted = install_dir()
+            .and_then(|dir| machine_trusted(&dir))
+            .unwrap_or(false);
+        let path = exe.to_str().and_then(|p| WinPath::new(p).ok());
+        match path {
+            Some(path) if trusted && exe.is_file() => {
+                set_resume_at_logon(Some(&run_value(&path))).map_err(|err| err.to_string())
+            }
+            _ => Err(format!("WinOSRust no está instalado en {}", exe.display())),
         }
     }
 

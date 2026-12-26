@@ -13,6 +13,7 @@ use winosrust_app::live::{self, Host};
 use winosrust_app::ui::{self, Options};
 use winosrust_app::{StepState, Wizard};
 use winosrust_core::rules::Selection;
+use winosrust_core::run::StepStatus;
 use winosrust_core::state::{Pending, State};
 use winosrust_worker::exec::Outcome;
 use winosrust_worker::files::{
@@ -197,8 +198,56 @@ fn resume_reads_the_plan_the_worker_kept() {
     assert_eq!(wizard.get_done(), total);
     assert_eq!(wizard.get_fail_count(), 0);
     assert_eq!(host.launched(), 2);
+    assert_eq!(host.relaunched(), 1);
+    assert_eq!(host.logon(), [true, false]);
     assert_eq!(host.runs(), [run]);
     assert_eq!(notes(&wizard), ["bad [2Jline"]);
+}
+
+#[test]
+fn without_the_resume_task_the_resume_asks_for_admin_again() {
+    let h = harness();
+    let (host, run, _) = rebooted(&h, "no-task");
+    host.no_task.store(true, Ordering::SeqCst);
+    let app = open(
+        &h,
+        &host,
+        Options {
+            resume: true,
+            ..quiet()
+        },
+    );
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_resume_now();
+    finish(&h, &wizard);
+    assert_eq!(wizard.get_fail_count(), 0, "{:?}", notes(&wizard));
+    assert_eq!((host.relaunched(), host.launched()), (1, 2));
+    assert_eq!(host.runs(), [run]);
+    assert!(
+        notes(&wizard)
+            .iter()
+            .any(|n| n.contains("tarea de reanudación")),
+        "{:?}",
+        notes(&wizard)
+    );
+}
+
+#[test]
+fn a_reboot_without_the_installed_copy_says_to_reopen_by_hand() {
+    let h = harness();
+    let reboot = Fake::new().on("drivers", Outcome::new(StepStatus::RebootNeeded));
+    let host = Arc::new(TestHost::new("no-copy", vec![reboot]));
+    host.no_installed_copy.store(true, Ordering::SeqCst);
+    let app = install(&h, &host);
+    let wizard = app.global::<Wizard>();
+    finish(&h, &wizard);
+    assert!(wizard.get_reboot_pending());
+    assert!(host.logon().is_empty());
+    assert!(
+        notes(&wizard).iter().any(|n| n.contains("a mano")),
+        "{:?}",
+        notes(&wizard)
+    );
 }
 
 #[test]
@@ -217,6 +266,7 @@ fn resume_without_a_pending_run_says_so() {
     assert_eq!(wizard.get_screen(), ui::RESUME);
     assert!(wizard.get_resume_failed());
     assert_eq!(host.launched(), 0);
+    assert_eq!(host.logon(), [false]);
 }
 
 #[test]

@@ -21,6 +21,7 @@ use winosrust_core::winget_codes::{WingetClass, classify};
 
 use crate::exec::{Attempt, Executor, Outcome};
 use crate::files::{FILE_CAP, ensure_dir, machine_run, read_optional};
+use crate::install::{Install, self_install};
 use crate::process::{CmdResult, Runner};
 
 pub mod drivers;
@@ -79,6 +80,7 @@ pub struct System<R: Runner> {
     pub root: SystemRoot,
     pub runner: R,
     pub work: PathBuf,
+    pub install: Option<Install>,
     refreshed: bool,
 }
 
@@ -194,6 +196,7 @@ impl<R: Runner> System<R> {
             root,
             runner,
             work,
+            install: None,
             refreshed: false,
         }
     }
@@ -475,6 +478,16 @@ impl<R: Runner> System<R> {
 impl<R: Runner> Executor for System<R> {
     fn run(&mut self, run: &str, step: &Step, attempt: &Attempt) -> Outcome {
         let id = match &step.action {
+            StepAction::SelfInstall => {
+                return self_install(
+                    &mut self.runner,
+                    &self.root,
+                    self.install.as_ref(),
+                    &self.work,
+                    run,
+                    &step.id,
+                );
+            }
             StepAction::RestorePoint => return self.restore(run),
             StepAction::Tweaks(level) => {
                 return self.tweaks(run, &step.id, *level, Pass::Machine);

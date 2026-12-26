@@ -50,6 +50,11 @@ fn phases_follow_the_plan() {
     s.appx_remove = BTreeSet::from(["Microsoft.BingNews".to_string()]);
     s.drivers = strings(&["11111111-1111-4111-8111-111111111111"]);
     let p = plan(&cat, &s);
+    let install = &p.steps[0];
+    assert_eq!(install.id, "self-install");
+    assert_eq!((install.phase, install.process), (1, Process::Worker));
+    assert_eq!(install.action, StepAction::SelfInstall);
+    assert!(install.deps.is_empty());
     let restore = step(&p, "restore");
     assert_eq!((restore.phase, restore.process), (1, Process::Worker));
     assert_eq!(restore.action, StepAction::RestorePoint);
@@ -114,7 +119,16 @@ fn optional_steps_are_left_out_when_not_chosen() {
     let cat = Catalog::embedded();
     let p = plan(&cat, &sel(&["windows-terminal", "smooth", "smooth-search"]));
     let ids: Vec<&str> = p.steps.iter().map(|s| s.id.as_str()).collect();
-    assert_eq!(ids, ["restore", "install:git", "install:smooth", "summary"]);
+    assert_eq!(
+        ids,
+        [
+            "self-install",
+            "restore",
+            "install:git",
+            "install:smooth",
+            "summary"
+        ]
+    );
 }
 
 #[test]

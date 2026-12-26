@@ -15,12 +15,12 @@ use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW,
 };
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CANCELLED, ERROR_INSUFFICIENT_BUFFER,
-    ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE,
-    INVALID_HANDLE_VALUE, LocalFree, WAIT_TIMEOUT,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_CANCELLED, ERROR_FILE_NOT_FOUND,
+    ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, GENERIC_READ, GENERIC_WRITE,
+    GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree, STILL_ACTIVE, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSecurityDescriptorToStringSecurityDescriptorW,
+    ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
     ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
     SE_FILE_OBJECT, SetSecurityInfo,
 };
@@ -35,8 +35,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT,
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED,
     FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    GetFinalPathNameByHandleW, OPEN_ALWAYS, OPEN_EXISTING, READ_CONTROL, VOLUME_NAME_DOS,
-    WRITE_DAC,
+    GetFinalPathNameByHandleW, MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW, OPEN_ALWAYS,
+    OPEN_EXISTING, READ_CONTROL, VOLUME_NAME_DOS, WRITE_DAC,
 };
 use windows_sys::Win32::Storage::Packaging::Appx::{
     FindPackagesByPackageFamily, GetPackagePathByFullName, PACKAGE_FILTER_HEAD,
@@ -51,19 +51,21 @@ use windows_sys::Win32::System::LibraryLoader::{
     LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
 };
 use windows_sys::Win32::System::Registry::{
-    HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
 };
 use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken, WaitForSingleObject,
+    GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcess, OpenProcessToken,
+    PROCESS_QUERY_LIMITED_INFORMATION, WaitForSingleObject,
 };
 use windows_sys::Win32::System::WindowsProgramming::{GetComputerNameW, GetUserNameW};
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_Documents, FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_ProgramData,
-    FOLDERID_ProgramFiles, FOLDERID_ProgramFilesCommon, FOLDERID_ProgramFilesCommonX86,
-    FOLDERID_ProgramFilesX86, FOLDERID_Public, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT,
-    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
-    SHGetKnownFolderPath, ShellExecuteExW,
+    FOLDERID_CommonPrograms, FOLDERID_Documents, FOLDERID_LocalAppData, FOLDERID_Profile,
+    FOLDERID_ProgramData, FOLDERID_ProgramFiles, FOLDERID_ProgramFilesCommon,
+    FOLDERID_ProgramFilesCommonX86, FOLDERID_ProgramFilesX86, FOLDERID_Public,
+    FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC,
+    SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows_sys::core::{GUID, PWSTR};
@@ -73,12 +75,16 @@ use winosrust_core::catalog::Catalog;
 use winosrust_core::cli::WorkerTask;
 use winosrust_core::hw::{Detected, Device, devices, vendors_of};
 use winosrust_core::rules::Env;
+use winosrust_core::task::{RUN_KEY, RUN_VALUE};
 
 use crate::WorkerError;
-use crate::files::{empty_dir, ensure_dir, note_error, now, plain, run_id};
+use crate::files::{empty_dir, ensure_dir, lock_path, note_error, now, plain, run_id};
+use crate::install::{EXE, Install, uninstall_self};
+use crate::lock::Lock;
 use crate::process::{Folders, ProcessRunner, clean_env};
+use crate::resume::{Target, after_run, remove_task};
 use crate::system::{FAMILY, System, TAIL, pick_winget};
-use crate::worker::{self, Config};
+use crate::worker::{self, Config, Exit};
 
 const MACHINE_SDDL: &str = "O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)";
 const LOCK_SDDL: &str = "O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)";
@@ -656,10 +662,14 @@ impl Drop for Elevated {
 }
 
 pub fn launch_worker(selection: &WinPath) -> Result<Elevated, LaunchError> {
+    launch_elevated(&format!("--worker \"{}\"", selection.as_str()))
+}
+
+fn launch_elevated(params: &str) -> Result<Elevated, LaunchError> {
     let exe = std::env::current_exe().map_err(LaunchError::Failed)?;
     let verb = wide("runas");
     let file = wide(&exe);
-    let params = wide(format!("--worker \"{}\"", selection.as_str()));
+    let params = wide(params);
     let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
     info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
     info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
@@ -785,7 +795,162 @@ fn worker_env(root: &SystemRoot, machine: &Path) -> io::Result<Vec<(String, Stri
     }))
 }
 
+pub fn install_dir() -> io::Result<PathBuf> {
+    Ok(program_files()?.join("WinOSRust"))
+}
+
+pub fn installed_exe() -> io::Result<PathBuf> {
+    Ok(install_dir()?.join(EXE))
+}
+
+fn install_target() -> io::Result<Install> {
+    Ok(Install {
+        source: std::env::current_exe()?,
+        dir: install_dir()?,
+        shortcut: known_folder(&FOLDERID_CommonPrograms)?.join("WinOSRust.lnk"),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        secure: secure_machine_dir,
+    })
+}
+
+fn hold(path: &Path) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(path)
+}
+
+fn user_sid() -> io::Result<String> {
+    let buf = token_info(TokenUser)?;
+    let user = unsafe { &*buf.as_ptr().cast::<TOKEN_USER>() };
+    let mut out: PWSTR = null_mut();
+    if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut out) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let _free = Local(out.cast());
+    Ok(unsafe { from_wide_ptr(out) })
+}
+
+fn win_path(path: &Path) -> io::Result<WinPath> {
+    let text = text(path.to_path_buf())?;
+    WinPath::new(&text).map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))
+}
+
+fn resume_target(selection: &Path) -> io::Result<Option<Target>> {
+    let exe = installed_exe()?;
+    if !exe.is_file() || !machine_trusted(&install_dir()?)? {
+        return Ok(None);
+    }
+    Ok(Some(Target {
+        exe: win_path(&exe)?,
+        selection: win_path(selection)?,
+        user: user_sid()?,
+    }))
+}
+
+pub fn worker_alive(pid: u32) -> bool {
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return unsafe { GetLastError() } == ERROR_ACCESS_DENIED;
+    }
+    let mut code = 0u32;
+    let ok = unsafe { GetExitCodeProcess(process, &mut code) };
+    unsafe { CloseHandle(process) };
+    ok == 0 || code == STILL_ACTIVE as u32
+}
+
+pub fn set_resume_at_logon(value: Option<&str>) -> io::Result<()> {
+    let key = wide(RUN_KEY);
+    let name = wide(RUN_VALUE);
+    let err = match value {
+        Some(value) => {
+            let data = wide(value);
+            unsafe {
+                RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    key.as_ptr(),
+                    name.as_ptr(),
+                    REG_SZ,
+                    data.as_ptr().cast(),
+                    (data.len() * size_of::<u16>()) as u32,
+                )
+            }
+        }
+        None => match unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) }
+        {
+            ERROR_FILE_NOT_FOUND => ERROR_SUCCESS,
+            err => err,
+        },
+    };
+    if err == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(err as i32))
+    }
+}
+
+fn remove_now_or_at_boot(path: &Path) -> io::Result<()> {
+    let removed = if path.is_dir() {
+        fs::remove_dir(path)
+    } else {
+        fs::remove_file(path)
+    };
+    match removed {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Ok(()) => Ok(()),
+        Err(_) => {
+            let name = wide(path);
+            if unsafe { MoveFileExW(name.as_ptr(), null(), MOVEFILE_DELAY_UNTIL_REBOOT) } == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        }
+    }
+}
+
+fn plain_runner(root: &SystemRoot, machine: &Path) -> io::Result<ProcessRunner> {
+    Ok(ProcessRunner {
+        tail: TAIL,
+        dir: Some(PathBuf::from(root.as_str()).join("System32")),
+        env: Some(worker_env(root, machine)?),
+    })
+}
+
+fn uninstall(machine: &Path) -> Result<(), String> {
+    let _lock = Lock::acquire(&lock_path(machine)).map_err(|err| err.to_string())?;
+    let root = system_root().map_err(|err| err.to_string())?;
+    let install = install_target().map_err(|err| err.to_string())?;
+    let mut runner = plain_runner(&root, machine).map_err(|err| err.to_string())?;
+    uninstall_self(
+        &mut runner,
+        &root,
+        &install,
+        machine,
+        &mut remove_now_or_at_boot,
+    )
+}
+
+pub fn uninstall_main() -> ExitCode {
+    if let Err(err) = set_resume_at_logon(None) {
+        eprintln!("{err}");
+    }
+    match launch_elevated("--worker --uninstall-self") {
+        Ok(worker) => match worker.wait() {
+            Some(0) => ExitCode::SUCCESS,
+            _ => ExitCode::FAILURE,
+        },
+        Err(LaunchError::Denied) => ExitCode::from(4),
+        Err(LaunchError::Failed(err)) => {
+            eprintln!("{err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn apply(selection: &Path) -> Result<worker::Report, WorkerError> {
+    let _held = std::env::current_exe().and_then(|exe| hold(&exe));
     let machine = machine_dir()?;
     let setup = || -> Result<_, WorkerError> {
         let root = system_root()?;
@@ -823,8 +988,31 @@ fn apply(selection: &Path) -> Result<worker::Report, WorkerError> {
         env: Some(clean),
         kill_on_close: false,
     };
-    let mut exec = System::new(catalog.clone(), winget, root, runner, machine.clone());
+    let mut exec = System::new(
+        catalog.clone(),
+        winget,
+        root.clone(),
+        runner,
+        machine.clone(),
+    );
+    exec.install = install_target().ok();
     let report = worker::run(&cfg, &mut exec);
+    if let Ok(report) = &report
+        && let Ok(run) = run_id(selection)
+    {
+        let reboot = report.exit == Exit::NeedReboot;
+        let target = resume_target(selection).ok().flatten();
+        if let Err(err) = after_run(
+            &mut exec.runner,
+            &root,
+            &machine,
+            &run,
+            reboot,
+            target.as_ref(),
+        ) {
+            let _ = note_error(&machine, Some(&run), &err);
+        }
+    }
     if let Err(err) = empty_dir(&machine.join(TEMP)) {
         let _ = note_error(
             &machine,
@@ -839,10 +1027,32 @@ pub fn worker_main(task: WorkerTask) -> ExitCode {
     match task {
         WorkerTask::Undo => {
             if let Ok(machine) = machine_dir() {
+                if let Ok(root) = system_root()
+                    && let Ok(mut runner) = plain_runner(&root, &machine)
+                    && let Err(err) = remove_task(&mut runner, &root, &machine)
+                {
+                    let _ = note_error(&machine, None, &err);
+                }
                 let _ = note_error(&machine, None, UNDO_LATER);
             }
             eprintln!("{UNDO_LATER}");
             ExitCode::from(5)
+        }
+        WorkerTask::UninstallSelf => {
+            let result = machine_dir()
+                .map_err(|err| err.to_string())
+                .and_then(|machine| {
+                    uninstall(&machine).inspect_err(|err| {
+                        let _ = note_error(&machine, None, err);
+                    })
+                });
+            match result {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("{err}");
+                    ExitCode::FAILURE
+                }
+            }
         }
         WorkerTask::Apply(selection) => match apply(&selection) {
             Ok(report) => ExitCode::from(report.exit.code()),

@@ -106,6 +106,10 @@ pub struct TestHost {
     pub search_gate: Option<Arc<Gate>>,
     pub search_panics: AtomicBool,
     pub hardware_error: Mutex<Option<String>>,
+    pub relaunches: AtomicUsize,
+    pub no_task: AtomicBool,
+    pub logon: Mutex<Vec<bool>>,
+    pub no_installed_copy: AtomicBool,
 }
 
 impl TestHost {
@@ -138,6 +142,10 @@ impl TestHost {
             search_gate: None,
             search_panics: AtomicBool::new(false),
             hardware_error: Mutex::new(None),
+            relaunches: AtomicUsize::new(0),
+            no_task: AtomicBool::new(false),
+            logon: Mutex::new(Vec::new()),
+            no_installed_copy: AtomicBool::new(false),
         }
     }
 
@@ -165,6 +173,14 @@ impl TestHost {
 
     pub fn launched(&self) -> usize {
         self.launches.load(Ordering::SeqCst)
+    }
+
+    pub fn relaunched(&self) -> usize {
+        self.relaunches.load(Ordering::SeqCst)
+    }
+
+    pub fn logon(&self) -> Vec<bool> {
+        self.logon.lock().expect("logon").clone()
     }
 
     fn note_error(&self, selection: &Path) {
@@ -308,6 +324,22 @@ impl Host for TestHost {
         assert!(!self.search_panics.load(Ordering::SeqCst), "search crashed");
         self.search.lock().expect("search").clone()
     }
+
+    fn relaunch(&self, selection: &Path) -> Launched {
+        self.relaunches.fetch_add(1, Ordering::SeqCst);
+        if self.no_task.load(Ordering::SeqCst) {
+            return Launched::Failed("the task does not exist".into());
+        }
+        self.launch(selection)
+    }
+
+    fn resume_at_logon(&self, on: bool) -> Result<(), String> {
+        if on && self.no_installed_copy.load(Ordering::SeqCst) {
+            return Err("WinOSRust is not in Program Files".into());
+        }
+        self.logon.lock().expect("logon").push(on);
+        Ok(())
+    }
 }
 
 pub fn open(h: &Harness, host: &Arc<TestHost>, options: Options) -> AppWindow {
@@ -385,6 +417,8 @@ pub fn rebooted(h: &Harness, name: &str) -> (Arc<TestHost>, String, Plan) {
     let wizard = first.global::<Wizard>();
     finish(h, &wizard);
     assert!(wizard.get_reboot_pending());
+    assert_eq!(host.logon(), [true]);
+    assert_eq!(host.relaunched(), 0);
     wizard.invoke_reboot_now();
     assert_eq!(host.reboots.load(Ordering::SeqCst), 1);
     drop(first);

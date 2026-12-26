@@ -8,6 +8,7 @@ use crate::args::WinPath;
 pub enum WorkerTask {
     Apply(PathBuf),
     Undo,
+    UninstallSelf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,9 +83,22 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, CliEr
             flag.to_owned()
         }
     };
-    let undo_pair = |a: &str, b: &str| {
-        path.is_none() && matches!((a, b), ("--worker", "--undo") | ("--undo", "--worker"))
+    let paired = match flags.as_slice() {
+        _ if path.is_some() => None,
+        ["--worker", "--undo", ..] | ["--undo", "--worker", ..] => {
+            Some(("--undo", WorkerTask::Undo))
+        }
+        ["--worker", "--uninstall-self", ..] | ["--uninstall-self", "--worker", ..] => {
+            Some(("--uninstall-self", WorkerTask::UninstallSelf))
+        }
+        _ => None,
     };
+    if let Some((flag, task)) = paired {
+        return match flags.get(2) {
+            None => Ok(Command::Worker(task)),
+            Some(other) => Err(CliError::Conflict(format!("--worker {flag}"), name(other))),
+        };
+    }
     match flags.as_slice() {
         [] => Ok(Command::Wizard),
         [flag] => match *flag {
@@ -101,10 +115,6 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, CliEr
                     .map_err(|_| CliError::NotAbsolute(text))
             }
         },
-        [a, b] if undo_pair(a, b) => Ok(Command::Worker(WorkerTask::Undo)),
-        [a, b, c, ..] if undo_pair(a, b) => {
-            Err(CliError::Conflict("--worker --undo".to_owned(), name(c)))
-        }
         [a, b, ..] => Err(CliError::Conflict(name(a), name(b))),
     }
 }

@@ -47,6 +47,7 @@ pub enum Process {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum StepAction {
+    SelfInstall,
     RestorePoint,
     Tweaks(TweakLevel),
     TweaksUser(TweakLevel),
@@ -248,13 +249,22 @@ pub(crate) fn build(sel: &Selection, selected: &[&App], owners: &[RoleOwner<'_>]
             .map(|a| install_id(a))
     };
     let restore = || vec!["restore".to_owned()];
-    let mut steps = vec![step(
-        "restore",
-        1,
-        Process::Worker,
-        StepAction::RestorePoint,
-        vec![],
-    )];
+    let mut steps = vec![
+        step(
+            "self-install",
+            1,
+            Process::Worker,
+            StepAction::SelfInstall,
+            vec![],
+        ),
+        step(
+            "restore",
+            1,
+            Process::Worker,
+            StepAction::RestorePoint,
+            vec![],
+        ),
+    ];
     if let Some(level) = sel.tweak_level {
         steps.push(step(
             "tweaks",

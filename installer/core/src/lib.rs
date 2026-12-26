@@ -9,6 +9,7 @@ pub mod plan;
 pub mod rules;
 pub mod run;
 pub mod state;
+pub mod task;
 pub mod text;
 pub mod tweaks;
 pub mod winget_codes;

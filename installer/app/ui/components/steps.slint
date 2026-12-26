@@ -75,6 +75,9 @@ export global Steps {
     }
 
     public pure function named(kind: string, name: string) -> string {
+        if kind == "self-install" {
+            return @tr("Instalar WinOSRust en Program Files");
+        }
         if kind == "restore" {
             return @tr("Protección del sistema y punto de restauración");
         }
