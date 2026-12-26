@@ -1,4 +1,6 @@
-use std::fs::{File, OpenOptions, TryLockError};
+#[cfg(not(windows))]
+use std::fs::OpenOptions;
+use std::fs::{File, TryLockError};
 use std::io::Write;
 use std::path::Path;
 
@@ -10,6 +12,9 @@ pub struct Lock {
 
 impl Lock {
     pub fn acquire(path: &Path) -> Result<Lock, WorkerError> {
+        #[cfg(windows)]
+        let mut file = crate::windows::open_lock(path)?;
+        #[cfg(not(windows))]
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)

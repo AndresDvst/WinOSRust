@@ -1,9 +1,11 @@
+use std::collections::hash_map::DefaultHasher;
 use std::fs;
-use std::io;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
 use winosrust_core::atomic::write_atomic;
 use winosrust_core::catalog::Catalog;
 use winosrust_core::plan::{Plan, Process};
@@ -14,13 +16,17 @@ use winosrust_core::state::{Mode, State, UndoRecord, apply_event};
 use crate::WorkerError;
 use crate::exec::{Executor, Outcome};
 use crate::files::{
-    BASE_RECORD, BASE_STATE, PLAN, READY, SELECTION, USER_EVENTS, WORKER_EVENTS, event, finished,
-    lock_path, machine_run, now, read_events, record_path, run_id, state_path,
+    APPLIED, FILE_CAP, PLAN, READY, RETRIED, SELECTION, SELECTION_CAP, USER_EVENTS, WORKER_EVENTS,
+    ensure_dir, event, finished, lock_path, machine_run, note_error, now, plain, read_capped,
+    read_events, read_optional, record_path, state_path, user_run, user_selection, valid_run,
 };
 use crate::lock::Lock;
 
+pub const PLAN_SCHEMA: u32 = 1;
+
 pub struct Config<'a> {
     pub machine: &'a Path,
+    pub user_root: &'a Path,
     pub selection: &'a Path,
     pub catalog: &'a Catalog,
     pub env: &'a Env,
@@ -52,107 +58,235 @@ pub struct Report {
     pub rejected: usize,
 }
 
+fn bad_plan(err: impl ToString) -> WorkerError {
+    WorkerError::Plan(err.to_string())
+}
+
+fn parse_plan(bytes: &[u8]) -> Result<(Plan, u64), WorkerError> {
+    let mut file: Value = serde_json::from_slice(bytes).map_err(bad_plan)?;
+    let schema = file.get("schema").and_then(Value::as_u64).unwrap_or(0);
+    if schema != u64::from(PLAN_SCHEMA) {
+        return Err(WorkerError::PlanSchema(
+            u32::try_from(schema).unwrap_or(u32::MAX),
+        ));
+    }
+    let seq = file
+        .get("seq")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| bad_plan("no seq"))?;
+    let plan = serde_json::from_value(file["plan"].take()).map_err(bad_plan)?;
+    Ok((plan, seq))
+}
+
+fn read_plan(machine_run: &Path) -> Result<Option<(Plan, u64)>, WorkerError> {
+    read_optional(&machine_run.join(PLAN), FILE_CAP)?
+        .map(|bytes| parse_plan(&bytes))
+        .transpose()
+}
+
 pub fn load_plan(machine_run: &Path) -> Result<Plan, WorkerError> {
-    let bytes = fs::read(machine_run.join(PLAN))?;
-    serde_json::from_slice(&bytes).map_err(|err| WorkerError::Plan(err.to_string()))
+    Ok(parse_plan(&read_capped(&machine_run.join(PLAN), FILE_CAP)?)?.0)
 }
 
-fn read_or<T>(
-    path: &Path,
-    parse: impl Fn(&[u8]) -> Result<T, winosrust_core::state::StateError>,
-    missing: impl FnOnce() -> T,
-) -> Result<T, WorkerError> {
-    match fs::read(path) {
-        Ok(bytes) => Ok(parse(&bytes)?),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(missing()),
-        Err(err) => Err(err.into()),
-    }
+struct Other {
+    name: String,
+    seq: u64,
+    plan: Plan,
 }
 
-fn prepare(cfg: &Config, dir: &Path) -> Result<(Plan, Selection), WorkerError> {
-    if dir.join(PLAN).exists() {
-        let sel = Selection::from_bytes(&fs::read(dir.join(SELECTION))?)?;
-        return Ok((load_plan(dir)?, sel));
+fn other_runs(cfg: &Config, me: &str) -> Result<Vec<Other>, WorkerError> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(cfg.machine.join("runs"))? {
+        let entry = entry?;
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if name == me || !valid_run(&name) || plain(&entry.path()).is_err() {
+            continue;
+        }
+        if let Ok(Some((plan, seq))) = read_plan(&entry.path()) {
+            found.push(Other { name, seq, plan });
+        }
     }
-    let bytes = fs::read(cfg.selection)?;
-    write_atomic(&dir.join(SELECTION), &bytes)?;
-    let sel = Selection::from_bytes(&bytes)?;
-    let plan = match resolve(cfg.catalog, &sel, cfg.env) {
+    Ok(found)
+}
+
+fn unfinished(cfg: &Config, other: &Other) -> bool {
+    let user =
+        read_events(&user_run(cfg.user_root, &other.name).join(USER_EVENTS)).unwrap_or_default();
+    let worker =
+        read_events(&machine_run(cfg.machine, &other.name).join(WORKER_EVENTS)).unwrap_or_default();
+    let log = Log::from_files(&other.plan, &user, &worker);
+    !other.plan.steps.iter().all(|s| finished(&log, &s.id))
+}
+
+struct Prepared {
+    plan: Plan,
+    selection: Selection,
+    seq: u64,
+    resumed: bool,
+}
+
+fn prepare(cfg: &Config, dir: &Path, others: &[Other]) -> Result<Prepared, WorkerError> {
+    if let Some((plan, seq)) = read_plan(dir)? {
+        let selection = Selection::from_bytes(&read_capped(&dir.join(SELECTION), SELECTION_CAP)?)?;
+        return Ok(Prepared {
+            plan,
+            selection,
+            seq,
+            resumed: true,
+        });
+    }
+    let selection = Selection::from_bytes(&read_capped(cfg.selection, SELECTION_CAP)?)?;
+    let plan = match resolve(cfg.catalog, &selection, cfg.env) {
         Ok(Resolution::Plan(plan)) => plan,
         Ok(Resolution::Questions(_)) => return Err(WorkerError::Incomplete),
         Err(errors) => return Err(WorkerError::Rules(errors)),
     };
-    let state = read_or(&state_path(cfg.machine), State::from_bytes, || {
-        State::new(Mode::Installed, env!("CARGO_PKG_VERSION"), sel.clone())
-    })?;
-    let record = read_or(
-        &record_path(cfg.machine),
-        UndoRecord::from_bytes,
-        UndoRecord::new,
+    write_atomic(&dir.join(SELECTION), &selection.to_bytes()?)?;
+    let seq = others.iter().map(|o| o.seq).max().unwrap_or(0) + 1;
+    let file = json!({ "schema": PLAN_SCHEMA, "seq": seq, "plan": plan });
+    write_atomic(
+        &dir.join(PLAN),
+        &serde_json::to_vec_pretty(&file).map_err(bad_plan)?,
     )?;
-    write_atomic(&dir.join(BASE_STATE), &state.to_bytes()?)?;
-    write_atomic(&dir.join(BASE_RECORD), &record.to_bytes()?)?;
-    let json =
-        serde_json::to_vec_pretty(&plan).map_err(|err| WorkerError::Plan(err.to_string()))?;
-    write_atomic(&dir.join(PLAN), &json)?;
-    Ok((plan, sel))
+    Ok(Prepared {
+        plan,
+        selection,
+        seq,
+        resumed: false,
+    })
+}
+
+fn read_number_pair(path: &Path) -> Result<(usize, usize), WorkerError> {
+    let Some(bytes) = read_optional(path, 64)? else {
+        return Ok((0, 0));
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let mut parts = text.split_whitespace().map(str::parse::<usize>);
+    match (parts.next(), parts.next()) {
+        (Some(Ok(user)), Some(Ok(worker))) => Ok((user, worker)),
+        _ => Err(WorkerError::Plan(format!("{} is damaged", path.display()))),
+    }
 }
 
 struct Run<'a> {
     cfg: &'a Config<'a>,
     id: String,
+    dir: PathBuf,
     plan: Plan,
     selection: Selection,
-    base: (State, UndoRecord),
+    newest: bool,
+    current: (State, UndoRecord),
     written: Option<(State, UndoRecord)>,
+    applied: (usize, usize),
     user_events: PathBuf,
     worker_events: PathBuf,
+}
+
+type Current = ((State, UndoRecord), Option<(usize, usize)>);
+
+fn load(machine: &Path, dir: &Path, selection: &Selection) -> Result<Current, WorkerError> {
+    let state = read_optional(&state_path(machine), FILE_CAP)?;
+    let record = read_optional(&record_path(machine), FILE_CAP)?;
+    let applied = match (&state, &record) {
+        (Some(_), Some(_)) => Some(read_number_pair(&dir.join(APPLIED))?),
+        _ => None,
+    };
+    let state = match state {
+        Some(bytes) => State::from_bytes(&bytes)?,
+        None => State::new(
+            Mode::Installed,
+            env!("CARGO_PKG_VERSION"),
+            selection.clone(),
+        ),
+    };
+    let record = match record {
+        Some(bytes) => UndoRecord::from_bytes(&bytes)?,
+        None => UndoRecord::new(),
+    };
+    Ok(((state, record), applied))
 }
 
 impl Run<'_> {
     fn persist(&mut self, user: &[Event], worker: &[Event]) -> Result<usize, WorkerError> {
         let log = Log::from_files(&self.plan, user, worker);
-        let (mut state, mut record) = self.base.clone();
-        state.selection = self.selection.clone();
-        let mut rejected = 0;
-        for (from, events) in [(Process::Worker, worker), (Process::User, user)] {
+        let (state, record) = &mut self.current;
+        if self.newest {
+            state.selection = self.selection.clone();
+        }
+        let fresh = [
+            (
+                Process::Worker,
+                worker.get(self.applied.1..).unwrap_or_default(),
+            ),
+            (
+                Process::User,
+                user.get(self.applied.0..).unwrap_or_default(),
+            ),
+        ];
+        let mut refused = Vec::new();
+        for (from, events) in fresh {
             for e in owned(&self.plan, from, events) {
-                let applied = apply_event(
-                    &mut state,
-                    &mut record,
+                if let Err(err) = apply_event(
+                    state,
+                    record,
                     self.cfg.catalog,
                     &self.plan,
                     &log,
                     from,
                     &self.id,
                     e,
-                );
-                rejected += usize::from(applied.is_err());
+                ) {
+                    refused.push(format!("Se ignoró un evento de «{}»: {err}", e.step));
+                }
             }
         }
-        if self.written.as_ref() != Some(&(state.clone(), record.clone())) {
+        for text in &refused {
+            note_error(self.cfg.machine, Some(&self.id), text)?;
+        }
+        if self.written.as_ref() != Some(&self.current) {
             let record_file = record_path(self.cfg.machine);
-            if let Some(parent) = record_file.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            write_atomic(&record_file, &record.to_bytes()?)?;
-            write_atomic(&state_path(self.cfg.machine), &state.to_bytes()?)?;
-            self.written = Some((state, record));
+            write_atomic(&record_file, &self.current.1.to_bytes()?)?;
+            write_atomic(&state_path(self.cfg.machine), &self.current.0.to_bytes()?)?;
+            self.written = Some(self.current.clone());
         }
-        Ok(rejected)
+        let applied = (user.len(), worker.len());
+        if applied != self.applied {
+            write_atomic(
+                &self.dir.join(APPLIED),
+                format!("{} {}", applied.0, applied.1).as_bytes(),
+            )?;
+            self.applied = applied;
+        }
+        Ok(refused.len())
     }
 
     fn append(&self, e: &Event) -> Result<(), WorkerError> {
+        match plain(&self.worker_events) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err.into()),
+            _ => {}
+        }
         Ok(append_line(&self.worker_events, e)?)
     }
 
     fn retry(&self) -> Result<(), WorkerError> {
-        let wanted = fs::read(self.cfg.selection)
-            .ok()
-            .and_then(|bytes| Selection::from_bytes(&bytes).ok());
-        let Some(wanted) = wanted.filter(|w| !w.retry.is_empty()) else {
+        let bytes = read_capped(self.cfg.selection, SELECTION_CAP)?;
+        let wanted = Selection::from_bytes(&bytes)?;
+        if wanted.retry.is_empty() {
             return Ok(());
-        };
+        }
+        let mut hasher = DefaultHasher::new();
+        wanted.to_bytes()?.hash(&mut hasher);
+        fs::metadata(self.cfg.selection)?
+            .modified()
+            .ok()
+            .hash(&mut hasher);
+        let key = hasher.finish().to_string();
+        let marker = self.dir.join(RETRIED);
+        if read_optional(&marker, 64)?.as_deref() == Some(key.as_bytes()) {
+            return Ok(());
+        }
         let user = read_events(&self.user_events)?;
         let worker = read_events(&self.worker_events)?;
         let mut log = Log::from_files(&self.plan, &user, &worker);
@@ -165,6 +299,7 @@ impl Run<'_> {
         ) {
             self.append(&e)?;
         }
+        write_atomic(&marker, key.as_bytes())?;
         Ok(())
     }
 
@@ -178,33 +313,52 @@ impl Run<'_> {
 }
 
 pub fn run(cfg: &Config, exec: &mut dyn Executor) -> Result<Report, WorkerError> {
-    let id = run_id(cfg.selection)?;
-    let user_dir = cfg
-        .selection
-        .parent()
-        .ok_or_else(|| WorkerError::BadRun(cfg.selection.display().to_string()))?;
-    fs::create_dir_all(cfg.machine)?;
+    let result = execute(cfg, exec);
+    if let Err(err) = &result {
+        let run = crate::files::run_id(cfg.selection).ok();
+        let _ = note_error(cfg.machine, run.as_deref(), &err.to_string());
+    }
+    result
+}
+
+fn execute(cfg: &Config, exec: &mut dyn Executor) -> Result<Report, WorkerError> {
+    if !cfg.machine.exists() {
+        fs::create_dir_all(cfg.machine)?;
+    }
+    plain(cfg.machine)?;
+    let id = user_selection(cfg.user_root, cfg.selection)?;
     let _lock = Lock::acquire(&lock_path(cfg.machine))?;
+    ensure_dir(&cfg.machine.join("undo"))?;
+    ensure_dir(&cfg.machine.join("runs"))?;
     let dir = machine_run(cfg.machine, &id);
-    fs::create_dir_all(&dir)?;
-    let (plan, selection) = prepare(cfg, &dir)?;
-    let base = (
-        State::from_bytes(&fs::read(dir.join(BASE_STATE))?)?,
-        UndoRecord::from_bytes(&fs::read(dir.join(BASE_RECORD))?)?,
-    );
+    ensure_dir(&dir)?;
+    let others = other_runs(cfg, &id)?;
+    let prepared = prepare(cfg, &dir, &others)?;
+    if prepared.resumed
+        && let Some(newer) = others
+            .iter()
+            .filter(|o| o.seq > prepared.seq)
+            .find(|o| unfinished(cfg, o))
+    {
+        return Err(WorkerError::Superseded(newer.name.clone()));
+    }
+    let (current, applied) = load(cfg.machine, &dir, &prepared.selection)?;
     let mut run = Run {
         cfg,
-        id,
-        plan,
-        selection,
-        base,
-        written: None,
-        user_events: user_dir.join(USER_EVENTS),
+        newest: others.iter().all(|o| o.seq < prepared.seq),
+        plan: prepared.plan,
+        selection: prepared.selection,
+        written: applied.map(|_| current.clone()),
+        current,
+        applied: applied.unwrap_or_default(),
+        user_events: user_run(cfg.user_root, &id).join(USER_EVENTS),
         worker_events: dir.join(WORKER_EVENTS),
+        dir,
+        id,
     };
     run.retry()?;
     write_atomic(
-        &dir.join(READY),
+        &run.dir.join(READY),
         format!("{} {}", std::process::id(), crate::files::new_run_id()).as_bytes(),
     )?;
     let mut seen = None;
@@ -216,14 +370,16 @@ pub fn run(cfg: &Config, exec: &mut dyn Executor) -> Result<Report, WorkerError>
         if seen != Some((user.len(), worker.len())) {
             seen = Some((user.len(), worker.len()));
             quiet = Instant::now();
-            rejected = run.persist(&user, &worker)?;
+            rejected += run.persist(&user, &worker)?;
         }
         let log = Log::from_files(&run.plan, &user, &worker);
+        let idle = quiet.elapsed() >= cfg.idle;
         let exit = match next_action(&run.plan, &log, Process::Worker, cfg.boot) {
             Next::Run(step_id) => {
                 let Some(step) = run.plan.steps.iter().find(|s| s.id == step_id).cloned() else {
                     return Err(WorkerError::Plan(format!("{step_id} is not in the plan")));
                 };
+                let resumed = log.status(&step.id) == Some(StepStatus::Started);
                 run.append(&event(
                     &step.id,
                     cfg.boot,
@@ -231,7 +387,7 @@ pub fn run(cfg: &Config, exec: &mut dyn Executor) -> Result<Report, WorkerError>
                     0,
                 ))?;
                 let start = Instant::now();
-                let outcome = exec.run(&run.id, &step);
+                let outcome = exec.run(&run.id, &step, resumed);
                 let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
                 run.append(&event(&step.id, cfg.boot, outcome, ms))?;
                 continue;
@@ -244,14 +400,25 @@ pub fn run(cfg: &Config, exec: &mut dyn Executor) -> Result<Report, WorkerError>
                 run.append(&event(&step, cfg.boot, outcome, 0))?;
                 continue;
             }
-            Next::NeedReboot => Exit::NeedReboot,
+            Next::NeedReboot
+                if idle
+                    || matches!(
+                        next_action(&run.plan, &log, Process::User, cfg.boot),
+                        Next::NeedReboot | Next::Done
+                    ) =>
+            {
+                Exit::NeedReboot
+            }
             Next::Done if run.summary_done(&log) => Exit::Done,
-            Next::Done | Next::Wait if quiet.elapsed() >= cfg.idle => Exit::UserGone,
-            Next::Done | Next::Wait => {
+            Next::Done | Next::Wait if idle => Exit::UserGone,
+            Next::NeedReboot | Next::Done | Next::Wait => {
                 thread::sleep(cfg.poll);
                 continue;
             }
         };
+        let user = read_events(&run.user_events)?;
+        let worker = read_events(&run.worker_events)?;
+        rejected += run.persist(&user, &worker)?;
         return Ok(Report { exit, rejected });
     }
 }

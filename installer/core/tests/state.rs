@@ -185,7 +185,8 @@ undoable = false
 #[test]
 fn the_undo_record_has_the_entries_of_schema_one() {
     let record: UndoRecord = toml::from_str(RECORD).expect("record");
-    let kinds: Vec<&str> = record.entries().iter().map(|e| e.step()).collect();
+    let entries = record.entries();
+    let kinds: Vec<&str> = entries.iter().map(|e| e.step()).collect();
     assert_eq!(
         kinds,
         [
@@ -232,7 +233,7 @@ fn undo_runs_in_reverse_and_lists_what_cannot_be_undone() {
         before: "assoc-before.xml".into(),
     };
     for e in [&tweaks, &widgets, &appx, &piece, &claim, &app_claim, &assoc] {
-        record.push(e.clone());
+        record.push(Process::Worker, e.clone());
     }
     let undo = undo_plan(&record);
     assert_eq!(undo.steps, vec![assoc, claim, piece, tweaks]);
@@ -682,13 +683,17 @@ fn events_from_user_steps_may_only_touch_the_user_hive() {
     }
     let mut state = State::new(Mode::Installed, "0.1.0", s.clone());
     let mut record = UndoRecord::new();
-    let allowed = ev(
-        "post:zed",
-        StepStatus::Ok,
-        vec![hkcu("post:zed", "zed"), file("post:zed", settings)],
+    let allowed = ev("post:zed", StepStatus::Ok, vec![file("post:zed", settings)]);
+    apply(&mut state, &mut record, &cat, &p, &[allowed]).expect("catalogue file");
+    assert_eq!(record.entries().len(), 1);
+    let stray = ev("post:zed", StepStatus::Ok, vec![hkcu("post:zed", "zed")]);
+    assert_eq!(
+        apply(&mut state, &mut record, &cat, &p, &[stray]),
+        Err(StateError::Forbidden {
+            step: "post:zed".into(),
+            entry: "registry".into()
+        })
     );
-    apply(&mut state, &mut record, &cat, &p, &[allowed]).expect("user hive and catalogue file");
-    assert_eq!(record.entries().len(), 2);
     let tweaks = ev(
         "install:argus",
         StepStatus::Ok,
@@ -870,7 +875,7 @@ fn undo_keeps_settings_aimed_at_a_winrust_piece() {
         target: None,
     };
     for e in [&piece, &native, &own_setting] {
-        record.push(e.clone());
+        record.push(Process::Worker, e.clone());
     }
     assert_eq!(undo_plan(&record).steps, vec![native, piece]);
 }
@@ -896,4 +901,87 @@ fn reconcile_forgets_apps_removed_by_hand() {
     assert_eq!(after.assoc, state.assoc);
     assert_eq!(after.winrust, state.winrust);
     assert_eq!(reconcile(&after, &present), after);
+}
+
+fn native(key: &str, name: &str) -> UndoEntry {
+    UndoEntry::Registry {
+        run: "r1".into(),
+        step: "post:frame-rust".into(),
+        hive: Hive::Hkcu,
+        key: key.into(),
+        name: name.into(),
+        value_type: RegType::Dword,
+        before: None,
+        after: Some("1".into()),
+        owner: "frame-rust".into(),
+        target: Some("rust-explorer".into()),
+    }
+}
+
+#[test]
+fn user_registry_entries_must_match_the_catalogue_key_and_name() {
+    let cat = Catalog::embedded();
+    let s = sel(&["frame-rust", "topbar", "rust-explorer"]);
+    let p = plan(&cat, &s);
+    let post = p
+        .steps
+        .iter()
+        .find(|st| st.id == "post:frame-rust")
+        .expect("post step");
+    assert_eq!(post.process, Process::User);
+    for (key, name) in [
+        (r"Software\rs-shell", "Other"),
+        (r"Software\Other", "NativeDesktop"),
+    ] {
+        let mut state = State::new(Mode::Installed, "0.1.0", s.clone());
+        let mut record = UndoRecord::new();
+        let e = ev("post:frame-rust", StepStatus::Ok, vec![native(key, name)]);
+        assert_eq!(
+            apply(&mut state, &mut record, &cat, &p, &[e]),
+            Err(StateError::Forbidden {
+                step: "post:frame-rust".into(),
+                entry: "registry".into()
+            }),
+            "{key} {name}"
+        );
+    }
+    let mut state = State::new(Mode::Installed, "0.1.0", s.clone());
+    let mut record = UndoRecord::new();
+    let e = ev(
+        "post:frame-rust",
+        StepStatus::Ok,
+        vec![native(r"SOFTWARE\RS-SHELL", "nativedesktop")],
+    );
+    apply(&mut state, &mut record, &cat, &p, &[e]).expect("catalogue key, any case");
+}
+
+#[test]
+fn undo_entries_remember_the_process_that_made_them() {
+    let cat = Catalog::embedded();
+    let mut s = sel(&["frame-rust", "topbar", "rust-explorer"]);
+    s.tweak_level = Some(TweakLevel::Medio);
+    let p = plan(&cat, &s);
+    let mut state = State::new(Mode::Installed, "0.1.0", s.clone());
+    let mut record = UndoRecord::new();
+    let events = [
+        ev("tweaks", StepStatus::Ok, vec![tweaks_entry()]),
+        ev(
+            "post:frame-rust",
+            StepStatus::Ok,
+            vec![native(r"Software\rs-shell", "NativeDesktop")],
+        ),
+    ];
+    apply(&mut state, &mut record, &cat, &p, &events).expect("events");
+    let from: Vec<Process> = record.recorded().iter().map(|r| r.from).collect();
+    assert_eq!(from, [Process::Worker, Process::User]);
+    let bytes = record.to_bytes().expect("bytes");
+    let text = String::from_utf8(bytes.clone()).expect("utf8");
+    assert!(text.contains("\"from\": \"user\""), "{text}");
+    assert_eq!(UndoRecord::from_bytes(&bytes), Ok(record));
+    for bad in [
+        text.replacen("\"from\": \"user\"", "\"from\": \"user\", \"bogus\": 1", 1),
+        text.replacen("\"from\": \"user\"", "\"from\": \"admin\"", 1),
+    ] {
+        assert!(UndoRecord::from_bytes(bad.as_bytes()).is_err(), "{bad}");
+    }
 }

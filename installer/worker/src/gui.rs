@@ -10,7 +10,9 @@ use winosrust_core::run::{Event, Log, Next, StepStatus, append_line, next_action
 
 use crate::WorkerError;
 use crate::exec::{Executor, Outcome};
-use crate::files::{READY, SELECTION, USER_EVENTS, event, finished, now, read_events, user_run};
+use crate::files::{
+    READY, SELECTION, USER_EVENTS, event, finished, now, read_capped, read_events, user_run,
+};
 use crate::worker::load_plan;
 
 pub const DENIED: &str = "Sin permiso de administrador";
@@ -62,7 +64,8 @@ pub fn wait_plan(machine_run: &Path, alive: &dyn Fn() -> bool, poll: Duration) -
 }
 
 pub fn ready_token(machine_run: &Path) -> Option<String> {
-    fs::read_to_string(machine_run.join(READY)).ok()
+    let bytes = read_capped(&machine_run.join(READY), 256).ok()?;
+    String::from_utf8(bytes).ok()
 }
 
 pub fn wait_ready(
@@ -137,12 +140,13 @@ pub fn run(
                 let Some(step) = cfg.plan.steps.iter().find(|s| s.id == id) else {
                     return Err(WorkerError::Plan(format!("{id} is not in the plan")));
                 };
+                let resumed = log.status(&id) == Some(StepStatus::Started);
                 record(
                     event(&id, cfg.boot, Outcome::new(StepStatus::Started), 0),
                     on_event,
                 )?;
                 let start = Instant::now();
-                let outcome = exec.run(&run, step);
+                let outcome = exec.run(&run, step, resumed);
                 let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
                 record(event(&id, cfg.boot, outcome, ms), on_event)?;
             }

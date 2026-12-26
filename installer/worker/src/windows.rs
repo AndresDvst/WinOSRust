@@ -1,32 +1,52 @@
 use std::ffi::{OsStr, OsString, c_void};
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::MetadataExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Child, ExitCode};
 use std::ptr::{null, null_mut};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_CANCELLED, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, GetLastError, HANDLE,
-    LocalFree, WAIT_TIMEOUT,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CANCELLED, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS,
+    GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
+    WAIT_TIMEOUT,
 };
+use windows_sys::Win32::Graphics::Gdi::{DISPLAY_DEVICEW, EnumDisplayDevicesW};
 use windows_sys::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1,
-    SE_FILE_OBJECT,
+    ConvertSecurityDescriptorToStringSecurityDescriptorW,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
+    SE_FILE_OBJECT, SetSecurityInfo,
 };
 use windows_sys::Win32::Security::{
-    IsWellKnownSid, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
+    ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorControl, GetSecurityDescriptorDacl,
+    IsWellKnownSid, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+    PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES,
     WinBuiltinAdministratorsSid, WinLocalSystemSid,
 };
-use windows_sys::Win32::Storage::FileSystem::{CreateDirectoryW, FILE_ATTRIBUTE_REPARSE_POINT};
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    GetFinalPathNameByHandleW, OPEN_ALWAYS, OPEN_EXISTING, READ_CONTROL, VOLUME_NAME_DOS,
+    WRITE_DAC,
+};
 use windows_sys::Win32::Storage::Packaging::Appx::{
     FindPackagesByPackageFamily, GetPackagePathByFullName, PACKAGE_FILTER_HEAD,
 };
 use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    SetInformationJobObject, TerminateJobObject,
+};
+use windows_sys::Win32::System::LibraryLoader::{
+    LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+};
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
-use windows_sys::Win32::System::SystemInformation::{GetSystemWindowsDirectoryW, GetTickCount64};
+use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
 use windows_sys::Win32::UI::Shell::{
     FOLDERID_LocalAppData, FOLDERID_ProgramData, FOLDERID_ProgramFiles, KF_FLAG_DEFAULT,
@@ -36,17 +56,22 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows_sys::core::{GUID, PWSTR};
 
-use winosrust_core::args::{SystemRoot, WinPath, icacls};
+use winosrust_core::args::{SystemRoot, WinPath};
 use winosrust_core::catalog::Catalog;
 use winosrust_core::cli::WorkerTask;
+use winosrust_core::hw::vendors;
 use winosrust_core::rules::Env;
 
-use crate::files::now;
-use crate::process::{ProcessRunner, Runner};
-use crate::system::{FAMILY, System, TAIL, newest_package, winget_in};
+use crate::WorkerError;
+use crate::files::{note_error, now, plain, run_id};
+use crate::process::ProcessRunner;
+use crate::system::{FAMILY, System, TAIL, pick_winget};
 use crate::worker::{self, Config};
 
 const MACHINE_SDDL: &str = "O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)";
+const LOCK_SDDL: &str = "O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)";
+const MICROSOFT: &str = "_8wekyb3d8bbwe";
+const UNDO_LATER: &str = "Deshacer llega en M8.";
 const BOOT_KEY: &str =
     r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters";
 
@@ -63,6 +88,15 @@ unsafe fn from_wide_ptr(p: *const u16) -> String {
         len += 1;
     }
     String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, len) })
+}
+
+fn until_nul(buf: &[u16]) -> String {
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..end])
+}
+
+pub fn restrict_dll_search() {
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
 }
 
 fn known_folder(id: &GUID) -> io::Result<PathBuf> {
@@ -103,7 +137,7 @@ pub fn system_root() -> io::Result<SystemRoot> {
     SystemRoot::new(&String::from_utf16_lossy(&buf[..n])).map_err(io::Error::other)
 }
 
-pub fn boot_id() -> String {
+pub fn boot_id() -> io::Result<String> {
     let key = wide(BOOT_KEY);
     let name = wide("BootId");
     let mut value = 0u32;
@@ -120,27 +154,282 @@ pub fn boot_id() -> String {
         )
     };
     if rc == ERROR_SUCCESS {
-        format!("boot-{value}")
+        Ok(format!("boot-{value}"))
     } else {
-        let up = unsafe { GetTickCount64() } / 1000;
-        format!("up-{}", now().saturating_sub(up) / 600)
+        Err(io::Error::from_raw_os_error(rc as i32))
     }
 }
 
-fn package_path(full_name: &str) -> Option<String> {
-    let name = wide(full_name);
-    let mut len = 0u32;
-    let rc = unsafe { GetPackagePathByFullName(name.as_ptr(), &mut len, null_mut()) };
-    if rc != ERROR_INSUFFICIENT_BUFFER || len == 0 {
-        return None;
+pub fn final_path(file: &File) -> io::Result<PathBuf> {
+    let handle = file.as_raw_handle();
+    let flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
+    let mut buf = vec![0u16; 512];
+    loop {
+        let n =
+            unsafe { GetFinalPathNameByHandleW(handle, buf.as_mut_ptr(), buf.len() as u32, flags) }
+                as usize;
+        if n == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if n < buf.len() {
+            let text = String::from_utf16_lossy(&buf[..n]);
+            let text = match text.strip_prefix(r"\\?\UNC\") {
+                Some(rest) => format!(r"\\{rest}"),
+                None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned(),
+            };
+            return Ok(PathBuf::from(text));
+        }
+        buf.resize(n + 1, 0);
     }
-    let mut buf = vec![0u16; len as usize];
-    let rc = unsafe { GetPackagePathByFullName(name.as_ptr(), &mut len, buf.as_mut_ptr()) };
-    (rc == ERROR_SUCCESS).then(|| unsafe { from_wide_ptr(buf.as_ptr()) })
 }
 
-pub fn winget_path(program_files: &Path) -> Option<WinPath> {
-    let family = wide(FAMILY);
+struct Local(*mut c_void);
+
+impl Drop for Local {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { LocalFree(self.0) };
+        }
+    }
+}
+
+struct Descriptor(Local);
+
+impl Descriptor {
+    fn new(sddl: &str) -> io::Result<Descriptor> {
+        let text = wide(sddl);
+        let mut sd: PSECURITY_DESCRIPTOR = null_mut();
+        let converted = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                text.as_ptr(),
+                SDDL_REVISION_1,
+                &mut sd,
+                null_mut(),
+            )
+        };
+        if converted == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Descriptor(Local(sd)))
+    }
+
+    fn attributes(&self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: self.0.0,
+            bInheritHandle: 0,
+        }
+    }
+
+    fn dacl(&self) -> io::Result<*mut ACL> {
+        let (mut present, mut defaulted) = (0, 0);
+        let mut dacl: *mut ACL = null_mut();
+        let ok =
+            unsafe { GetSecurityDescriptorDacl(self.0.0, &mut present, &mut dacl, &mut defaulted) };
+        if ok == 0 || present == 0 || dacl.is_null() {
+            return Err(io::Error::other("the security descriptor has no DACL"));
+        }
+        Ok(dacl)
+    }
+}
+
+fn aces(sd: PSECURITY_DESCRIPTOR) -> io::Result<String> {
+    let mut out: PWSTR = null_mut();
+    let ok = unsafe {
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            sd,
+            SDDL_REVISION_1,
+            DACL_SECURITY_INFORMATION,
+            &mut out,
+            null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let text = unsafe { from_wide_ptr(out) };
+    drop(Local(out.cast()));
+    Ok(text
+        .find('(')
+        .map_or_else(String::new, |at| text[at..].to_owned()))
+}
+
+fn open_handle(
+    path: &Path,
+    access: u32,
+    attrs: Option<&SECURITY_ATTRIBUTES>,
+    disposition: u32,
+    flags: u32,
+) -> io::Result<File> {
+    let name = wide(path);
+    let handle = unsafe {
+        CreateFileW(
+            name.as_ptr(),
+            access,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            attrs.map_or(null(), |a| a as *const SECURITY_ATTRIBUTES),
+            disposition,
+            flags | FILE_FLAG_OPEN_REPARSE_POINT,
+            null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(unsafe { File::from_raw_handle(handle) })
+}
+
+fn reparse(file: &File) -> io::Result<bool> {
+    Ok(file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+}
+
+fn trusted(dir: &Path, expected: &Descriptor) -> io::Result<bool> {
+    let file = open_handle(
+        dir,
+        READ_CONTROL | FILE_READ_ATTRIBUTES,
+        None,
+        OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS,
+    )?;
+    if reparse(&file)? || !file.metadata()?.is_dir() {
+        return Ok(false);
+    }
+    let mut owner: PSID = null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = null_mut();
+    let rc = unsafe {
+        GetSecurityInfo(
+            file.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut sd,
+        )
+    };
+    if rc != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(rc as i32));
+    }
+    let found = Local(sd);
+    let admin = !owner.is_null()
+        && unsafe {
+            IsWellKnownSid(owner, WinBuiltinAdministratorsSid) != 0
+                || IsWellKnownSid(owner, WinLocalSystemSid) != 0
+        };
+    let (mut control, mut revision) = (0u16, 0u32);
+    let read = unsafe { GetSecurityDescriptorControl(found.0, &mut control, &mut revision) };
+    let protected = read != 0 && control & SE_DACL_PROTECTED != 0;
+    Ok(admin && protected && aces(found.0)? == aces(expected.0.0)?)
+}
+
+fn create_dir(dir: &Path, sd: &Descriptor) -> io::Result<()> {
+    let path = wide(dir);
+    let attrs = sd.attributes();
+    if unsafe { CreateDirectoryW(path.as_ptr(), &attrs) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+pub fn secure_machine_dir(dir: &Path) -> io::Result<()> {
+    let sd = Descriptor::new(MACHINE_SDDL)?;
+    match create_dir(dir, &sd) {
+        Ok(()) => return Ok(()),
+        Err(err) if err.raw_os_error() == Some(ERROR_ALREADY_EXISTS as i32) => {}
+        Err(err) => return Err(err),
+    }
+    if trusted(dir, &sd)? {
+        return Ok(());
+    }
+    let mut aside = dir.as_os_str().to_owned();
+    aside.push(format!(".old-{}", now()));
+    fs::rename(dir, aside)?;
+    create_dir(dir, &sd)
+}
+
+pub fn open_lock(path: &Path) -> io::Result<File> {
+    match plain(path) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+        _ => {}
+    }
+    let sd = Descriptor::new(LOCK_SDDL)?;
+    let attrs = sd.attributes();
+    let file = open_handle(
+        path,
+        GENERIC_READ | GENERIC_WRITE | WRITE_DAC,
+        Some(&attrs),
+        OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+    )?;
+    if reparse(&file)? {
+        return Err(io::Error::other(format!(
+            "{} is a reparse point",
+            path.display()
+        )));
+    }
+    let rc = unsafe {
+        SetSecurityInfo(
+            file.as_raw_handle(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            sd.dacl()?,
+            null(),
+        )
+    };
+    if rc != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(rc as i32));
+    }
+    Ok(file)
+}
+
+pub struct Job(HANDLE);
+
+impl Job {
+    pub fn new() -> io::Result<Job> {
+        let handle = unsafe { CreateJobObjectW(null(), null()) };
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let job = Job(handle);
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let ok = unsafe {
+            SetInformationJobObject(
+                job.0,
+                JobObjectExtendedLimitInformation,
+                (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(job)
+    }
+
+    pub fn assign(&self, child: &Child) -> io::Result<()> {
+        if unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    pub fn terminate(&self) {
+        unsafe { TerminateJobObject(self.0, 1) };
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+fn packages(family: &str) -> Vec<String> {
+    let family = wide(family);
     let (mut count, mut len) = (0u32, 0u32);
     let rc = unsafe {
         FindPackagesByPackageFamily(
@@ -154,7 +443,7 @@ pub fn winget_path(program_files: &Path) -> Option<WinPath> {
         )
     };
     if rc != ERROR_INSUFFICIENT_BUFFER || count == 0 {
-        return None;
+        return Vec::new();
     }
     let mut names: Vec<PWSTR> = vec![null_mut(); count as usize];
     let mut buf = vec![0u16; len as usize];
@@ -170,101 +459,60 @@ pub fn winget_path(program_files: &Path) -> Option<WinPath> {
         )
     };
     if rc != ERROR_SUCCESS {
-        return None;
+        return Vec::new();
     }
-    let full: Vec<String> = names
+    names
         .iter()
         .take(count as usize)
         .map(|p| unsafe { from_wide_ptr(*p) })
+        .collect()
+}
+
+fn package_path(full_name: &str) -> Option<String> {
+    let name = wide(full_name);
+    let mut len = 0u32;
+    let rc = unsafe { GetPackagePathByFullName(name.as_ptr(), &mut len, null_mut()) };
+    if rc != ERROR_INSUFFICIENT_BUFFER || len == 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; len as usize];
+    let rc = unsafe { GetPackagePathByFullName(name.as_ptr(), &mut len, buf.as_mut_ptr()) };
+    (rc == ERROR_SUCCESS).then(|| unsafe { from_wide_ptr(buf.as_ptr()) })
+}
+
+pub fn winget_path(program_files: &Path) -> Option<WinPath> {
+    let found: Vec<(String, String)> = packages(FAMILY)
+        .into_iter()
+        .filter_map(|name| {
+            let dir = package_path(&name)?;
+            Some((name, dir))
+        })
         .collect();
-    let dir = package_path(newest_package(&full)?)?;
-    winget_in(&dir, program_files.to_str()?)
+    pick_winget(&found, program_files.to_str()?)
 }
 
-fn owned_by_admins(dir: &Path) -> bool {
-    let path = wide(dir);
-    let mut owner: PSID = null_mut();
-    let mut sd: PSECURITY_DESCRIPTOR = null_mut();
-    let rc = unsafe {
-        GetNamedSecurityInfoW(
-            path.as_ptr(),
-            SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION,
-            &mut owner,
-            null_mut(),
-            null_mut(),
-            null_mut(),
-            &mut sd,
-        )
-    };
-    let ok = rc == ERROR_SUCCESS
-        && !owner.is_null()
-        && unsafe {
-            IsWellKnownSid(owner, WinBuiltinAdministratorsSid) != 0
-                || IsWellKnownSid(owner, WinLocalSystemSid) != 0
+pub fn detect_env(catalog: &Catalog) -> Env {
+    let mut ids = Vec::new();
+    for index in 0u32.. {
+        let mut device = DISPLAY_DEVICEW {
+            cb: size_of::<DISPLAY_DEVICEW>() as u32,
+            ..Default::default()
         };
-    if !sd.is_null() {
-        unsafe { LocalFree(sd) };
-    }
-    ok
-}
-
-fn create_secured(dir: &Path) -> io::Result<()> {
-    let sddl = wide(MACHINE_SDDL);
-    let mut sd: PSECURITY_DESCRIPTOR = null_mut();
-    let converted = unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            sddl.as_ptr(),
-            SDDL_REVISION_1,
-            &mut sd,
-            null_mut(),
-        )
-    };
-    if converted == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let attrs = SECURITY_ATTRIBUTES {
-        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: sd,
-        bInheritHandle: 0,
-    };
-    let path = wide(dir);
-    let created = unsafe { CreateDirectoryW(path.as_ptr(), &attrs) };
-    let err = io::Error::last_os_error();
-    unsafe { LocalFree(sd) };
-    if created == 0 { Err(err) } else { Ok(()) }
-}
-
-pub fn secure_machine_dir(root: &SystemRoot, dir: &Path) -> io::Result<()> {
-    if let Ok(meta) = fs::symlink_metadata(dir) {
-        let reparse = meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
-        if reparse || !meta.is_dir() || !owned_by_admins(dir) {
-            let mut aside = dir.as_os_str().to_owned();
-            aside.push(format!(".old-{}", now()));
-            fs::rename(dir, aside)?;
+        if unsafe { EnumDisplayDevicesW(null(), index, &mut device, 0) } == 0 {
+            break;
         }
+        ids.push(until_nul(&device.DeviceID));
     }
-    if !dir.exists() {
-        if let Some(parent) = dir.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        return create_secured(dir);
+    let appx = catalog
+        .roles
+        .iter()
+        .filter_map(|r| r.fallback.as_ref()?.appx.clone())
+        .filter(|name| !packages(&format!("{name}{MICROSOFT}")).is_empty())
+        .collect();
+    Env {
+        vendors: vendors(ids),
+        appx,
     }
-    let text = dir
-        .to_str()
-        .ok_or_else(|| io::Error::other("the ProgramData path is not valid UTF-16"))?;
-    let path = WinPath::new(text).map_err(io::Error::other)?;
-    let mut runner = ProcessRunner { tail: TAIL };
-    for cmd in icacls(root, &path) {
-        let result = runner.run(&cmd, Duration::from_secs(60))?;
-        if result.code != Some(0) {
-            return Err(io::Error::other(format!(
-                "icacls: {}",
-                result.tail.join(" | ")
-            )));
-        }
-    }
-    Ok(())
 }
 
 #[derive(Debug)]
@@ -331,16 +579,34 @@ pub fn launch_worker(selection: &WinPath) -> Result<Elevated, LaunchError> {
     })
 }
 
-fn apply(selection: &Path) -> Result<worker::Report, crate::WorkerError> {
+fn machine_dir() -> io::Result<PathBuf> {
     let machine = program_data()?.join("WinOSRust");
-    let root = system_root()?;
-    secure_machine_dir(&root, &machine)?;
+    secure_machine_dir(&machine)?;
+    Ok(machine)
+}
+
+fn apply(selection: &Path) -> Result<worker::Report, WorkerError> {
+    let machine = machine_dir()?;
+    let setup = || -> Result<_, WorkerError> {
+        Ok((
+            system_root()?,
+            local_app_data()?.join("WinOSRust"),
+            boot_id().map_err(WorkerError::Boot)?,
+        ))
+    };
+    let (root, user_root, boot) = setup().inspect_err(|err| {
+        let _ = note_error(
+            &machine,
+            run_id(selection).ok().as_deref(),
+            &err.to_string(),
+        );
+    })?;
     let winget = program_files().ok().and_then(|pf| winget_path(&pf));
-    let boot = boot_id();
     let catalog = Catalog::embedded();
-    let env = Env::default();
+    let env = detect_env(&catalog);
     let cfg = Config {
         machine: &machine,
+        user_root: &user_root,
         selection,
         catalog: &catalog,
         env: &env,
@@ -348,13 +614,23 @@ fn apply(selection: &Path) -> Result<worker::Report, crate::WorkerError> {
         poll: Duration::from_millis(500),
         idle: Duration::from_secs(2 * 60 * 60),
     };
-    let mut exec = System::new(catalog.clone(), winget, root, ProcessRunner { tail: TAIL });
+    let runner = ProcessRunner {
+        tail: TAIL,
+        dir: Some(PathBuf::from(root.as_str()).join("System32")),
+    };
+    let mut exec = System::new(catalog.clone(), winget, root, runner);
     worker::run(&cfg, &mut exec)
 }
 
 pub fn worker_main(task: WorkerTask) -> ExitCode {
     match task {
-        WorkerTask::Undo => ExitCode::from(5),
+        WorkerTask::Undo => {
+            if let Ok(machine) = machine_dir() {
+                let _ = note_error(&machine, None, UNDO_LATER);
+            }
+            eprintln!("{UNDO_LATER}");
+            ExitCode::from(5)
+        }
         WorkerTask::Apply(selection) => match apply(&selection) {
             Ok(report) => ExitCode::from(report.exit.code()),
             Err(err) => {

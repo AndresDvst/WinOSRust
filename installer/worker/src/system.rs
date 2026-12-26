@@ -46,12 +46,12 @@ fn version(full_name: &str) -> Option<Vec<u32>> {
     version.split('.').map(|n| n.parse().ok()).collect()
 }
 
-pub fn newest_package(full_names: &[String]) -> Option<&str> {
-    full_names
+pub fn pick_winget(packages: &[(String, String)], program_files: &str) -> Option<WinPath> {
+    packages
         .iter()
-        .filter_map(|n| version(n).map(|v| (v, n.as_str())))
-        .max()
-        .map(|(_, name)| name)
+        .filter_map(|(name, dir)| Some((version(name)?, winget_in(dir, program_files)?)))
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, path)| path)
 }
 
 pub struct System<R: Runner> {
@@ -110,7 +110,12 @@ impl<R: Runner> System<R> {
         }
     }
 
-    fn winget(&mut self, src: &Source) -> Outcome {
+    fn winget(&mut self, src: &Source, resumed: bool) -> Outcome {
+        let done = if resumed {
+            StepStatus::Ok
+        } else {
+            StepStatus::AlreadyDone
+        };
         let Some(winget) = self.winget.clone() else {
             return Outcome::failed(
                 r"No se encontró winget (Instalador de aplicaciones) en Program Files\WindowsApps.",
@@ -132,7 +137,7 @@ impl<R: Runner> System<R> {
             return Outcome {
                 code: Some(0),
                 tail: found.tail,
-                ..Outcome::new(StepStatus::AlreadyDone)
+                ..Outcome::new(done)
             };
         }
         let result = match self.runner.run(&install, INSTALL_TIMEOUT) {
@@ -150,7 +155,7 @@ impl<R: Runner> System<R> {
         let status = match found.class {
             WingetClass::Ok => StepStatus::Ok,
             WingetClass::Reboot => StepStatus::RebootNeeded,
-            WingetClass::AlreadyInstalled => StepStatus::AlreadyDone,
+            WingetClass::AlreadyInstalled => done,
             WingetClass::Failed => StepStatus::Failed,
         };
         let mut tail = result.tail;
@@ -170,7 +175,7 @@ impl<R: Runner> System<R> {
 }
 
 impl<R: Runner> Executor for System<R> {
-    fn run(&mut self, _run: &str, step: &Step) -> Outcome {
+    fn run(&mut self, _run: &str, step: &Step, resumed: bool) -> Outcome {
         let StepAction::Install(id) = &step.action else {
             return Outcome::failed("Este paso llega en una versión posterior de WinOSRust.");
         };
@@ -184,7 +189,7 @@ impl<R: Runner> Executor for System<R> {
             return Outcome::failed(&format!("La app «{id}» no está en el catálogo."));
         };
         match source {
-            Source::Winget { .. } | Source::Msstore { .. } => self.winget(&source),
+            Source::Winget { .. } | Source::Msstore { .. } => self.winget(&source, resumed),
             _ => Outcome::failed(
                 "Este tipo de instalación llega en una versión posterior de WinOSRust.",
             ),

@@ -92,6 +92,7 @@ pub fn winget_install(winget: &WinPath, src: &Source) -> Option<Cmd> {
             "--source",
             source,
             "--silent",
+            "--no-upgrade",
             "--accept-package-agreements",
             "--accept-source-agreements",
             "--disable-interactivity",
@@ -121,29 +122,6 @@ pub fn winget_source_update(winget: &WinPath) -> Cmd {
         program: winget.as_str().to_owned(),
         args: strings(&["source", "update", "--disable-interactivity"]),
     }
-}
-
-pub fn icacls(system_root: &SystemRoot, dir: &WinPath) -> Vec<Cmd> {
-    let program = format!(r"{}\System32\icacls.exe", system_root.base());
-    let dir = dir.as_str();
-    vec![
-        Cmd {
-            program: program.clone(),
-            args: strings(&[dir, "/setowner", "*S-1-5-32-544", "/Q"]),
-        },
-        Cmd {
-            program,
-            args: strings(&[
-                dir,
-                "/inheritance:r",
-                "/grant:r",
-                "*S-1-5-32-544:(OI)(CI)F",
-                "*S-1-5-18:(OI)(CI)F",
-                "*S-1-5-32-545:(OI)(CI)RX",
-                "/Q",
-            ]),
-        },
-    ]
 }
 
 pub fn msiexec(system_root: &SystemRoot, msi: &str, log: &str) -> Cmd {

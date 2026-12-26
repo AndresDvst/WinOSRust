@@ -1,6 +1,6 @@
 use winosrust_core::args::{
-    ArgError, Cmd, SystemRoot, WinPath, icacls, msiexec, plugin_launcher, powershell,
-    winget_install, winget_list, winget_source_update,
+    ArgError, Cmd, SystemRoot, WinPath, msiexec, plugin_launcher, powershell, winget_install,
+    winget_list, winget_source_update,
 };
 use winosrust_core::catalog::{Catalog, Format, Source, WinrustComponent};
 
@@ -35,6 +35,7 @@ fn winget_installs_exactly_one_id_from_its_source() {
                 "--source",
                 "winget",
                 "--silent",
+                "--no-upgrade",
                 "--accept-package-agreements",
                 "--accept-source-agreements",
                 "--disable-interactivity",
@@ -250,37 +251,5 @@ fn winget_sources_are_refreshed_without_prompts() {
             program: WINGET.into(),
             args: strings(&["source", "update", "--disable-interactivity"]),
         }
-    );
-}
-
-#[test]
-fn icacls_gives_the_worker_folder_to_administrators_and_system() {
-    let dir = WinPath::new(r"C:\ProgramData\WinOSRust").expect("dir");
-    let program = r"C:\Windows\System32\icacls.exe".to_string();
-    assert_eq!(
-        icacls(&root(), &dir),
-        vec![
-            Cmd {
-                program: program.clone(),
-                args: strings(&[
-                    r"C:\ProgramData\WinOSRust",
-                    "/setowner",
-                    "*S-1-5-32-544",
-                    "/Q"
-                ]),
-            },
-            Cmd {
-                program,
-                args: strings(&[
-                    r"C:\ProgramData\WinOSRust",
-                    "/inheritance:r",
-                    "/grant:r",
-                    "*S-1-5-32-544:(OI)(CI)F",
-                    "*S-1-5-18:(OI)(CI)F",
-                    "*S-1-5-32-545:(OI)(CI)RX",
-                    "/Q",
-                ]),
-            },
-        ]
     );
 }

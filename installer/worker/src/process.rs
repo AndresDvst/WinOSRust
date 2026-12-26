@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, Read};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
@@ -18,9 +19,12 @@ pub trait Runner {
     fn run(&mut self, cmd: &Cmd, timeout: Duration) -> io::Result<CmdResult>;
 }
 
-#[derive(Debug, Clone, Copy)]
+pub const LINE: usize = 512;
+
+#[derive(Debug, Clone)]
 pub struct ProcessRunner {
     pub tail: usize,
+    pub dir: Option<PathBuf>,
 }
 
 type Lines = Arc<Mutex<VecDeque<String>>>;
@@ -32,20 +36,38 @@ fn read_lines<R: Read + Send + 'static>(
     done: mpsc::Sender<()>,
 ) {
     thread::spawn(move || {
-        for chunk in BufReader::new(from).split(b'\n') {
-            let Ok(chunk) = chunk else {
-                break;
-            };
-            let line = String::from_utf8_lossy(&chunk).trim_end().to_owned();
+        let mut from = from;
+        let push = |raw: &[u8]| {
+            let text = String::from_utf8_lossy(raw);
+            let line: String = text.trim_end().chars().take(LINE).collect();
             if line.is_empty() {
-                continue;
+                return;
             }
             let mut lines = lines.lock().unwrap_or_else(PoisonError::into_inner);
             lines.push_back(line);
             while lines.len() > keep {
                 lines.pop_front();
             }
+        };
+        let mut buf = [0u8; 4096];
+        let mut line = Vec::with_capacity(LINE * 4);
+        loop {
+            let n = match from.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            };
+            for &b in &buf[..n] {
+                if b == b'\n' || b == b'\r' {
+                    push(&line);
+                    line.clear();
+                } else if line.len() < LINE * 4 {
+                    line.push(b);
+                }
+            }
         }
+        push(&line);
         let _ = done.send(());
     });
 }
@@ -58,12 +80,23 @@ impl Runner for ProcessRunner {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(dir) = &self.dir {
+            command.current_dir(dir);
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x0800_0000);
         }
+        #[cfg(windows)]
+        let job = crate::windows::Job::new()?;
         let mut child = command.spawn()?;
+        #[cfg(windows)]
+        if let Err(err) = job.assign(&child) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err);
+        }
         let lines: Lines = Arc::default();
         let (done, finished) = mpsc::channel();
         let mut readers = 0;
@@ -82,6 +115,8 @@ impl Runner for ProcessRunner {
             }
             let left = timeout.saturating_sub(start.elapsed());
             if left.is_zero() {
+                #[cfg(windows)]
+                job.terminate();
                 let _ = child.kill();
                 let _ = child.wait();
                 break None;

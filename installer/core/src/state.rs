@@ -185,7 +185,19 @@ impl UndoEntry {
 pub struct UndoRecord {
     schema: u32,
     #[serde(default)]
-    entries: Vec<UndoEntry>,
+    entries: Vec<Recorded>,
+}
+
+fn worker() -> Process {
+    Process::Worker
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recorded {
+    #[serde(default = "worker")]
+    pub from: Process,
+    #[serde(flatten)]
+    pub entry: UndoEntry,
 }
 
 impl Default for UndoRecord {
@@ -206,13 +218,17 @@ impl UndoRecord {
         self.schema
     }
 
-    pub fn entries(&self) -> &[UndoEntry] {
+    pub fn entries(&self) -> Vec<UndoEntry> {
+        self.entries.iter().map(|r| r.entry.clone()).collect()
+    }
+
+    pub fn recorded(&self) -> &[Recorded] {
         &self.entries
     }
 
-    pub fn push(&mut self, entry: UndoEntry) {
-        if !self.entries.contains(&entry) {
-            self.entries.push(entry);
+    pub fn push(&mut self, from: Process, entry: UndoEntry) {
+        if !self.entries.iter().any(|r| r.entry == entry) {
+            self.entries.push(Recorded { from, entry });
         }
     }
 }
@@ -346,19 +362,23 @@ fn checked<'p>(plan: &'p Plan, from: Process, event: &Event) -> Result<&'p Step,
         });
     }
     if step.process == Process::User {
-        let files: Vec<&str> = match &step.action {
-            StepAction::Config { actions, .. } => actions
-                .iter()
-                .filter_map(|a| match a {
-                    Action::File { path, .. } => Some(path.as_str()),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
+        let actions: &[Action] = match &step.action {
+            StepAction::Config { actions, .. } => actions,
+            _ => &[],
         };
         let allowed = |e: &UndoEntry| match e {
-            UndoEntry::Registry { hive, .. } => *hive == Hive::Hkcu,
-            UndoEntry::File { path, .. } => files.contains(&path.as_str()),
+            UndoEntry::Registry {
+                hive: Hive::Hkcu,
+                key,
+                name,
+                ..
+            } => actions.iter().any(|a| {
+                matches!(a, Action::Registry { hive: Hive::Hkcu, key: k, name: n, .. }
+                    if k.eq_ignore_ascii_case(key) && n.eq_ignore_ascii_case(name))
+            }),
+            UndoEntry::File { path, .. } => actions
+                .iter()
+                .any(|a| matches!(a, Action::File { path: p, .. } if p == path)),
             _ => false,
         };
         if let Some(bad) = event.undo.iter().find(|e| !allowed(e)) {
@@ -392,7 +412,7 @@ pub fn apply_event(
         if preexisting && matches!(entry, UndoEntry::Winrust { .. }) {
             continue;
         }
-        record.push(entry.clone());
+        record.push(from, entry.clone());
         match entry {
             UndoEntry::Tweaks { ids, .. } => {
                 for id in ids {
@@ -525,11 +545,12 @@ pub fn undo_plan(record: &UndoRecord) -> UndoPlan {
     let pieces: BTreeSet<&str> = record
         .entries
         .iter()
+        .map(|r| &r.entry)
         .filter(|e| matches!(e, UndoEntry::Winrust { .. }))
         .map(UndoEntry::step)
         .collect();
     let mut plan = UndoPlan::default();
-    for entry in record.entries.iter().rev() {
+    for entry in record.entries.iter().rev().map(|r| &r.entry) {
         let keep = match entry {
             UndoEntry::Registry { owner, target, .. } | UndoEntry::File { owner, target, .. } => {
                 std::iter::once(owner)

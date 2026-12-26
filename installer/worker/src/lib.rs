@@ -28,6 +28,9 @@ pub enum WorkerError {
     Incomplete,
     Log(LogError),
     Plan(String),
+    PlanSchema(u32),
+    Superseded(String),
+    Boot(io::Error),
 }
 
 impl fmt::Display for WorkerError {
@@ -41,6 +44,16 @@ impl fmt::Display for WorkerError {
             WorkerError::Incomplete => write!(f, "the selection still has open questions"),
             WorkerError::Log(err) => write!(f, "{err}"),
             WorkerError::Plan(err) => write!(f, "plan.json: {err}"),
+            WorkerError::PlanSchema(found) => write!(
+                f,
+                "plan.json has schema {found}, this version reads schema {}",
+                worker::PLAN_SCHEMA
+            ),
+            WorkerError::Superseded(run) => write!(
+                f,
+                "the newer run {run} has not finished, so this older run cannot resume"
+            ),
+            WorkerError::Boot(err) => write!(f, "could not read the boot id: {err}"),
         }
     }
 }
@@ -63,6 +76,11 @@ impl From<LogError> for WorkerError {
     fn from(err: LogError) -> Self {
         WorkerError::Log(err)
     }
+}
+
+#[cfg(windows)]
+pub fn restrict_dll_search() {
+    windows::restrict_dll_search();
 }
 
 #[cfg(windows)]

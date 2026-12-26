@@ -1,18 +1,25 @@
+mod common;
+
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use winosrust_core::catalog::{Catalog, Hive, RegType};
+use common::Fake;
+use winosrust_core::catalog::{Catalog, Hardware, Hive, RegType};
 use winosrust_core::plan::{Plan, Process};
-use winosrust_core::rules::{Env, Resolution, Selection, resolve};
+use winosrust_core::rules::{Env, Resolution, Selection, TweakLevel, resolve};
 use winosrust_core::run::{Event, StepStatus, append_line};
 use winosrust_core::state::{State, UndoEntry, UndoRecord};
 use winosrust_worker::WorkerError;
-use winosrust_worker::exec::{Fake, Outcome};
+use winosrust_worker::exec::Outcome;
 use winosrust_worker::files::{
-    PLAN, USER_EVENTS, WORKER_EVENTS, machine_run, read_events, record_path, state_path, user_run,
+    ERROR, PLAN, USER_EVENTS, WORKER_EVENTS, machine_run, read_events, record_path, state_path,
+    user_run,
 };
 use winosrust_worker::gui::{self, Peer, UserConfig, UserExit};
 use winosrust_worker::lock::Lock;
@@ -20,7 +27,9 @@ use winosrust_worker::worker::{self, Config, Exit, Report};
 
 const POLL: Duration = Duration::from_millis(5);
 const IDLE: Duration = Duration::from_secs(20);
+const HANG: Duration = Duration::from_secs(60);
 
+#[derive(Clone)]
 struct Dirs {
     machine: PathBuf,
     user: PathBuf,
@@ -39,19 +48,23 @@ fn dirs(name: &str) -> Dirs {
     d
 }
 
-fn selection(ids: &[&str]) -> Selection {
+fn selection_with(ids: &[&str], env: &Env) -> Selection {
     let cat = Catalog::embedded();
     let mut s = Selection {
         picked: ids.iter().map(|id| id.to_string()).collect(),
         ..Selection::default()
     };
-    if let Ok(Resolution::Questions(q)) = resolve(&cat, &s, &Env::default()) {
+    if let Ok(Resolution::Questions(q)) = resolve(&cat, &s, env) {
         s.answers = q
             .iter()
             .map(|q| (q.role.clone(), q.default.clone()))
             .collect();
     }
     s
+}
+
+fn selection(ids: &[&str]) -> Selection {
+    selection_with(ids, &Env::default())
 }
 
 fn plan_of(s: &Selection) -> Plan {
@@ -69,26 +82,43 @@ fn ids(plan: &Plan, process: Process) -> Vec<String> {
         .collect()
 }
 
+fn worker_env(
+    d: &Dirs,
+    selection: &Path,
+    boot: &str,
+    fake: Fake,
+    env: &Env,
+    idle: Duration,
+) -> (Result<Report, WorkerError>, Fake) {
+    let cat = Catalog::embedded();
+    let cfg = Config {
+        machine: &d.machine,
+        user_root: &d.user,
+        selection,
+        catalog: &cat,
+        env,
+        boot,
+        poll: POLL,
+        idle,
+    };
+    let mut fake = fake;
+    let report = worker::run(&cfg, &mut fake);
+    (report, fake)
+}
+
 fn worker_side(
     d: &Dirs,
     selection: &Path,
     boot: &str,
     fake: Fake,
 ) -> (Result<Report, WorkerError>, Fake) {
-    let cat = Catalog::embedded();
-    let env = Env::default();
-    let cfg = Config {
-        machine: &d.machine,
-        selection,
-        catalog: &cat,
-        env: &env,
-        boot,
-        poll: POLL,
-        idle: IDLE,
-    };
-    let mut fake = fake;
-    let report = worker::run(&cfg, &mut fake);
-    (report, fake)
+    worker_env(d, selection, boot, fake, &Env::default(), IDLE)
+}
+
+#[derive(Clone)]
+enum Side {
+    Denied,
+    Alive(Arc<AtomicBool>),
 }
 
 fn user_side(
@@ -96,30 +126,63 @@ fn user_side(
     run: &str,
     boot: &str,
     fake: Fake,
-    peer: Peer<'_>,
+    side: Side,
     plan: Option<Plan>,
 ) -> (UserExit, Fake, Vec<Event>) {
-    let machine = machine_run(&d.machine, run);
-    let plan = plan.unwrap_or_else(|| {
-        let Peer::Running(alive) = peer else {
-            panic!("a denied worker leaves no plan");
+    let (d, run, boot) = (d.clone(), run.to_owned(), boot.to_owned());
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let done = match &side {
+            Side::Alive(done) => done.clone(),
+            Side::Denied => Arc::new(AtomicBool::new(true)),
         };
-        gui::wait_plan(&machine, alive, POLL).expect("worker plan")
+        let alive = move || !done.load(Ordering::SeqCst);
+        let peer = match side {
+            Side::Denied => Peer::Denied,
+            Side::Alive(_) => Peer::Running(&alive),
+        };
+        let machine = machine_run(&d.machine, &run);
+        let plan =
+            plan.unwrap_or_else(|| gui::wait_plan(&machine, &alive, POLL).expect("worker plan"));
+        let run_dir = user_run(&d.user, &run);
+        let worker_events = machine.join(WORKER_EVENTS);
+        let cfg = UserConfig {
+            run_dir: &run_dir,
+            worker_events: &worker_events,
+            plan: &plan,
+            boot: &boot,
+            poll: POLL,
+        };
+        let mut fake = fake;
+        let mut seen = Vec::new();
+        let exit = gui::run(&cfg, &mut fake, peer, &mut |e: &Event| seen.push(e.clone()));
+        let _ = tx.send((exit.expect("user loop"), fake, seen));
     });
-    let run_dir = user_run(&d.user, run);
-    let worker_events = machine.join(WORKER_EVENTS);
-    let cfg = UserConfig {
-        run_dir: &run_dir,
-        worker_events: &worker_events,
-        plan: &plan,
-        boot,
-        poll: POLL,
-    };
-    let mut fake = fake;
-    let mut seen = Vec::new();
-    let exit =
-        gui::run(&cfg, &mut fake, peer, &mut |e: &Event| seen.push(e.clone())).expect("user loop");
-    (exit, fake, seen)
+    rx.recv_timeout(HANG)
+        .expect("the user loop hung or panicked")
+}
+
+fn both_env(
+    d: &Dirs,
+    run: &str,
+    selection: &Path,
+    boot: &str,
+    worker: Fake,
+    user: Fake,
+    env: &Env,
+) -> (Result<Report, WorkerError>, Fake, UserExit, Fake) {
+    let done = Arc::new(AtomicBool::new(false));
+    thread::scope(|scope| {
+        let flag = done.clone();
+        let w = scope.spawn(move || {
+            let out = worker_env(d, selection, boot, worker, env, IDLE);
+            flag.store(true, Ordering::SeqCst);
+            out
+        });
+        let (exit, user, _) = user_side(d, run, boot, user, Side::Alive(done.clone()), None);
+        let (report, worker) = w.join().expect("worker thread");
+        (report, worker, exit, user)
+    })
 }
 
 fn both(
@@ -130,18 +193,9 @@ fn both(
     worker: Fake,
     user: Fake,
 ) -> (Report, Fake, UserExit, Fake) {
-    let done = AtomicBool::new(false);
-    thread::scope(|scope| {
-        let w = scope.spawn(|| {
-            let out = worker_side(d, selection, boot, worker);
-            done.store(true, Ordering::SeqCst);
-            out
-        });
-        let alive = || !done.load(Ordering::SeqCst);
-        let (exit, user, _) = user_side(d, run, boot, user, Peer::Running(&alive), None);
-        let (report, worker) = w.join().expect("worker thread");
-        (report.expect("worker"), worker, exit, user)
-    })
+    let (report, worker, exit, user) =
+        both_env(d, run, selection, boot, worker, user, &Env::default());
+    (report.expect("worker"), worker, exit, user)
 }
 
 fn statuses(path: &Path) -> Vec<(String, StepStatus)> {
@@ -161,7 +215,22 @@ fn record(d: &Dirs) -> UndoRecord {
         .expect("record")
 }
 
+fn error_text(dir: &Path) -> String {
+    fs::read_to_string(dir.join(ERROR)).unwrap_or_default()
+}
+
 const APPS: [&str; 3] = ["argus", "kopuz", "zed"];
+const REBOOTING: [&str; 3] = ["argus", "kopuz", "rtaskmgr-win32"];
+
+fn tweaks_entry(run: &str) -> UndoEntry {
+    UndoEntry::Tweaks {
+        run: run.into(),
+        step: "tweaks".into(),
+        ids: vec!["WPFTweaksTele".into()],
+        winutil: "26.12.13".into(),
+        undoable: true,
+    }
+}
 
 #[test]
 fn the_gui_and_the_worker_finish_together_through_the_files() {
@@ -175,10 +244,9 @@ fn the_gui_and_the_worker_finish_together_through_the_files() {
     let plan = plan_of(&s);
     assert_eq!(worker.calls(), ids(&plan, Process::Worker).as_slice());
     assert_eq!(user.calls(), ids(&plan, Process::User).as_slice());
+    assert!(worker.resumed().is_empty());
     let machine = machine_run(&d.machine, "r1");
-    let saved: Plan =
-        serde_json::from_slice(&fs::read(machine.join(PLAN)).expect("plan")).expect("plan json");
-    assert_eq!(saved, plan);
+    assert_eq!(worker::load_plan(&machine).expect("plan"), plan);
     let worker_lines = statuses(&machine.join(WORKER_EVENTS));
     let user_lines = statuses(&user_run(&d.user, "r1").join(USER_EVENTS));
     for (lines, process) in [
@@ -217,13 +285,44 @@ fn the_gui_and_the_worker_finish_together_through_the_files() {
     );
     assert_eq!(state.pending, None);
     assert!(record(&d).entries().is_empty());
-    assert!(machine.join("selection.json").exists());
+    let copy = Selection::from_bytes(&fs::read(machine.join("selection.json")).expect("copy"))
+        .expect("parse");
+    assert_eq!(copy, s);
+    assert_eq!(error_text(&machine), "");
+}
+
+#[test]
+fn a_hardware_gated_app_runs_with_the_detected_hardware() {
+    let d = dirs("hardware");
+    let env = Env {
+        vendors: BTreeSet::from([Hardware::Intel]),
+        ..Env::default()
+    };
+    let s = selection_with(&["intel-dsa", "argus"], &env);
+    let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
+    let (report, worker, exit, _) = both_env(&d, "r1", &path, "b1", Fake::new(), Fake::new(), &env);
+    let machine = machine_run(&d.machine, "r1");
+    let report = report.unwrap_or_else(|err| panic!("{err}: {}", error_text(&machine)));
+    assert_eq!(report.exit, Exit::Done);
+    assert_eq!(exit, UserExit::Done);
+    for step in ["install:intel-dsa", "install:argus"] {
+        assert!(
+            worker.calls().contains(&step.to_string()),
+            "{step}: {:?}",
+            worker.calls()
+        );
+    }
+    let d = dirs("no-hardware");
+    let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
+    let (report, fake) = worker_side(&d, &path, "b1", Fake::new());
+    assert!(matches!(report, Err(WorkerError::Rules(_))), "{report:?}");
+    assert!(fake.calls().is_empty());
 }
 
 #[test]
 fn a_reboot_stops_both_sides_and_the_next_boot_resumes() {
     let d = dirs("reboot");
-    let s = selection(&["argus", "kopuz", "rtaskmgr-win32"]);
+    let s = selection(&REBOOTING);
     let plan = plan_of(&s);
     assert!(plan.steps.iter().any(|st| (7..=8).contains(&st.phase)));
     let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
@@ -259,6 +358,85 @@ fn a_reboot_stops_both_sides_and_the_next_boot_resumes() {
 }
 
 #[test]
+fn the_worker_waits_for_slow_user_steps_before_stopping_for_a_reboot() {
+    let d = dirs("slow-user");
+    let s = selection(&REBOOTING);
+    let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
+    let reboot = Fake::new().on("install:argus", Outcome::new(StepStatus::RebootNeeded));
+    let slow = Fake::new().slow("install:kopuz", Duration::from_millis(400));
+    let (report, _, exit, _) = both(&d, "r1", &path, "b1", reboot, slow);
+    assert_eq!(
+        (report.exit, exit),
+        (Exit::NeedReboot, UserExit::NeedReboot)
+    );
+    assert!(
+        state(&d).installed.contains_key("kopuz"),
+        "{:?}",
+        state(&d).installed
+    );
+}
+
+#[test]
+fn resuming_an_older_run_keeps_what_a_newer_finished_run_did() {
+    let d = dirs("two-runs");
+    let first = selection(&REBOOTING);
+    let r1 = gui::write_selection(&d.user, "r1", &first).expect("r1");
+    let reboot = Fake::new().on("install:argus", Outcome::new(StepStatus::RebootNeeded));
+    let (report, _, _, _) = both(&d, "r1", &r1, "b1", reboot, Fake::new());
+    assert_eq!(report.exit, Exit::NeedReboot);
+
+    let mut second = selection(&["zed"]);
+    second.tweak_level = Some(TweakLevel::Medio);
+    let r2 = gui::write_selection(&d.user, "r2", &second).expect("r2");
+    let tweaks = Fake::new().on(
+        "tweaks",
+        Outcome {
+            undo: vec![tweaks_entry("r2")],
+            ..Outcome::new(StepStatus::Ok)
+        },
+    );
+    let (report, _, exit, _) = both(&d, "r2", &r2, "b1", tweaks, Fake::new());
+    assert_eq!((report.exit, exit), (Exit::Done, UserExit::Done));
+    assert!(state(&d).installed.contains_key("zed"));
+
+    let (report, _, exit, _) = both(&d, "r1", &r1, "b2", Fake::new(), Fake::new());
+    assert_eq!((report.exit, exit), (Exit::Done, UserExit::Done));
+    let state = state(&d);
+    for id in ["zed", "argus", "kopuz", "rtaskmgr-win32"] {
+        assert!(
+            state.installed.contains_key(id),
+            "{id}: {:?}",
+            state.installed
+        );
+    }
+    assert_eq!(state.selection, second);
+    assert!(record(&d).entries().contains(&tweaks_entry("r2")));
+}
+
+#[test]
+fn an_older_run_does_not_resume_while_a_newer_one_is_unfinished() {
+    let d = dirs("superseded");
+    let r1 = gui::write_selection(&d.user, "r1", &selection(&REBOOTING)).expect("r1");
+    let reboot = Fake::new().on("install:argus", Outcome::new(StepStatus::RebootNeeded));
+    let (report, _, _, _) = both(&d, "r1", &r1, "b1", reboot, Fake::new());
+    assert_eq!(report.exit, Exit::NeedReboot);
+    let r2 = gui::write_selection(&d.user, "r2", &selection(&["zed"])).expect("r2");
+    let crashed = thread::scope(|scope| {
+        scope
+            .spawn(|| worker_side(&d, &r2, "b1", Fake::new().crash_on("install:zed")))
+            .join()
+    });
+    assert!(crashed.is_err());
+    let (report, fake) = worker_side(&d, &r1, "b2", Fake::new());
+    assert!(
+        matches!(&report, Err(WorkerError::Superseded(run)) if run == "r2"),
+        "{report:?}"
+    );
+    assert!(fake.calls().is_empty());
+    assert!(error_text(&machine_run(&d.machine, "r1")).contains("r2"));
+}
+
+#[test]
 fn a_rejected_uac_prompt_fails_the_worker_steps_only_in_memory() {
     let d = dirs("denied");
     let s = selection(&APPS);
@@ -269,7 +447,7 @@ fn a_rejected_uac_prompt_fails_the_worker_steps_only_in_memory() {
         "r1",
         "b1",
         Fake::new(),
-        Peer::Denied,
+        Side::Denied,
         Some(plan.clone()),
     );
     assert_eq!(exit, UserExit::Done);
@@ -296,15 +474,8 @@ fn a_worker_that_dies_leaves_its_open_steps_failed_in_the_gui() {
     let s = selection(&APPS);
     let plan = plan_of(&s);
     gui::write_selection(&d.user, "r1", &s).expect("selection");
-    let gone = || false;
-    let (exit, _, seen) = user_side(
-        &d,
-        "r1",
-        "b1",
-        Fake::new(),
-        Peer::Running(&gone),
-        Some(plan),
-    );
+    let gone = Side::Alive(Arc::new(AtomicBool::new(true)));
+    let (exit, _, seen) = user_side(&d, "r1", "b1", Fake::new(), gone, Some(plan));
     assert_eq!(exit, UserExit::Done);
     let git = seen.iter().find(|e| e.step == "install:git").expect("git");
     assert_eq!(
@@ -313,19 +484,22 @@ fn a_worker_that_dies_leaves_its_open_steps_failed_in_the_gui() {
     );
 }
 
+fn retry_run(d: &Dirs, s: &mut Selection) -> PathBuf {
+    let path = gui::write_selection(&d.user, "r1", s).expect("selection");
+    let broken = Fake::new().on("install:git", Outcome::failed("sin red"));
+    let (report, _, exit, user) = both(d, "r1", &path, "b1", broken, Fake::new());
+    assert_eq!((report.exit, exit), (Exit::Done, UserExit::Done));
+    assert!(!user.calls().contains(&"install:kopuz".to_string()));
+    s.retry = vec!["kopuz".into()];
+    gui::write_selection(&d.user, "r1", s).expect("retry selection")
+}
+
 #[test]
 fn retry_reruns_the_failed_item_in_both_processes() {
     let d = dirs("retry");
     let mut s = selection(&APPS);
-    let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
-    let broken = Fake::new().on("install:git", Outcome::failed("sin red"));
-    let (report, _, exit, user) = both(&d, "r1", &path, "b1", broken, Fake::new());
-    assert_eq!((report.exit, exit), (Exit::Done, UserExit::Done));
-    assert!(!user.calls().contains(&"install:kopuz".to_string()));
+    let path = retry_run(&d, &mut s);
     assert!(!state(&d).installed.contains_key("kopuz"));
-
-    s.retry = vec!["kopuz".into()];
-    gui::write_selection(&d.user, "r1", &s).expect("retry selection");
     let machine = machine_run(&d.machine, "r1");
     let plan = worker::load_plan(&machine).expect("plan");
     let run_dir = user_run(&d.user, "r1");
@@ -339,32 +513,69 @@ fn retry_reruns_the_failed_item_in_both_processes() {
     };
     let before = gui::ready_token(&machine);
     gui::retry(&cfg, &s.retry).expect("user retry");
-    let done = AtomicBool::new(false);
-    let (worker, user) = thread::scope(|scope| {
-        let w = scope.spawn(|| {
-            let out = worker_side(&d, &path, "b1", Fake::new());
-            done.store(true, Ordering::SeqCst);
+    let done = Arc::new(AtomicBool::new(false));
+    let worker = thread::scope(|scope| {
+        let flag = done.clone();
+        let (d, path) = (&d, &path);
+        let w = scope.spawn(move || {
+            let out = worker_side(d, path, "b1", Fake::new());
+            flag.store(true, Ordering::SeqCst);
             out
         });
         let alive = || !done.load(Ordering::SeqCst);
         assert!(gui::wait_ready(&machine, before.as_deref(), &alive, POLL));
-        let mut user = Fake::new();
-        let exit =
-            gui::run(&cfg, &mut user, Peer::Running(&alive), &mut |_: &Event| {}).expect("user");
+        let (exit, user, _) = user_side(
+            d,
+            "r1",
+            "b1",
+            Fake::new(),
+            Side::Alive(done.clone()),
+            Some(plan.clone()),
+        );
         assert_eq!(exit, UserExit::Done);
+        assert!(user.calls().contains(&"scoop".to_string()));
+        assert!(user.calls().contains(&"install:kopuz".to_string()));
+        assert_eq!(user.calls().last().map(String::as_str), Some("summary"));
         let (report, worker) = w.join().expect("worker thread");
         assert_eq!(report.expect("worker").exit, Exit::Done);
-        (worker, user)
+        worker
     });
     assert_eq!(worker.calls(), ["install:git"]);
-    assert!(user.calls().contains(&"scoop".to_string()));
-    assert!(user.calls().contains(&"install:kopuz".to_string()));
-    assert_eq!(user.calls().last().map(String::as_str), Some("summary"));
     assert!(state(&d).installed.contains_key("kopuz"));
 }
 
 #[test]
-fn a_crash_mid_step_runs_the_step_again_on_the_next_start() {
+fn a_retry_request_is_used_once_even_if_the_worker_starts_again() {
+    let d = dirs("retry-once");
+    let mut s = selection(&APPS);
+    let path = retry_run(&d, &mut s);
+    let again = Fake::new().on("install:git", Outcome::failed("sin red"));
+    let quick = Duration::from_millis(150);
+    let (report, fake) = worker_env(&d, &path, "b1", again, &Env::default(), quick);
+    report.expect("first start");
+    assert_eq!(fake.calls(), ["install:git"]);
+    let (report, fake) = worker_env(&d, &path, "b2", Fake::new(), &Env::default(), quick);
+    report.expect("second start");
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+}
+
+#[test]
+fn an_unreadable_retry_selection_stops_the_worker() {
+    let d = dirs("retry-broken");
+    let mut s = selection(&APPS);
+    let path = retry_run(&d, &mut s);
+    let machine = machine_run(&d.machine, "r1");
+    let before = gui::ready_token(&machine);
+    fs::write(&path, b"{ not json").expect("break selection");
+    let (report, fake) = worker_side(&d, &path, "b1", Fake::new());
+    assert!(matches!(report, Err(WorkerError::State(_))), "{report:?}");
+    assert!(fake.calls().is_empty());
+    assert_eq!(gui::ready_token(&machine), before);
+    assert!(!error_text(&machine).is_empty());
+}
+
+#[test]
+fn a_crash_mid_step_runs_the_step_again_without_calling_it_preexisting() {
     let d = dirs("crash");
     let s = selection(&APPS);
     let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
@@ -383,7 +594,7 @@ fn a_crash_mid_step_runs_the_step_again_on_the_next_start() {
     fs::remove_file(state_path(&d.machine)).expect("drop state");
     let (report, worker, exit, _) = both(&d, "r1", &path, "b1", Fake::new(), Fake::new());
     assert_eq!((report.exit, exit), (Exit::Done, UserExit::Done));
-    assert!(worker.calls().contains(&"install:argus".to_string()));
+    assert_eq!(worker.resumed(), ["install:argus"]);
     let argus: Vec<StepStatus> = statuses(&machine.join(WORKER_EVENTS))
         .into_iter()
         .filter(|(step, _)| step == "install:argus")
@@ -400,7 +611,7 @@ fn a_crash_mid_step_runs_the_step_again_on_the_next_start() {
 }
 
 #[test]
-fn forged_user_events_never_reach_the_state() {
+fn forged_user_events_never_reach_the_state_and_are_reported() {
     let d = dirs("forged");
     let s = selection(&APPS);
     let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
@@ -434,26 +645,22 @@ fn forged_user_events_never_reach_the_state() {
     assert_eq!(report.rejected, 1);
     assert!(worker.calls().contains(&"install:argus".to_string()));
     assert!(record(&d).entries().is_empty());
+    assert!(error_text(&machine_run(&d.machine, "r1")).contains("post:zed"));
 }
 
 #[test]
 fn the_worker_gives_up_when_the_gui_goes_quiet() {
     let d = dirs("quiet");
-    let s = selection(&["argus"]);
-    let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
-    let cat = Catalog::embedded();
-    let env = Env::default();
-    let cfg = Config {
-        machine: &d.machine,
-        selection: &path,
-        catalog: &cat,
-        env: &env,
-        boot: "b1",
-        poll: POLL,
-        idle: Duration::from_millis(200),
-    };
-    let report = worker::run(&cfg, &mut Fake::new()).expect("worker");
-    assert_eq!(report.exit, Exit::UserGone);
+    let path = gui::write_selection(&d.user, "r1", &selection(&["argus"])).expect("selection");
+    let (report, _) = worker_env(
+        &d,
+        &path,
+        "b1",
+        Fake::new(),
+        &Env::default(),
+        Duration::from_millis(200),
+    );
+    assert_eq!(report.expect("worker").exit, Exit::UserGone);
     assert!(state(&d).installed.contains_key("argus"));
 }
 
@@ -464,8 +671,8 @@ fn only_one_worker_holds_the_lock() {
     let path = d.machine.join("lock");
     let first = Lock::acquire(&path).expect("first");
     assert!(matches!(Lock::acquire(&path), Err(WorkerError::Locked)));
-    let s = selection(&["argus"]);
-    let selection_path = gui::write_selection(&d.user, "r1", &s).expect("selection");
+    let selection_path =
+        gui::write_selection(&d.user, "r1", &selection(&["argus"])).expect("selection");
     let (report, fake) = worker_side(&d, &selection_path, "b1", Fake::new());
     assert!(matches!(report, Err(WorkerError::Locked)));
     assert!(fake.calls().is_empty());
@@ -485,7 +692,83 @@ fn a_bad_selection_is_refused_before_anything_runs() {
     let (report, fake) = worker_side(&d, &path, "b1", Fake::new());
     assert!(matches!(report, Err(WorkerError::Rules(_))), "{report:?}");
     assert!(fake.calls().is_empty());
+    assert!(!error_text(&machine_run(&d.machine, "r1")).is_empty());
     let odd = d.user.join("runs").join("..bad").join("selection.json");
     let (report, _) = worker_side(&d, &odd, "b1", Fake::new());
     assert!(matches!(report, Err(WorkerError::BadRun(_))), "{report:?}");
+    assert!(!error_text(&d.machine).is_empty());
+}
+
+#[test]
+fn the_selection_must_sit_in_its_run_folder_under_the_user_root() {
+    let d = dirs("shape");
+    let s = selection(&["argus"]);
+    let good = gui::write_selection(&d.user, "r1", &s).expect("selection");
+    let elsewhere = d.user.parent().expect("root").join("elsewhere").join("r1");
+    fs::create_dir_all(&elsewhere).expect("dir");
+    fs::copy(&good, elsewhere.join("selection.json")).expect("copy");
+    let renamed = user_run(&d.user, "r1").join("other.json");
+    fs::copy(&good, &renamed).expect("copy");
+    for path in [elsewhere.join("selection.json"), renamed] {
+        let (report, fake) = worker_side(&d, &path, "b1", Fake::new());
+        assert!(
+            matches!(report, Err(WorkerError::BadRun(_))),
+            "{path:?}: {report:?}"
+        );
+        assert!(fake.calls().is_empty());
+    }
+    let big = user_run(&d.user, "r2");
+    fs::create_dir_all(&big).expect("dir");
+    fs::write(big.join("selection.json"), vec![b' '; 2 << 20]).expect("big");
+    let (report, _) = worker_side(&d, &big.join("selection.json"), "b1", Fake::new());
+    assert!(matches!(report, Err(WorkerError::Io(_))), "{report:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn links_in_the_user_or_worker_folders_are_refused() {
+    use std::os::unix::fs::symlink;
+    let d = dirs("links");
+    let s = selection(&["argus"]);
+    let real = gui::write_selection(&d.user, "real", &s).expect("selection");
+    let linked = user_run(&d.user, "r1");
+    fs::create_dir_all(&linked).expect("dir");
+    symlink(&real, linked.join("selection.json")).expect("symlink");
+    let (report, fake) = worker_side(&d, &linked.join("selection.json"), "b1", Fake::new());
+    assert!(matches!(report, Err(WorkerError::Io(_))), "{report:?}");
+    assert!(fake.calls().is_empty());
+    symlink(user_run(&d.user, "real"), user_run(&d.user, "r2")).expect("dir symlink");
+    let (report, _) = worker_side(
+        &d,
+        &user_run(&d.user, "r2").join("selection.json"),
+        "b1",
+        Fake::new(),
+    );
+    assert!(matches!(report, Err(WorkerError::Io(_))), "{report:?}");
+    let outside = d.machine.parent().expect("parent").join("outside");
+    fs::create_dir_all(&outside).expect("outside");
+    fs::create_dir_all(d.machine.join("runs")).expect("runs");
+    symlink(&outside, machine_run(&d.machine, "real")).expect("machine symlink");
+    let (report, fake) = worker_side(&d, &real, "b1", Fake::new());
+    assert!(matches!(report, Err(WorkerError::Io(_))), "{report:?}");
+    assert!(fake.calls().is_empty());
+    assert!(fs::read_dir(&outside).expect("outside").next().is_none());
+}
+
+#[test]
+fn a_plan_from_another_schema_is_refused() {
+    let d = dirs("plan-schema");
+    let path = gui::write_selection(&d.user, "r1", &selection(&["argus"])).expect("selection");
+    let quick = Duration::from_millis(100);
+    let (report, _) = worker_env(&d, &path, "b1", Fake::new(), &Env::default(), quick);
+    assert_eq!(report.expect("first").exit, Exit::UserGone);
+    let file = machine_run(&d.machine, "r1").join(PLAN);
+    let text = fs::read_to_string(&file).expect("plan");
+    assert!(text.contains("\"schema\": 1"), "{text}");
+    fs::write(&file, text.replacen("\"schema\": 1", "\"schema\": 99", 1)).expect("rewrite");
+    let (report, _) = worker_side(&d, &path, "b1", Fake::new());
+    assert!(
+        matches!(report, Err(WorkerError::PlanSchema(99))),
+        "{report:?}"
+    );
 }

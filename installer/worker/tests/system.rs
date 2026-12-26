@@ -9,7 +9,7 @@ use winosrust_core::run::StepStatus;
 use winosrust_core::winget_codes::codes;
 use winosrust_worker::exec::Executor;
 use winosrust_worker::process::{CmdResult, Runner};
-use winosrust_worker::system::{System, newest_package, winget_in};
+use winosrust_worker::system::{System, pick_winget, winget_in};
 
 const WINGET: &str = r"C:\Program Files\WindowsApps\Microsoft.DesktopAppInstaller_1.25.390.0_x64__8wekyb3d8bbwe\winget.exe";
 
@@ -75,7 +75,7 @@ fn verbs(s: &System<Script>) -> Vec<String> {
 #[test]
 fn an_app_winget_already_lists_is_left_alone() {
     let mut s = system(vec![Ok(done(0)), Ok(done(0))]);
-    let out = s.run("r1", &install("argus"));
+    let out = s.run("r1", &install("argus"), false);
     assert_eq!(out.status, StepStatus::AlreadyDone);
     assert_eq!(verbs(&s), ["source update", "list --id"]);
     assert!(s.runner.seen.iter().all(|(c, _)| c.program == WINGET));
@@ -94,7 +94,7 @@ fn winget_exit_codes_become_step_statuses() {
         (hash, StepStatus::Failed),
     ] {
         let mut s = system(vec![Ok(done(0)), Ok(done(missing)), Ok(done(code))]);
-        let out = s.run("r1", &install("argus"));
+        let out = s.run("r1", &install("argus"), false);
         assert_eq!(out.status, status, "{code:#x}");
         assert_eq!(out.code, Some(i64::from(code)));
         assert_eq!(verbs(&s), ["source update", "list --id", "install --id"]);
@@ -118,8 +118,8 @@ fn sources_are_refreshed_once_and_installs_get_a_long_timeout() {
         Ok(done(missing)),
         Ok(done(0)),
     ]);
-    assert_eq!(s.run("r1", &install("argus")).status, StepStatus::Ok);
-    assert_eq!(s.run("r1", &install("glint")).status, StepStatus::Ok);
+    assert_eq!(s.run("r1", &install("argus"), false).status, StepStatus::Ok);
+    assert_eq!(s.run("r1", &install("glint"), false).status, StepStatus::Ok);
     assert_eq!(
         verbs(&s),
         [
@@ -148,7 +148,7 @@ fn timeouts_and_launch_errors_fail_the_step_with_a_reason() {
         timed_out: true,
     };
     let mut s = system(vec![Ok(done(0)), Ok(done(missing)), Ok(slow)]);
-    let out = s.run("r1", &install("argus"));
+    let out = s.run("r1", &install("argus"), false);
     assert_eq!((out.status, out.code), (StepStatus::Failed, None));
     assert!(
         out.tail.last().is_some_and(|l| l.contains("tiempo")),
@@ -160,7 +160,7 @@ fn timeouts_and_launch_errors_fail_the_step_with_a_reason() {
         Ok(done(missing)),
         Err(io::Error::other("no such file")),
     ]);
-    let out = s.run("r1", &install("argus"));
+    let out = s.run("r1", &install("argus"), false);
     assert_eq!(out.status, StepStatus::Failed);
     assert!(
         out.tail.iter().any(|l| l.contains("no such file")),
@@ -193,7 +193,7 @@ fn steps_this_version_cannot_run_yet_fail_clearly() {
             deps: vec![],
         },
     ] {
-        let out = s.run("r1", &step);
+        let out = s.run("r1", &step, false);
         assert_eq!(out.status, StepStatus::Failed, "{}", step.id);
         assert!(!out.tail.is_empty());
     }
@@ -204,7 +204,7 @@ fn steps_this_version_cannot_run_yet_fail_clearly() {
         SystemRoot::new(r"C:\Windows").expect("root"),
         Script::default(),
     );
-    let out = none.run("r1", &install("argus"));
+    let out = none.run("r1", &install("argus"), false);
     assert_eq!(out.status, StepStatus::Failed);
     assert!(out.tail[0].contains("winget"));
 }
@@ -253,19 +253,61 @@ fn winget_comes_only_from_the_windowsapps_folder() {
 }
 
 #[test]
-fn the_newest_app_installer_package_wins() {
-    let names: Vec<String> = [
-        "Microsoft.DesktopAppInstaller_1.9.25200.0_x64__8wekyb3d8bbwe",
-        "Microsoft.DesktopAppInstaller_1.25.390.0_x64__8wekyb3d8bbwe",
-        "Microsoft.DesktopAppInstaller_1.25.40.0_x64__8wekyb3d8bbwe",
-        "garbage",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect();
+fn the_newest_app_installer_inside_windowsapps_wins() {
+    let pf = r"C:\Program Files";
+    let dir = |name: &str| format!(r"C:\Program Files\WindowsApps\{name}");
+    let pkg = |v: &str| format!("Microsoft.DesktopAppInstaller_{v}_x64__8wekyb3d8bbwe");
+    let packages = vec![
+        (pkg("1.9.25200.0"), dir(&pkg("1.9.25200.0"))),
+        (pkg("1.25.390.0"), dir(&pkg("1.25.390.0"))),
+        (pkg("1.25.40.0"), dir(&pkg("1.25.40.0"))),
+        (pkg("9.0.0.0"), format!(r"D:\Evil\{}", pkg("9.0.0.0"))),
+        ("garbage".to_string(), dir("garbage")),
+    ];
     assert_eq!(
-        newest_package(&names),
-        Some("Microsoft.DesktopAppInstaller_1.25.390.0_x64__8wekyb3d8bbwe")
+        pick_winget(&packages, pf)
+            .map(|p| p.as_str().to_owned())
+            .as_deref(),
+        Some(WINGET)
     );
-    assert_eq!(newest_package(&[]), None);
+    assert_eq!(pick_winget(&packages[3..], pf), None);
+    assert_eq!(pick_winget(&[], pf), None);
+}
+
+#[test]
+fn winget_never_upgrades_and_an_installed_app_is_already_done() {
+    let missing = code_of("APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND");
+    for symbol in [
+        "APPINSTALLER_CLI_ERROR_PACKAGE_ALREADY_INSTALLED",
+        "APPINSTALLER_CLI_ERROR_UPDATE_NOT_APPLICABLE",
+    ] {
+        let mut s = system(vec![
+            Ok(done(0)),
+            Ok(done(missing)),
+            Ok(done(code_of(symbol))),
+        ]);
+        assert_eq!(
+            s.run("r1", &install("argus"), false).status,
+            StepStatus::AlreadyDone,
+            "{symbol}"
+        );
+        let install_cmd = &s.runner.seen[2].0;
+        assert_eq!(install_cmd.args[0], "install");
+        assert!(
+            install_cmd.args.iter().any(|a| a == "--no-upgrade"),
+            "{:?}",
+            install_cmd.args
+        );
+    }
+}
+
+#[test]
+fn an_install_cut_short_is_not_counted_as_preexisting() {
+    let mut s = system(vec![Ok(done(0)), Ok(done(0))]);
+    let out = s.run("r1", &install("argus"), true);
+    assert_eq!(out.status, StepStatus::Ok);
+    let missing = code_of("APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND");
+    let already = code_of("APPINSTALLER_CLI_ERROR_PACKAGE_ALREADY_INSTALLED");
+    let mut s = system(vec![Ok(done(0)), Ok(done(missing)), Ok(done(already))]);
+    assert_eq!(s.run("r1", &install("argus"), true).status, StepStatus::Ok);
 }

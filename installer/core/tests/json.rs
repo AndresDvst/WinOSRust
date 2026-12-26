@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use winosrust_core::atomic::write_atomic;
 use winosrust_core::catalog::{Catalog, Hive, WinrustComponent};
+use winosrust_core::plan::Process;
 use winosrust_core::rules::{Env, Prompt, Resolution, Selection, TweakLevel, resolve};
 use winosrust_core::run::{Event, Log, LogError, StepStatus, append_line};
 use winosrust_core::state::{
@@ -47,6 +48,7 @@ fn schema_one_record_still_loads_and_undoes() {
         &record.entries()[3],
         UndoEntry::Registry { hive: Hive::Hklm, before: None, owner, .. } if owner == "rtaskmgr-win32"
     ));
+    assert!(record.recorded().iter().all(|r| r.from == Process::Worker));
     let undo = undo_plan(&record);
     let steps: Vec<&str> = undo.steps.iter().map(UndoEntry::step).collect();
     assert_eq!(
