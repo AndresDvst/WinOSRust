@@ -215,7 +215,7 @@ impl Harness {
     }
 
     pub fn open(&self, options: Options) -> AppWindow {
-        self.show(ui::build(options).unwrap())
+        self.show(ui::build_with(options, None).unwrap())
     }
 
     pub fn open_with(&self, options: Options, host: Arc<dyn Host>) -> AppWindow {

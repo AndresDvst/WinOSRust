@@ -1,5 +1,3 @@
-#![cfg(not(windows))]
-
 mod common;
 
 use std::collections::BTreeSet;

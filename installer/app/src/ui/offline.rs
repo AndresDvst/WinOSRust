@@ -1,9 +1,5 @@
-#[cfg(not(windows))]
 pub use fake::*;
-#[cfg(windows)]
-pub use none::*;
 
-#[cfg(not(windows))]
 mod fake {
     use std::rc::Rc;
 
@@ -99,25 +95,4 @@ mod fake {
             start_ticking(app, shared);
         }
     }
-}
-
-#[cfg(windows)]
-mod none {
-    use slint::VecModel;
-
-    use super::super::{Run, Shared};
-    use crate::choices::Choices;
-    use crate::{AppWindow, Appx};
-
-    pub fn show_board(_: &AppWindow, _: &Run) {}
-
-    pub fn tick(_: &AppWindow, _: &Shared) {}
-
-    pub fn resume(_: &AppWindow, _: &Choices, _: &Shared, _: &VecModel<Appx>) {}
-
-    pub fn resume_now(_: &AppWindow, _: &Shared) {}
-
-    pub fn install(_: &AppWindow, _: &Choices, _: &Shared) {}
-
-    pub fn retry(_: &AppWindow, _: &Shared, _: &str) {}
 }

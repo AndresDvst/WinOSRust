@@ -169,7 +169,7 @@ fn keyboard_and_pointer() {
     h.render();
 
     h.click(690.0, 200.0);
-    h.click(268.0, 532.0);
+    h.click(268.0, 554.0);
     assert_eq!(wizard.get_appx_checked(), 7);
     h.key(Key::Space);
     assert_eq!(wizard.get_appx_checked(), 0);

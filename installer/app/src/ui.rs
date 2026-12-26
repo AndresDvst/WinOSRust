@@ -16,7 +16,6 @@ use crate::choices::Choices;
 use crate::live::{self, Host};
 use crate::progress::Board;
 use crate::sys::fake;
-#[cfg(not(windows))]
 use crate::sys::fake::Executor;
 use crate::{AppWindow, Appx, Status, Theme, Wizard};
 
@@ -78,7 +77,6 @@ struct Run {
     plan: Option<Plan>,
     selection: Option<Selection>,
     board: Option<Board>,
-    #[cfg(not(windows))]
     executor: Option<Executor>,
     host: Option<Arc<dyn Host>>,
     live: Option<Live>,
