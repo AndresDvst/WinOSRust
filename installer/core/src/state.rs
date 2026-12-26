@@ -16,6 +16,7 @@ pub fn backup_name(sha256: &str) -> String {
     format!(r"backups\{sha256}.bak")
 }
 
+pub const VALUE_CAP: usize = 1024;
 pub const ENV_KEY: &str = "Environment";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -445,6 +446,7 @@ fn checked<'p>(plan: &'p Plan, from: Process, event: &Event) -> Result<&'p Step,
                 .collect(),
             _ => Vec::new(),
         };
+        let short = |v: &Option<String>| v.as_ref().is_none_or(|v| v.len() <= VALUE_CAP);
         let allowed = |e: &UndoEntry| match e {
             UndoEntry::Tweaks { ids, winutil, .. } => {
                 !own.is_empty()
@@ -455,19 +457,25 @@ fn checked<'p>(plan: &'p Plan, from: Process, event: &Event) -> Result<&'p Step,
                 hive: Hive::Hkcu,
                 key,
                 name,
+                before,
+                after,
                 ..
-            } => actions.iter().any(|a| match a {
-                Action::Registry {
-                    hive: Hive::Hkcu,
-                    key: k,
-                    name: n,
-                    ..
-                } => k.eq_ignore_ascii_case(key) && n.eq_ignore_ascii_case(name),
-                Action::Env { name: n, .. } => {
-                    key.eq_ignore_ascii_case(ENV_KEY) && n.eq_ignore_ascii_case(name)
-                }
-                _ => false,
-            }),
+            } => {
+                short(before)
+                    && short(after)
+                    && actions.iter().any(|a| match a {
+                        Action::Registry {
+                            hive: Hive::Hkcu,
+                            key: k,
+                            name: n,
+                            ..
+                        } => k.eq_ignore_ascii_case(key) && n.eq_ignore_ascii_case(name),
+                        Action::Env { name: n, .. } => {
+                            key.eq_ignore_ascii_case(ENV_KEY) && n.eq_ignore_ascii_case(name)
+                        }
+                        _ => false,
+                    })
+            }
             UndoEntry::File {
                 path,
                 before,
@@ -488,8 +496,11 @@ fn checked<'p>(plan: &'p Plan, from: Process, event: &Event) -> Result<&'p Step,
                         .iter()
                         .any(|a| matches!(a, Action::File { path: p, .. } if p == path))
             }
-            UndoEntry::Scoop { .. } | UndoEntry::Uninstall { .. } => {
+            UndoEntry::Scoop { .. } => matches!(step.action, StepAction::Install(_)),
+            UndoEntry::Uninstall { key, command, .. } => {
                 matches!(step.action, StepAction::Install(_))
+                    && key.len() <= VALUE_CAP
+                    && command.len() <= VALUE_CAP
             }
             _ => false,
         };

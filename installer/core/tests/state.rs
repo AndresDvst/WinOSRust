@@ -7,7 +7,7 @@ use winosrust_core::rules::{Env, Resolution, Selection, TweakLevel, resolve};
 use winosrust_core::run::{Event, Log, StepStatus};
 use winosrust_core::state::{
     Installed, Mode, Pending, SCHEMA, SourceKind, State, StateError, UndoEntry, UndoRecord,
-    apply_event, check_schema, reconcile, undo_plan,
+    VALUE_CAP, apply_event, check_schema, reconcile, undo_plan,
 };
 
 fn sel(ids: &[&str]) -> Selection {
@@ -1370,4 +1370,64 @@ fn per_user_installs_record_their_uninstall_entry_from_the_user_only() {
     assert!(!entry.why_not().is_empty());
     let back = UndoRecord::from_bytes(&only.to_bytes().expect("bytes")).expect("parse");
     assert_eq!(back.entries(), vec![entry]);
+}
+
+#[test]
+fn user_values_too_long_for_the_record_are_refused() {
+    let cat = Catalog::embedded();
+    let s = sel(&["hyperbox", "rustyrar"]);
+    let p = plan(&cat, &s);
+    let sized = |before: usize, after: usize| {
+        let mut entry = env_entry("post:hyperbox", "HYPERBOX_NO_ANALYTICS");
+        if let UndoEntry::Registry {
+            before: b,
+            after: a,
+            ..
+        } = &mut entry
+        {
+            *b = Some("b".repeat(before));
+            *a = Some("a".repeat(after));
+        }
+        ev("post:hyperbox", StepStatus::Ok, vec![entry])
+    };
+    let mut long_command = uninstall_entry("install:rustyrar");
+    if let UndoEntry::Uninstall { command, .. } = &mut long_command {
+        *command = "c".repeat(VALUE_CAP + 1);
+    }
+    let forged = [
+        (sized(VALUE_CAP + 1, 1), "registry"),
+        (sized(1, VALUE_CAP + 1), "registry"),
+        (
+            ev("install:rustyrar", StepStatus::Ok, vec![long_command]),
+            "uninstall",
+        ),
+    ];
+    for (event, kind) in forged {
+        let mut state = State::new(Mode::Installed, "0.1.0", s.clone());
+        let mut record = UndoRecord::new();
+        assert_eq!(
+            apply(
+                &mut state,
+                &mut record,
+                &cat,
+                &p,
+                std::slice::from_ref(&event)
+            ),
+            Err(StateError::Forbidden {
+                step: event.step.clone(),
+                entry: kind.into()
+            })
+        );
+        assert!(record.entries().is_empty());
+    }
+    let mut state = State::new(Mode::Installed, "0.1.0", s.clone());
+    let mut record = UndoRecord::new();
+    apply(
+        &mut state,
+        &mut record,
+        &cat,
+        &p,
+        &[sized(VALUE_CAP, VALUE_CAP)],
+    )
+    .expect("at the cap");
 }

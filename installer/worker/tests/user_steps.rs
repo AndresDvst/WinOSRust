@@ -647,6 +647,23 @@ fn a_large_file_or_value_is_left_alone_with_the_steps_to_do_by_hand() {
     );
 }
 
+#[test]
+fn a_settings_file_of_another_shape_is_left_alone_with_its_own_reason() {
+    let mut u = user("shape");
+    let settings = u.roots.appdata.join("Zed").join("settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).expect("dir");
+    let old = "{\"telemetry\": true}";
+    fs::write(&settings, old).expect("old shape");
+    let out = u.run(&step_of(&plan_for(&["zed"], Themes::default()), "post:zed"));
+    assert_eq!(out.status, StepStatus::Failed);
+    assert_eq!(fs::read_to_string(&settings).expect("kept"), old);
+    let text = out.tail.join("\n");
+    assert!(text.contains("forma antigua o distinta"), "{text}");
+    assert!(text.contains("no se ha cambiado nada"), "{text}");
+    assert!(text.contains("no añadas"), "{text}");
+    assert!(!text.contains("JSON (quizá"), "{text}");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_linked_config_file_is_never_replaced() {
@@ -1045,6 +1062,28 @@ fn a_per_user_installer_runs_unelevated_and_records_its_uninstall_entry() {
     let again = u.run(&step);
     assert_eq!(again.status, StepStatus::AlreadyDone);
     assert!(again.undo.is_empty());
+    assert!(u.sys.runner.seen.is_empty());
+}
+
+#[test]
+fn a_wrong_catalogue_key_falls_back_to_the_exact_name() {
+    let mut u = user("rustyrar-fallback");
+    u.pin_github("rustyrar", b"rustyrar setup");
+    if let Some(app) = u.sys.catalog.apps.iter_mut().find(|a| a.id == "rustyrar") {
+        app.check = Some(winosrust_core::catalog::Check {
+            uninstall: "{renamed}".into(),
+        });
+    }
+    let at = format!(r"{UNINSTALL}\RustyRAR");
+    u.reg.set(Hive::Hkcu, &at, "DisplayName", "RustyRAR");
+    u.reg.set(
+        Hive::Hkcu,
+        &at,
+        "UninstallString",
+        r#""C:\u\Uninstall.exe""#,
+    );
+    let out = u.run(&rustyrar());
+    assert_eq!(out.status, StepStatus::AlreadyDone, "{:?}", out.tail);
     assert!(u.sys.runner.seen.is_empty());
 }
 

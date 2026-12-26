@@ -7,7 +7,7 @@ use winosrust_core::config::{Roots, block, expand, json_merge};
 use winosrust_core::fetch::{Sha256, hex};
 use winosrust_core::plan::Step;
 use winosrust_core::run::StepStatus;
-use winosrust_core::state::{ENV_KEY, UndoEntry, backup_name};
+use winosrust_core::state::{ENV_KEY, UndoEntry, VALUE_CAP, backup_name};
 
 use crate::exec::Outcome;
 use crate::files::{read_optional, reparse};
@@ -18,7 +18,6 @@ use crate::system::System;
 pub const NO_USER: &str = "No se encontraron tus carpetas de usuario (AppData y Documentos).";
 pub(crate) const NO_SETTINGS: &str = "Este proceso no puede escribir en el registro de Windows.";
 const FILE_CAP: u64 = 256 << 10;
-const VALUE_CAP: usize = 1024;
 const UNREADABLE_JSON: &str = "no se pudo leer como JSON (quizá tiene comentarios)";
 const NOT_TEXT: &str = "no es texto o tiene marcas de WinOSRust rotas";
 const LINKED: &str = "es un enlace a otro archivo";
@@ -282,7 +281,12 @@ impl<R: Runner> System<R> {
             FileMode::Block => block(current.as_deref().unwrap_or_default(), item, text),
             FileMode::JsonMerge => json_merge(current.as_deref(), json),
         }
-        .ok_or_else(|| manual(unreadable(mode)))?;
+        .ok_or_else(|| match current.as_deref().map(serde_json::from_str::<serde_json::Value>) {
+            Some(Ok(_)) => format!(
+                "{path} tiene una forma antigua o distinta de la que espera WinOSRust y no se ha cambiado nada. Hazlo a mano: cambia en el archivo los valores que ya existen para que queden como {json}; no añadas una segunda copia de esas claves."
+            ),
+            _ => manual(unreadable(mode)),
+        })?;
         if current.as_deref() == Some(new.as_str()) {
             return Ok(None);
         }

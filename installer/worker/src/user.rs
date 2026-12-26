@@ -204,29 +204,34 @@ impl<R: Runner> System<R> {
         let settings = self.settings.as_ref().ok_or(NO_SETTINGS)?;
         let failed =
             |err: std::io::Error| format!("No se pudo leer el registro de tu usuario: {err}");
-        let keys = match &app.check {
-            Some(check) => vec![check.uninstall.clone()],
-            None => settings.subkeys(Hive::Hkcu, UNINSTALL).map_err(failed)?,
+        let entry = |key: String| -> Result<Option<(String, String, bool)>, String> {
+            let at = format!(r"{UNINSTALL}\{key}");
+            let read = |value: &str| settings.read(Hive::Hkcu, &at, value).map_err(failed);
+            Ok(
+                match (read("QuietUninstallString")?, read("UninstallString")?) {
+                    (Some(quiet), _) => Some((key, quiet, true)),
+                    (None, Some(plain)) => Some((key, plain, false)),
+                    _ => None,
+                },
+            )
         };
+        if let Some(check) = &app.check
+            && let Some(found) = entry(check.uninstall.clone())?
+        {
+            return Ok(Some(found));
+        }
         let name = app.name.to_lowercase();
         let named = |display: String| {
             let display = display.to_lowercase();
             display == name || display.starts_with(&format!("{name} "))
         };
-        for key in keys {
+        for key in settings.subkeys(Hive::Hkcu, UNINSTALL).map_err(failed)? {
             let at = format!(r"{UNINSTALL}\{key}");
-            let read = |value: &str| settings.read(Hive::Hkcu, &at, value).map_err(failed);
-            if app.check.is_none()
-                && !settings
-                    .read(Hive::Hkcu, &at, "DisplayName")
-                    .is_ok_and(|d| d.is_some_and(named))
-            {
-                continue;
-            }
-            match (read("QuietUninstallString")?, read("UninstallString")?) {
-                (Some(quiet), _) => return Ok(Some((key, quiet, true))),
-                (None, Some(plain)) => return Ok(Some((key, plain, false))),
-                _ => {}
+            let shown = settings
+                .read(Hive::Hkcu, &at, "DisplayName")
+                .is_ok_and(|d| d.is_some_and(named));
+            if shown && let Some(found) = entry(key)? {
+                return Ok(Some(found));
             }
         }
         Ok(None)
