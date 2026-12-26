@@ -1,0 +1,200 @@
+import { Theme } from "../theme.slint";
+import { Wizard } from "../wizard.slint";
+import { Icon, Icons } from "../components/icons.slint";
+import { Button, ButtonKind, ButtonSize } from "../components/button.slint";
+import { Foot } from "../components/foot.slint";
+import { Chip } from "../components/chip.slint";
+import { Steps } from "../components/steps.slint";
+
+component Ring inherits Rectangle {
+    in property <float> share;
+    property <float> spin;
+    property <float> fill: Theme.reduce-motion ? 1 : 0;
+    property <float> breath: 1 + 0.02 * (1 - Math.cos(root.spin * 720deg));
+    property <length> arc: 528px;
+    width: 200px;
+    height: 200px;
+    accessible-role: image;
+    accessible-label: @tr("{} de {} pasos hechos", Wizard.done, Wizard.steps.length);
+
+    init => {
+        if !Theme.reduce-motion {
+            self.spin = 1;
+            self.fill = 1;
+        }
+    }
+    animate spin {
+        duration: 2400ms;
+        iteration-count: -1;
+    }
+    animate fill {
+        duration: 1200ms;
+        easing: ease-out;
+    }
+
+    Path {
+        width: 200px;
+        height: 200px;
+        viewbox-width: 200;
+        viewbox-height: 200;
+        commands: "M100 16a84 84 0 1 1 0 168a84 84 0 1 1 0 -168z";
+        stroke: Theme.text.with-alpha(0.12);
+        stroke-width: 12px;
+        fill: transparent;
+    }
+    Path {
+        width: 200px;
+        height: 200px;
+        viewbox-width: 200;
+        viewbox-height: 200;
+        commands: "M100 16a84 84 0 1 1 0 168a84 84 0 1 1 0 -168z";
+        stroke: Theme.rust-2;
+        stroke-width: 12px;
+        stroke-line-cap: round;
+        stroke-dash-array: [528px, 528px];
+        stroke-dash-offset: root.arc * (1 - root.share * root.fill);
+        fill: transparent;
+    }
+    if !Theme.reduce-motion: Rectangle {
+        x: 100px + 84px * Math.sin(root.spin * 360deg) - 5px;
+        y: 100px - 84px * Math.cos(root.spin * 360deg) - 5px;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: #ff9a66;
+    }
+    Rectangle {
+        width: 72px * root.breath;
+        height: 72px * root.breath;
+        border-radius: 18px * root.breath;
+        background: Theme.logo-fill;
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-x: 64;
+            viewbox-y: 64;
+            viewbox-width: 72;
+            viewbox-height: 72;
+            commands: "M80 86l8 26 12-20 12 20 8-26";
+            stroke: white;
+            stroke-width: 7px * root.breath;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            fill: transparent;
+        }
+    }
+}
+
+export component Resume inherits Rectangle {
+    property <int> total: Wizard.steps.length;
+    property <int> left: root.total - Wizard.done;
+    property <bool> wide: root.width >= 860px;
+    background: @radial-gradient(circle, Theme.rust-2.with-alpha(0.16) 0%, transparent 70%);
+
+    VerticalLayout {
+        Rectangle {
+            vertical-stretch: 1;
+            keys := FocusScope {
+                key-pressed(event) => {
+                    if event.text == Key.Return && !event.repeat {
+                        Wizard.resume-now();
+                        return accept;
+                    }
+                    return reject;
+                }
+                HorizontalLayout {
+                    padding-left: root.wide ? 64px : 32px;
+                    padding-right: root.wide ? 64px : 32px;
+                    spacing: root.wide ? 40px : 24px;
+                    alignment: center;
+                    VerticalLayout {
+                        alignment: center;
+                        Ring {
+                            share: root.total == 0 ? 0 : Wizard.done / root.total;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        max-width: 460px;
+                        Text {
+                            text: @tr("Windows se ha reiniciado").to-uppercase();
+                            font-size: 12px;
+                            font-weight: 600;
+                            letter-spacing: 1px;
+                            color: Theme.accent;
+                        }
+                        Text {
+                            text: @tr("Continuando donde lo dejamos");
+                            font-family: Theme.display;
+                            font-size: 32px;
+                            font-weight: 700;
+                            color: Theme.text;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: @tr("Llevamos {} de {} pasos. Quedan {}.", Wizard.done, root.total, root.left);
+                            font-size: 15px;
+                            color: Theme.text2;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            padding-top: 6px;
+                            padding-bottom: 6px;
+                            spacing: 6px;
+                            alignment: start;
+                            for phase in Wizard.pending: Chip {
+                                text: @tr("{} · {} · {}", phase.number, Steps.phase(phase.number), phase.count);
+                            }
+                        }
+                        if Wizard.fail-count > 0: HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            VerticalLayout {
+                                alignment: center;
+                                Icon {
+                                    commands: Icons.fail;
+                                    color: Theme.fail;
+                                }
+                            }
+                            Text {
+                                text: @tr("{n} paso falló antes del reinicio: lo verás en el resumen." | "{n} pasos fallaron antes del reinicio: los verás en el resumen." % Wizard.fail-count);
+                                font-size: 13px;
+                                color: Theme.text2;
+                                wrap: word-wrap;
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-top: 10px;
+                            spacing: 8px;
+                            alignment: start;
+                            go := Button {
+                                text: @tr("Continuar ({})", Wizard.countdown);
+                                kind: ButtonKind.primary;
+                                size: ButtonSize.big;
+                                clicked => {
+                                    Wizard.resume-now();
+                                }
+                            }
+                            Button {
+                                text: @tr("Abrir registro");
+                                icon: Icons.folder;
+                                size: ButtonSize.big;
+                                clicked => {
+                                    Wizard.open-log();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Foot {
+            note: @tr("Sigue solo en {n} segundo. Se abre desde el inicio de Windows mientras queden pasos pendientes." | "Sigue solo en {n} segundos. Se abre desde el inicio de Windows mientras queden pasos pendientes." % Wizard.countdown);
+        }
+    }
+
+    init => {
+        go.focus();
+    }
+}

@@ -1,249 +1,12 @@
-use std::cell::Cell;
-use std::fs::{self, File};
-use std::io::BufWriter;
-use std::path::PathBuf;
-use std::rc::Rc;
-use std::time::Duration;
+mod common;
 
 use slint::language::ColorScheme;
-use slint::platform::software_renderer::SoftwareRenderer;
-use slint::platform::{
-    Key, Platform, PointerEventButton, Renderer, WindowAdapter, WindowEvent, WindowProperties,
-};
-use slint::{
-    ComponentHandle, LogicalPosition, LogicalSize, Model, ModelRc, PhysicalSize, PlatformError,
-    Rgb8Pixel, Window,
-};
+use slint::platform::Key;
+use slint::{ComponentHandle, Model, ModelRc};
 use winosrust_app::ui::{self, Options};
-use winosrust_app::{AppWindow, Card, CardState, Palette, Wizard};
+use winosrust_app::{Card, CardState, Palette, Wizard};
 
-const WIDTH: f32 = 1000.0;
-const HEIGHT: f32 = 680.0;
-const MIN_WIDTH: f32 = 800.0;
-const MIN_HEIGHT: f32 = 500.0;
-
-struct HeadlessWindow {
-    window: Window,
-    renderer: SoftwareRenderer,
-    size: Cell<PhysicalSize>,
-    resized: Cell<bool>,
-    min: Cell<Option<LogicalSize>>,
-}
-
-impl WindowAdapter for HeadlessWindow {
-    fn window(&self) -> &Window {
-        &self.window
-    }
-
-    fn renderer(&self) -> &dyn Renderer {
-        &self.renderer
-    }
-
-    fn size(&self) -> PhysicalSize {
-        self.size.get()
-    }
-
-    fn update_window_properties(&self, properties: WindowProperties<'_>) {
-        let constraints = properties.layout_constraints();
-        self.min.set(constraints.min);
-        if !self.resized.get() {
-            self.size.set(
-                constraints
-                    .preferred
-                    .to_physical(self.window.scale_factor()),
-            );
-        }
-    }
-}
-
-struct Headless {
-    window: Rc<HeadlessWindow>,
-    clock: Rc<Cell<Duration>>,
-}
-
-impl Platform for Headless {
-    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
-        Ok(self.window.clone())
-    }
-
-    fn duration_since_start(&self) -> Duration {
-        self.clock.get()
-    }
-}
-
-struct Harness {
-    window: Rc<HeadlessWindow>,
-    clock: Rc<Cell<Duration>>,
-    dir: PathBuf,
-}
-
-thread_local! {
-    static HARNESS: Rc<Harness> = Rc::new(Harness::new());
-}
-
-fn harness() -> Rc<Harness> {
-    HARNESS.with(Rc::clone)
-}
-
-impl Harness {
-    fn new() -> Self {
-        let window = Rc::new_cyclic(|weak| HeadlessWindow {
-            window: Window::new(weak.clone()),
-            renderer: SoftwareRenderer::new(),
-            size: Cell::default(),
-            resized: Cell::new(false),
-            min: Cell::new(None),
-        });
-        let clock = Rc::new(Cell::new(Duration::ZERO));
-        slint::platform::set_platform(Box::new(Headless {
-            window: window.clone(),
-            clock: clock.clone(),
-        }))
-        .unwrap();
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .parent()
-            .unwrap()
-            .join("snapshots");
-        fs::create_dir_all(&dir).unwrap();
-        Self { window, clock, dir }
-    }
-
-    fn advance(&self, by: Duration) {
-        self.clock.set(self.clock.get() + by);
-        slint::platform::update_timers_and_animations();
-    }
-
-    fn dispatch(&self, event: WindowEvent) {
-        self.window.window.dispatch_event(event);
-        slint::platform::update_timers_and_animations();
-    }
-
-    fn key(&self, key: Key) {
-        self.dispatch(WindowEvent::KeyPressed { text: key.into() });
-        self.dispatch(WindowEvent::KeyReleased { text: key.into() });
-    }
-
-    fn type_text(&self, text: &str) {
-        for c in text.chars() {
-            let text: slint::SharedString = c.to_string().into();
-            self.dispatch(WindowEvent::KeyPressed { text: text.clone() });
-            self.dispatch(WindowEvent::KeyReleased { text });
-        }
-    }
-
-    fn key_repeat(&self, key: Key) {
-        self.dispatch(WindowEvent::KeyPressRepeated { text: key.into() });
-    }
-
-    fn click(&self, x: f32, y: f32) {
-        let position = LogicalPosition::new(x, y);
-        let button = PointerEventButton::Left;
-        self.dispatch(WindowEvent::PointerMoved { position });
-        self.dispatch(WindowEvent::PointerPressed { position, button });
-        self.dispatch(WindowEvent::PointerReleased { position, button });
-    }
-
-    fn resize(&self, width: f32, height: f32) {
-        let size = LogicalSize::new(width, height);
-        self.window.resized.set(true);
-        self.window
-            .size
-            .set(size.to_physical(self.window.window.scale_factor()));
-        self.dispatch(WindowEvent::Resized { size });
-    }
-
-    fn render(&self) -> (PhysicalSize, Vec<Rgb8Pixel>) {
-        slint::platform::update_timers_and_animations();
-        let size = self.window.size.get();
-        let mut pixels = vec![Rgb8Pixel::new(0, 0, 0); (size.width * size.height) as usize];
-        self.window
-            .renderer
-            .render(&mut pixels, size.width as usize);
-        (size, pixels)
-    }
-
-    fn snapshot(&self, name: &str) {
-        let (size, pixels) = self.render();
-        let file = File::create(self.dir.join(format!("{name}.png"))).unwrap();
-        let mut encoder = png::Encoder::new(BufWriter::new(file), size.width, size.height);
-        encoder.set_color(png::ColorType::Rgb);
-        encoder.set_depth(png::BitDepth::Eight);
-        let bytes: Vec<u8> = pixels.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
-        encoder
-            .write_header()
-            .unwrap()
-            .write_image_data(&bytes)
-            .unwrap();
-    }
-
-    fn open(&self, options: Options) -> AppWindow {
-        self.window.resized.set(false);
-        let app = ui::build(options).unwrap();
-        app.show().unwrap();
-        assert_eq!(
-            app.window().size().to_logical(app.window().scale_factor()),
-            LogicalSize::new(WIDTH, HEIGHT)
-        );
-        assert_eq!(
-            self.window.min.get(),
-            Some(LogicalSize::new(MIN_WIDTH, MIN_HEIGHT))
-        );
-        self.dispatch(WindowEvent::WindowActiveChanged(true));
-        app
-    }
-
-    fn open_past_splash(&self, options: Options) -> AppWindow {
-        let app = self.open(options);
-        self.advance(ms(50));
-        self.advance(ui::SPLASH);
-        self.advance(ms(400));
-        assert_eq!(app.global::<Wizard>().get_screen(), 1);
-        app
-    }
-}
-
-fn quiet() -> Options {
-    Options {
-        startup: false,
-        reduce_motion: true,
-    }
-}
-
-fn card(model: ModelRc<Card>, id: &str) -> Card {
-    model
-        .iter()
-        .find(|c| c.id == id)
-        .unwrap_or_else(|| panic!("no card {id}"))
-}
-
-fn ids(model: ModelRc<Card>) -> Vec<String> {
-    model.iter().map(|c| c.id.to_string()).collect()
-}
-
-fn ms(n: u64) -> Duration {
-    Duration::from_millis(n)
-}
-
-fn flag() -> Rc<Cell<bool>> {
-    Rc::new(Cell::new(false))
-}
-
-fn region(size: PhysicalSize, pixels: &[Rgb8Pixel], x: u32, y0: u32, y1: u32) -> Vec<Rgb8Pixel> {
-    area(size, pixels, x..size.width, y0..y1)
-}
-
-fn area(
-    size: PhysicalSize,
-    pixels: &[Rgb8Pixel],
-    x: std::ops::Range<u32>,
-    y: std::ops::Range<u32>,
-) -> Vec<Rgb8Pixel> {
-    y.flat_map(|y| {
-        let row = (y * size.width) as usize;
-        pixels[row + x.start as usize..row + x.end as usize].to_vec()
-    })
-    .collect()
-}
+use common::*;
 
 #[test]
 fn screens() {
@@ -294,8 +57,10 @@ fn screens() {
         h.snapshot(name);
     }
     wizard.invoke_next();
-    assert_eq!(wizard.get_screen(), ui::LAST_SCREEN);
-    for _ in 0..7 {
+    assert_eq!(wizard.get_screen(), ui::PREVIEW);
+    wizard.invoke_next();
+    assert_eq!(wizard.get_screen(), ui::PREVIEW);
+    for _ in 0..8 {
         wizard.invoke_back();
     }
     assert_eq!(wizard.get_screen(), 1);
@@ -313,6 +78,7 @@ fn screens() {
     let app = h.open(Options {
         startup: true,
         reduce_motion: true,
+        resume: false,
     });
     let wizard = app.global::<Wizard>();
     h.snapshot("s00-static");
@@ -415,6 +181,7 @@ fn startup_buttons() {
     let app = h.open_past_splash(Options {
         startup: true,
         reduce_motion: true,
+        resume: false,
     });
     let wizard = app.global::<Wizard>();
     let quit = flag();
@@ -442,6 +209,7 @@ fn minimum_size_reaches_the_foot() {
     let app = h.open_past_splash(Options {
         startup: true,
         reduce_motion: true,
+        resume: false,
     });
     let wizard = app.global::<Wizard>();
     let about = flag();
@@ -890,6 +658,8 @@ fn questions_keep_the_default_and_take_an_answer() {
     assert_eq!(wizard.get_questions().row_count(), 0);
     wizard.invoke_go_to(7);
     wizard.invoke_next();
+    assert_eq!(wizard.get_screen(), ui::PREVIEW);
+    wizard.invoke_back();
     assert_eq!(wizard.get_screen(), 7);
     wizard.invoke_toggled("wezterm".into());
     assert_eq!(wizard.get_questions().row_count(), 1);

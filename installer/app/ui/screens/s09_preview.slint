@@ -1,0 +1,347 @@
+import { Theme, Status } from "../theme.slint";
+import { Wizard, PlanPhase, StepRow } from "../wizard.slint";
+import { Icon, Icons } from "../components/icons.slint";
+import { Button, ButtonKind } from "../components/button.slint";
+import { Foot } from "../components/foot.slint";
+import { Expander } from "../components/expander.slint";
+import { CatHeader, DefLine } from "../components/cat.slint";
+import { StatusLabel } from "../components/status-label.slint";
+import { Steps, MapTable } from "../components/steps.slint";
+import { Page, Content } from "../components/page.slint";
+
+global Warn {
+    public pure function word(flag: string) -> string {
+        if flag == "sin-firmar" {
+            return @tr("Sin firmar");
+        }
+        if flag == "joven" {
+            return @tr("Joven");
+        }
+        if flag == "privacidad" {
+            return @tr("Privacidad");
+        }
+        if flag == "de-pago" {
+            return @tr("De pago");
+        }
+        return @tr("Aviso");
+    }
+
+    public pure function text(flag: string, items: string) -> string {
+        if flag == "sin-firmar" {
+            return @tr("{}. Se comprueban con su sha256 fijado; Defender los sigue analizando.", items);
+        }
+        if flag == "joven" {
+            return @tr("{}: pueden cambiar o romperse.", items);
+        }
+        if flag == "privacidad" {
+            return @tr("{}: revisa qué datos envían antes de usarlas.", items);
+        }
+        if flag == "de-pago" {
+            return @tr("{}: de pago o con prueba gratis.", items);
+        }
+        return items;
+    }
+}
+
+component StepBullets inherits Rectangle {
+    in property <[StepRow]> rows;
+    property <int> columns: root.width >= 280px ? 2 : 1;
+    property <int> per-column: Math.ceil(rows.length / columns);
+    property <length> line: 20px;
+    height: per-column * line;
+    accessible-role: list;
+
+    for row[i] in root.rows: Rectangle {
+        property <int> column: Math.floor(i / root.per-column);
+        x: column * (root.width + 28px) / root.columns;
+        y: Math.mod(i, root.per-column) * root.line;
+        width: (root.width - 28px * (root.columns - 1)) / root.columns;
+        height: root.line;
+        accessible-role: list-item;
+        accessible-label: Steps.title(row);
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: "•";
+                font-size: 13px;
+                color: Theme.text2;
+                vertical-alignment: center;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: Steps.title(row);
+                font-size: 13px;
+                color: Theme.text2;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+component Phases inherits VerticalLayout {
+    spacing: 8px;
+    alignment: start;
+    for phase in Wizard.phases: Expander {
+        title: @tr("{} · {}", phase.number, Steps.phase(phase.number));
+        meta: phase.rows.length == 0 ? @tr("nada") : @tr("{n} paso" | "{n} pasos" % phase.rows.length);
+        expanded: phase.number == 6;
+        if phase.rows.length > 0: StepBullets {
+            rows: phase.rows;
+        }
+        if phase.rows.length == 0: Text {
+            text: @tr("No has elegido nada aquí.");
+            font-size: 13px;
+            color: Theme.text2;
+        }
+    }
+}
+
+component MapCard inherits Rectangle {
+    in property <string> key;
+    in property <string> title;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    background: Theme.card;
+    VerticalLayout {
+        padding-top: 12px;
+        padding-bottom: 10px;
+        padding-left: 6px;
+        padding-right: 6px;
+        HorizontalLayout {
+            padding-left: 8px;
+            CatHeader {
+                key: root.key;
+                title: root.title;
+            }
+        }
+        @children
+    }
+}
+
+component Maps inherits VerticalLayout {
+    spacing: 10px;
+    alignment: start;
+    MapCard {
+        key: "hotkeys";
+        title: @tr("Atajos");
+        MapTable {
+            rows: Wizard.hotkeys;
+            keys: true;
+            first: @tr("Atajo");
+            second: @tr("Lo abre");
+            third: @tr("Sin el atajo");
+        }
+    }
+    MapCard {
+        key: "files";
+        title: @tr("Archivos");
+        MapTable {
+            rows: Wizard.files;
+            first: @tr("Tipo");
+            second: @tr("Lo abre");
+        }
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            DefLine {
+                windows: false;
+                text: @tr("Se aplican en el próximo inicio de sesión. Si alguno no entra, queda como tarea a mano.");
+            }
+        }
+    }
+}
+
+component WarnLine inherits Rectangle {
+    in property <Status> status;
+    in property <string> word;
+    in property <string> text;
+    in property <bool> top-line;
+    accessible-role: AccessibleRole.text;
+    accessible-label: word + ": " + text;
+    if root.top-line: Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.stroke;
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 9px;
+        padding-bottom: 9px;
+        spacing: 12px;
+        StatusLabel {
+            width: 120px;
+            status: root.status;
+            word: root.word;
+            announce-word: false;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            font-size: 13px;
+            color: Theme.text;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component Profile inherits HorizontalLayout {
+    spacing: 8px;
+    Button {
+        text: @tr("Exportar perfil");
+        icon: Icons.down;
+        clicked => {
+            Wizard.export-profile();
+        }
+    }
+    Button {
+        text: @tr("Importar perfil");
+        clicked => {
+            Wizard.import-profile();
+        }
+    }
+}
+
+export component Preview inherits Rectangle {
+    property <bool> blocked: Wizard.errors.length > 0;
+    property <bool> wide: Wizard.view-width >= 700px;
+    property <bool> roomy: Wizard.view-width >= 760px;
+
+    Page {
+        step: 9;
+        icon: Icons.eye;
+        title: @tr("Vista previa");
+        subtitle: @tr("Esto es lo que se va a hacer, por orden. Todavía no ha cambiado nada.");
+        about => {
+            Wizard.about();
+        }
+        primary => {
+            if !root.blocked {
+                Wizard.install();
+            }
+        }
+
+        Content {
+            scroll <=> Wizard.scroll;
+            VerticalLayout {
+                padding-left: 32px;
+                padding-right: 32px;
+                padding-top: 18px;
+                padding-bottom: 28px;
+                spacing: 14px;
+                alignment: start;
+                if root.blocked: Rectangle {
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.fail;
+                    background: Theme.fail-bg;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: @tr("No se puede instalar todavía");
+                    VerticalLayout {
+                        padding: 12px;
+                        padding-left: 14px;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            VerticalLayout {
+                                alignment: center;
+                                Icon {
+                                    commands: Icons.fail;
+                                    color: Theme.fail;
+                                }
+                            }
+                            Text {
+                                text: @tr("No se puede instalar todavía. Vuelve atrás y cambia esto:");
+                                font-weight: 600;
+                                color: Theme.text;
+                                wrap: word-wrap;
+                            }
+                        }
+                        for error in Wizard.errors: Text {
+                            text: "• " + error;
+                            font-size: 13px;
+                            color: Theme.text;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                if root.wide: HorizontalLayout {
+                    spacing: 16px;
+                    Phases {
+                        horizontal-stretch: 6;
+                    }
+                    Maps {
+                        horizontal-stretch: 5;
+                    }
+                }
+                if !root.wide: VerticalLayout {
+                    spacing: 14px;
+                    Phases { }
+                    Maps { }
+                }
+                VerticalLayout {
+                    padding-top: 10px;
+                    CatHeader {
+                        key: "warnings";
+                        title: @tr("Avisos");
+                    }
+                    Rectangle {
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: Theme.stroke;
+                        background: Theme.card;
+                        clip: true;
+                        accessible-role: list;
+                        VerticalLayout {
+                            for warning[i] in Wizard.warnings: WarnLine {
+                                status: Status.warn;
+                                word: Warn.word(warning.flag);
+                                text: Warn.text(warning.flag, warning.items);
+                                top-line: i > 0;
+                            }
+                            if Wizard.reboot-ahead: WarnLine {
+                                status: Status.reboot;
+                                word: @tr("Reinicio");
+                                text: @tr("Los drivers y la interfaz pedirán reiniciar. WinOSRust sigue solo después.");
+                                top-line: Wizard.warnings.length > 0;
+                            }
+                            if Wizard.warnings.length == 0 && !Wizard.reboot-ahead: WarnLine {
+                                status: Status.ok;
+                                word: @tr("Nada");
+                                text: @tr("No hay avisos para lo que has elegido.");
+                            }
+                        }
+                    }
+                }
+                if !root.roomy: HorizontalLayout {
+                    padding-top: 6px;
+                    alignment: start;
+                    Profile { }
+                }
+            }
+        }
+        Foot {
+            note: root.blocked ? @tr("Arregla lo de arriba para poder instalar.") : @tr("{n} paso · Windows pedirá permiso de administrador una vez" | "{n} pasos · Windows pedirá permiso de administrador una vez" % Wizard.plan-total);
+            if root.roomy: Profile { }
+            Button {
+                text: @tr("Atrás");
+                clicked => {
+                    Wizard.back();
+                }
+            }
+            Button {
+                text: @tr("Instalar");
+                icon: Icons.shield;
+                kind: ButtonKind.primary;
+                enabled: !root.blocked;
+                clicked => {
+                    Wizard.install();
+                }
+            }
+        }
+    }
+}

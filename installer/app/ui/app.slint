@@ -1,6 +1,6 @@
 import { Palette } from "std-widgets.slint";
 import { Theme, Status } from "theme.slint";
-import { Wizard, Check, Level, Appx, Card, CardState, LogoKind, ChipData, Section, SectionLive, Hardware, PromptTheme, TabInfo, Question } from "wizard.slint";
+import { Wizard, Check, Level, Appx, Card, CardState, LogoKind, ChipData, Section, SectionLive, Hardware, PromptTheme, TabInfo, Question, StepState, StepRow, PlanPhase, MapRow, WarnRow, PhaseCount } from "wizard.slint";
 import { ChipKind } from "components/chip.slint";
 import { Logos } from "components/logos.slint";
 import { Mica } from "components/backdrop.slint";
@@ -13,8 +13,13 @@ import { Personal } from "screens/s05_personal.slint";
 import { Terminal } from "screens/s06_terminal.slint";
 import { Optional } from "screens/s07_optional.slint";
 import { Questions } from "screens/s08_questions.slint";
+import { Preview } from "screens/s09_preview.slint";
+import { Progress } from "screens/s10_progress.slint";
+import { Resume } from "screens/s10b_resume.slint";
+import { Summary } from "screens/s11_summary.slint";
+import { UndoDialog, AboutDialog } from "screens/dialogs.slint";
 
-export { Theme, Status, Wizard, Check, Level, Appx, Palette, Card, CardState, LogoKind, ChipData, ChipKind, Section, SectionLive, Hardware, PromptTheme, TabInfo, Question, Logos }
+export { Theme, Status, Wizard, Check, Level, Appx, Palette, Card, CardState, LogoKind, ChipData, ChipKind, Section, SectionLive, Hardware, PromptTheme, TabInfo, Question, Logos, StepState, StepRow, PlanPhase, MapRow, WarnRow, PhaseCount }
 
 export component AppWindow inherits Window {
     title: "WinOSRust";
@@ -37,6 +42,12 @@ export component AppWindow inherits Window {
     if Wizard.screen == 6: Terminal { }
     if Wizard.screen == 7: Optional { }
     if Wizard.screen == 8: Questions { }
+    if Wizard.screen == 9: Preview { }
+    if Wizard.screen == 10: Progress { }
+    if Wizard.screen == 11: Summary { }
+    if Wizard.screen == 12: Resume { }
+    if Wizard.undo-open: UndoDialog { }
+    if Wizard.about-open: AboutDialog { }
 
     splash := Splash {
         started: Wizard.splash-started;

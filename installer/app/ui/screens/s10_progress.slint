@@ -1,0 +1,120 @@
+import { Theme, Status } from "../theme.slint";
+import { Wizard } from "../wizard.slint";
+import { Icons } from "../components/icons.slint";
+import { Button, ButtonSize } from "../components/button.slint";
+import { Foot } from "../components/foot.slint";
+import { StatusLabel } from "../components/status-label.slint";
+import { Steps, Who, StepList } from "../components/steps.slint";
+import { Page, Content } from "../components/page.slint";
+
+export component ProgressBar inherits Rectangle {
+    in property <int> value;
+    in property <int> maximum;
+    in property <string> label;
+    height: 6px;
+    border-radius: 3px;
+    background: Theme.stroke2;
+    clip: true;
+    accessible-role: progress-indicator;
+    accessible-label: label;
+    accessible-value: @tr("{} de {}", value, maximum);
+    accessible-value-minimum: 0;
+    accessible-value-maximum: maximum;
+    Rectangle {
+        x: 0;
+        width: root.maximum == 0 ? 0px : root.width * root.value / root.maximum;
+        border-radius: 3px;
+        background: Theme.rust-bar;
+        animate width {
+            duration: Theme.reduce-motion ? 0ms : 250ms;
+            easing: ease-out;
+        }
+    }
+}
+
+export component Progress inherits Rectangle {
+    property <int> total: Wizard.steps.length;
+    property <int> phase: Wizard.current.phase;
+
+    Page {
+        step: 10;
+        locked: true;
+        icon: Icons.down;
+        title: @tr("Instalando");
+        subtitle: root.phase == 0 ? @tr("{} de {} pasos", Wizard.done, root.total) : @tr("{} de {} pasos · Fase {} de 9 · {}", Wizard.done, root.total, root.phase, Steps.phase(root.phase));
+
+        Content {
+            scroll <=> Wizard.scroll;
+            VerticalLayout {
+                padding-left: 32px;
+                padding-right: 32px;
+                padding-top: 18px;
+                padding-bottom: 28px;
+                spacing: 14px;
+                alignment: start;
+                ProgressBar {
+                    value: Wizard.done;
+                    maximum: root.total;
+                    label: @tr("Progreso total");
+                }
+                if Wizard.current.id != "": Rectangle {
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: Theme.stroke;
+                    background: Theme.card;
+                    accessible-role: groupbox;
+                    accessible-label: @tr("Paso actual: {}", Steps.title(Wizard.current));
+                    VerticalLayout {
+                        padding: 14px;
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Who {
+                                horizontal-stretch: 1;
+                                logo: Wizard.current.logo;
+                                icon: Wizard.current.icon;
+                                mono: Wizard.current.mono;
+                                text: Steps.title(Wizard.current);
+                                strong: true;
+                            }
+                            StatusLabel {
+                                status: Status.run;
+                                word: Steps.word(Wizard.current.state);
+                            }
+                        }
+                        Rectangle {
+                            border-radius: 6px;
+                            background: #1c1714;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 2px;
+                                for line in Wizard.tail: Text {
+                                    text: line;
+                                    font-family: Theme.mono;
+                                    font-size: 12px;
+                                    color: #eae2dc;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+                StepList {
+                    rows: Wizard.steps;
+                }
+            }
+        }
+        Foot {
+            note: @tr("Un fallo no para lo demás: solo se saltan los pasos que dependen de él. Registro: %ProgramData%\\WinOSRust\\logs\\");
+            Button {
+                text: @tr("Abrir registro");
+                icon: Icons.folder;
+                clicked => {
+                    Wizard.open-log();
+                }
+            }
+        }
+    }
+}

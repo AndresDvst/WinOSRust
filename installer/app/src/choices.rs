@@ -8,6 +8,8 @@ use winosrust_core::catalog::{
 use winosrust_core::rules::{self, Avail, Env, Reason, Resolution, RuleError, Selection};
 use winosrust_core::text::fold;
 
+mod preview;
+
 use crate::sys::fake;
 use crate::{
     AppWindow, Card, CardState, ChipData, ChipKind, LogoKind, Logos, PromptTheme, Question,
@@ -708,35 +710,16 @@ impl Choices {
     }
 
     fn ask(&mut self) {
-        let mut open = Selection {
+        let open = Selection {
             answers: BTreeMap::new(),
             ..self.sel.clone()
         };
-        self.errors.clear();
-        let resolved = loop {
-            match rules::resolve(&self.cat, &open, &self.env) {
-                Ok(Resolution::Questions(asked)) => break Some(asked),
-                Ok(Resolution::Plan(_)) => break Some(Vec::new()),
-                Err(errors) => {
-                    let off: Vec<String> = errors
-                        .iter()
-                        .filter_map(|e| match e {
-                            RuleError::Unavailable { item, .. } => Some(item.clone()),
-                            _ => None,
-                        })
-                        .collect();
-                    if self.errors.is_empty() {
-                        self.errors = errors;
-                    }
-                    if off.is_empty() {
-                        break None;
-                    }
-                    for id in &off {
-                        open.picked.remove(id);
-                    }
-                }
-            }
-        };
+        let (resolved, errors) = self.settle(open);
+        self.errors = errors;
+        let resolved = resolved.map(|r| match r {
+            Resolution::Questions(asked) => asked,
+            Resolution::Plan(_) => Vec::new(),
+        });
         let settled = resolved.is_some();
         let mut asked = resolved.unwrap_or_default();
         for q in &mut asked {

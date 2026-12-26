@@ -1,0 +1,382 @@
+import { Theme, Status } from "../theme.slint";
+import { Wizard, StepRow, StepState, MapRow, LogoKind } from "../wizard.slint";
+import { StatusLabel } from "status-label.slint";
+import { AppLogo } from "app-card.slint";
+
+export global Steps {
+    public pure function status(s: StepState) -> Status {
+        if s == StepState.started {
+            return Status.run;
+        }
+        if s == StepState.ok {
+            return Status.ok;
+        }
+        if s == StepState.already-done || s == StepState.skipped {
+            return Status.skip;
+        }
+        if s == StepState.failed {
+            return Status.fail;
+        }
+        if s == StepState.reboot-needed {
+            return Status.reboot;
+        }
+        return Status.pend;
+    }
+
+    public pure function word(s: StepState) -> string {
+        if s == StepState.started {
+            return @tr("En curso");
+        }
+        if s == StepState.ok {
+            return @tr("Correcto");
+        }
+        if s == StepState.already-done || s == StepState.skipped {
+            return @tr("Omitido");
+        }
+        if s == StepState.failed {
+            return @tr("Fallido");
+        }
+        if s == StepState.reboot-needed {
+            return @tr("Pide reinicio");
+        }
+        return @tr("Pendiente");
+    }
+
+    public pure function phase(n: int) -> string {
+        if n == 1 {
+            return @tr("Punto de restauración");
+        }
+        if n == 2 {
+            return @tr("Ajustes");
+        }
+        if n == 3 {
+            return @tr("Drivers de Windows Update");
+        }
+        if n == 4 {
+            return @tr("App del fabricante");
+        }
+        if n == 5 {
+            return @tr("Git, scoop y Nerd Font");
+        }
+        if n == 6 {
+            return @tr("Apps");
+        }
+        if n == 7 {
+            return @tr("WinRust e interfaz");
+        }
+        if n == 8 {
+            return @tr("Configuración");
+        }
+        return @tr("Resumen y reinicio");
+    }
+
+    public pure function title(row: StepRow) -> string {
+        if row.kind == "restore" {
+            return @tr("Protección del sistema y punto de restauración");
+        }
+        if row.kind == "tweaks" {
+            return @tr("Ajustes del nivel {}", Wizard.levels[Wizard.level].name);
+        }
+        if row.kind == "appx" {
+            return @tr("Quitar {} apps preinstaladas", row.name);
+        }
+        if row.kind == "drivers" {
+            return row.name;
+        }
+        if row.kind == "scoop" {
+            return @tr("scoop (Main y Extras)");
+        }
+        if row.kind == "config" {
+            return @tr("Configurar {}", row.name);
+        }
+        if row.kind == "assoc" {
+            return @tr("Asociaciones de archivos");
+        }
+        if row.kind == "summary" {
+            return @tr("Resumen y tareas a mano");
+        }
+        return row.name;
+    }
+
+    public pure function detail(row: StepRow) -> string {
+        if row.state == StepState.already-done {
+            return @tr("Ya estaba instalado.");
+        }
+        if row.state == StepState.skipped {
+            return @tr("Se saltó: depende de {}.", row.because);
+        }
+        return row.detail;
+    }
+
+    public pure function key(row: MapRow) -> string {
+        if row.key == "alt-space" {
+            return @tr("Alt+Espacio");
+        }
+        if row.key == "print-screen" {
+            return @tr("ImpPant");
+        }
+        if row.key == "ctrl-shift-esc" {
+            return @tr("Ctrl+Mayús+Esc");
+        }
+        if row.key == "record" {
+            return @tr("Grabar");
+        }
+        if row.key == "media-keys" {
+            return @tr("Multimedia");
+        }
+        if row.key == "ctrl-alt-t" {
+            return @tr("Terminal (Ctrl+Alt+T)");
+        }
+        if row.key == "folders" {
+            return @tr("Carpetas");
+        }
+        return row.label;
+    }
+}
+
+export component Who inherits HorizontalLayout {
+    in property <LogoKind> logo;
+    in property <image> icon;
+    in property <string> mono;
+    in property <string> text;
+    in property <bool> strong;
+    spacing: 8px;
+    alignment: start;
+    if root.logo != LogoKind.mono || root.mono != "": VerticalLayout {
+        alignment: center;
+        AppLogo {
+            kind: root.logo;
+            icon: root.icon;
+            mono: root.mono;
+            size: 22px;
+        }
+    }
+    Text {
+        text: root.text;
+        font-weight: root.strong ? 600 : 400;
+        color: Theme.text;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+    }
+}
+
+export component StepLine inherits Rectangle {
+    in property <StepRow> step;
+    in property <bool> top-line: true;
+    property <string> about: Steps.detail(step);
+    accessible-role: list-item;
+    accessible-label: Steps.title(step);
+    accessible-description: about == "" ? Steps.word(step.state) : Steps.word(step.state) + ". " + about;
+
+    if root.top-line: Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.stroke;
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 12px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Who {
+                logo: root.step.logo;
+                icon: root.step.icon;
+                mono: root.step.mono;
+                text: Steps.title(root.step);
+            }
+            if root.about != "": Text {
+                text: root.about;
+                font-size: 12px;
+                color: Theme.text2;
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            width: 128px;
+            alignment: end;
+            VerticalLayout {
+                alignment: center;
+                StatusLabel {
+                    status: Steps.status(root.step.state);
+                    word: Steps.word(root.step.state);
+                    announce-word: false;
+                }
+            }
+        }
+        @children
+    }
+}
+
+export component PhaseHead inherits Rectangle {
+    in property <int> number;
+    in property <bool> top-line: true;
+    height: 32px;
+    background: Theme.card2;
+    accessible-role: AccessibleRole.text;
+    accessible-label: @tr("Fase {}: {}", number, Steps.phase(number));
+
+    if root.top-line: Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.stroke;
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        spacing: 8px;
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                background: Theme.accent-soft;
+                Text {
+                    text: root.number;
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: Theme.accent;
+                }
+            }
+        }
+        Text {
+            text: Steps.phase(root.number);
+            font-size: 12px;
+            font-weight: 600;
+            color: Theme.text2;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component StepList inherits Rectangle {
+    in property <[StepRow]> rows;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    background: Theme.card;
+    clip: true;
+    accessible-role: list;
+    accessible-label: @tr("Pasos");
+
+    VerticalLayout {
+        for row[i] in root.rows: VerticalLayout {
+            if row.first: PhaseHead {
+                number: row.phase;
+                top-line: i > 0;
+            }
+            StepLine {
+                step: row;
+            }
+        }
+    }
+}
+
+export component Kbd inherits Rectangle {
+    in property <string> text;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Theme.stroke2;
+    background: Theme.card;
+    height: 20px;
+    width: label.preferred-width + 10px;
+    label := Text {
+        text: root.text;
+        font-family: Theme.mono;
+        font-size: 12px;
+        color: Theme.text;
+    }
+}
+
+export component MapTable inherits Rectangle {
+    in property <[MapRow]> rows;
+    in property <string> first;
+    in property <string> second;
+    in property <string> third;
+    in property <bool> keys;
+    accessible-role: table;
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-bottom: 6px;
+            spacing: 10px;
+            Text {
+                width: 38%;
+                text: root.first;
+                font-size: 12px;
+                font-weight: 600;
+                color: Theme.text2;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.second;
+                font-size: 12px;
+                font-weight: 600;
+                color: Theme.text2;
+            }
+            if root.third != "": Text {
+                width: 26%;
+                text: root.third;
+                font-size: 12px;
+                font-weight: 600;
+                color: Theme.text2;
+            }
+        }
+        for row in root.rows: Rectangle {
+            accessible-role: AccessibleRole.text;
+            accessible-label: row.other == "" ? Steps.key(row) + ": " + row.owner : Steps.key(row) + ": " + row.owner + ". " + @tr("Sin el atajo: {}", row.other);
+            Rectangle {
+                y: 0;
+                height: 1px;
+                background: Theme.stroke;
+            }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 10px;
+                HorizontalLayout {
+                    width: 38%;
+                    alignment: start;
+                    if root.keys && row.key != "record" && row.key != "media-keys": VerticalLayout {
+                        alignment: center;
+                        Kbd {
+                            text: Steps.key(row);
+                        }
+                    }
+                    if !root.keys || row.key == "record" || row.key == "media-keys": Text {
+                        text: Steps.key(row);
+                        font-size: 13px;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+                Who {
+                    horizontal-stretch: 1;
+                    logo: row.logo;
+                    icon: row.icon;
+                    mono: row.mono;
+                    text: row.owner;
+                }
+                if root.third != "": Text {
+                    width: 26%;
+                    text: row.other == "" ? "—" : row.other;
+                    font-size: 13px;
+                    color: Theme.text2;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

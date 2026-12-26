@@ -87,6 +87,48 @@ export struct Question {
     cards: [Card],
 }
 
+export enum StepState { pending, started, ok, already-done, failed, skipped, reboot-needed }
+
+export struct StepRow {
+    id: string,
+    item: string,
+    kind: string,
+    name: string,
+    phase: int,
+    first: bool,
+    state: StepState,
+    detail: string,
+    because: string,
+    logo: LogoKind,
+    icon: image,
+    mono: string,
+}
+
+export struct PlanPhase {
+    number: int,
+    rows: [StepRow],
+}
+
+export struct MapRow {
+    key: string,
+    label: string,
+    owner: string,
+    logo: LogoKind,
+    icon: image,
+    mono: string,
+    other: string,
+}
+
+export struct PhaseCount {
+    number: int,
+    count: int,
+}
+
+export struct WarnRow {
+    flag: string,
+    items: string,
+}
+
 export global Wizard {
     in-out property <int> screen: 0;
     in property <bool> startup;
@@ -143,6 +185,29 @@ export global Wizard {
 
     in property <[Question]> questions;
 
+    in property <string> version;
+    in-out property <bool> about-open;
+    in property <[PlanPhase]> phases;
+    in property <[MapRow]> hotkeys;
+    in property <[MapRow]> files;
+    in property <[WarnRow]> warnings;
+    in property <[string]> manual;
+    in property <[string]> errors;
+    in property <int> plan-total;
+    in property <bool> reboot-ahead;
+
+    in property <[StepRow]> steps;
+    in property <int> done;
+    in property <StepRow> current;
+    in property <[string]> tail;
+    in property <int> ok-count;
+    in property <int> fail-count;
+    in property <int> skip-count;
+    in property <int> reboot-count;
+    in property <int> countdown;
+    in property <[PhaseCount]> pending;
+    in-out property <bool> undo-open;
+
     callback next();
     callback back();
     callback quit();
@@ -160,6 +225,16 @@ export global Wizard {
     callback rescan();
     callback search(string);
     callback go-to(int);
+    callback install();
+    callback export-profile();
+    callback import-profile();
+    callback open-log();
+    callback export-log();
+    callback retry(string);
+    callback undo();
+    callback reboot-now();
+    callback reboot-later();
+    callback resume-now();
 
     public function reveal(y: length, h: length) {
         if y < self.view-top {

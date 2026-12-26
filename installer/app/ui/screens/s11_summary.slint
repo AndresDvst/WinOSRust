@@ -1,0 +1,254 @@
+import { Theme, Status } from "../theme.slint";
+import { Wizard, StepState } from "../wizard.slint";
+import { Icon, Icons } from "../components/icons.slint";
+import { Button, ButtonKind, ButtonSize } from "../components/button.slint";
+import { Foot } from "../components/foot.slint";
+import { Expander } from "../components/expander.slint";
+import { Checkbox } from "../components/checkbox.slint";
+import { CatHeader } from "../components/cat.slint";
+import { InfoBar } from "../components/infobar.slint";
+import { StatusLabel } from "../components/status-label.slint";
+import { Steps, StepLine } from "../components/steps.slint";
+import { Page, Content } from "../components/page.slint";
+
+component Stat inherits Rectangle {
+    in property <Status> status;
+    in property <string> word;
+    in property <int> value;
+    horizontal-stretch: 1;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    background: Theme.card;
+    accessible-role: AccessibleRole.text;
+    accessible-label: word + ": " + value;
+    VerticalLayout {
+        padding: 12px;
+        padding-left: 14px;
+        StatusLabel {
+            status: root.status;
+            word: root.word;
+            announce-word: false;
+        }
+        Text {
+            text: root.value;
+            font-family: Theme.display;
+            font-size: 28px;
+            font-weight: 600;
+            color: Theme.text;
+        }
+    }
+}
+
+component Box inherits Rectangle {
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    background: Theme.card;
+    clip: true;
+    accessible-role: list;
+    VerticalLayout {
+        @children
+    }
+}
+
+component Task inherits Rectangle {
+    in property <string> text;
+    in property <bool> top-line;
+    property <bool> done;
+    accessible-role: none;
+    if root.top-line: Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.stroke;
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 2px;
+        padding-bottom: 2px;
+        Checkbox {
+            text: root.text;
+            checked: root.done;
+            toggled => {
+                root.done = !root.done;
+            }
+        }
+    }
+}
+
+export component Summary inherits Rectangle {
+    property <bool> reboot: Wizard.reboot-count > 0;
+
+    Page {
+        step: 11;
+        locked: true;
+        icon: Icons.flag;
+        title: root.reboot ? @tr("Casi listo: falta reiniciar") : Wizard.fail-count > 0 ? @tr("Terminado, con fallos") : @tr("Listo");
+        subtitle: root.reboot ? @tr("Después de reiniciar, WinOSRust se abre solo para terminar lo que quede.") : @tr("Revisa lo que falló y las tareas a mano.");
+
+        Content {
+            scroll <=> Wizard.scroll;
+            VerticalLayout {
+                padding-left: 32px;
+                padding-right: 32px;
+                padding-top: 18px;
+                padding-bottom: 28px;
+                spacing: 10px;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Stat {
+                        status: Status.ok;
+                        word: @tr("Correctos");
+                        value: Wizard.ok-count;
+                    }
+                    Stat {
+                        status: Status.fail;
+                        word: @tr("Fallidos");
+                        value: Wizard.fail-count;
+                    }
+                    Stat {
+                        status: Status.skip;
+                        word: @tr("Omitidos");
+                        value: Wizard.skip-count;
+                    }
+                    Stat {
+                        status: Status.reboot;
+                        word: @tr("Piden reinicio");
+                        value: Wizard.reboot-count;
+                    }
+                }
+                if Wizard.fail-count > 0: VerticalLayout {
+                    padding-top: 14px;
+                    CatHeader {
+                        key: "failed";
+                        title: @tr("Fallidos");
+                    }
+                    Box {
+                        for row in Wizard.steps: VerticalLayout {
+                            if row.state == StepState.failed: StepLine {
+                                step: row;
+                                top-line: false;
+                                if row.item != "": VerticalLayout {
+                                    alignment: center;
+                                    Button {
+                                        text: @tr("Reintentar");
+                                        size: ButtonSize.small;
+                                        in-content: true;
+                                        clicked => {
+                                            Wizard.retry(row.item);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if Wizard.manual.length > 0: VerticalLayout {
+                    padding-top: 14px;
+                    CatHeader {
+                        key: "manual";
+                        title: @tr("Tareas a mano");
+                        meta: @tr("Lo que el instalador no puede hacer por ti");
+                    }
+                    Box {
+                        for note[i] in Wizard.manual: Task {
+                            text: note;
+                            top-line: i > 0;
+                        }
+                    }
+                }
+                Rectangle { height: 4px; }
+                Expander {
+                    title: @tr("Instalado");
+                    meta: @tr("{n} paso correcto" | "{n} pasos correctos" % Wizard.ok-count);
+                    for row in Wizard.steps: VerticalLayout {
+                        if row.state == StepState.ok || row.state == StepState.reboot-needed: Text {
+                            text: "• " + Steps.title(row);
+                            font-size: 13px;
+                            color: Theme.text2;
+                        }
+                    }
+                }
+                Expander {
+                    title: @tr("Omitidos");
+                    meta: Wizard.skip-count;
+                    for row in Wizard.steps: VerticalLayout {
+                        if row.state == StepState.skipped || row.state == StepState.already-done: Text {
+                            text: "• " + Steps.title(row) + ": " + Steps.detail(row);
+                            font-size: 13px;
+                            color: Theme.text2;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                InfoBar {
+                    icon: Icons.folder;
+                    text: @tr("Registro: %ProgramData%\\WinOSRust\\logs\\");
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Abrir registro");
+                            size: ButtonSize.small;
+                            in-content: true;
+                            clicked => {
+                                Wizard.open-log();
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Exportar registro");
+                            size: ButtonSize.small;
+                            in-content: true;
+                            clicked => {
+                                Wizard.export-log();
+                            }
+                        }
+                    }
+                }
+                InfoBar {
+                    icon: Icons.undo;
+                    lead: @tr("¿No te convence?");
+                    text: @tr("«Deshacer» revierte los ajustes, WinRust y las asociaciones de archivos. Las apps y el punto de restauración se quedan.");
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Deshacer");
+                            icon: Icons.undo;
+                            in-content: true;
+                            clicked => {
+                                Wizard.undo-open = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Foot {
+            Button {
+                text: @tr("Exportar perfil");
+                icon: Icons.down;
+                clicked => {
+                    Wizard.export-profile();
+                }
+            }
+            Button {
+                text: @tr("Reiniciar más tarde");
+                clicked => {
+                    Wizard.reboot-later();
+                }
+            }
+            Button {
+                text: @tr("Reiniciar ahora");
+                icon: Icons.reboot;
+                kind: ButtonKind.primary;
+                clicked => {
+                    Wizard.reboot-now();
+                }
+            }
+        }
+    }
+}

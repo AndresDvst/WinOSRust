@@ -1,5 +1,6 @@
 slint::include_modules!();
 
 pub mod choices;
+pub mod progress;
 pub mod sys;
 pub mod ui;

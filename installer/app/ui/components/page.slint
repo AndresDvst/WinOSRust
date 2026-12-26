@@ -9,12 +9,14 @@ export component Page inherits Rectangle {
     in property <string> icon;
     in property <string> title;
     in property <string> subtitle;
+    in property <bool> locked;
     callback about();
     callback primary();
 
     HorizontalLayout {
         Rail {
             current: root.step;
+            locked: root.locked;
             about => {
                 root.about();
             }
