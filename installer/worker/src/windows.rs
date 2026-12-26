@@ -834,33 +834,38 @@ fn named(call: impl Fn(PWSTR, *mut u32) -> i32) -> io::Result<String> {
     Ok(until_nul(&buf))
 }
 
-fn token_info(class: TOKEN_INFORMATION_CLASS) -> io::Result<Vec<u64>> {
+fn token_query(class: TOKEN_INFORMATION_CLASS, out: *mut c_void, size: u32) -> io::Result<()> {
     let mut token: HANDLE = null_mut();
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    let mut buf = vec![0u64; 64];
     let mut len = 0u32;
-    let ok = unsafe {
-        GetTokenInformation(
-            token,
-            class,
-            buf.as_mut_ptr().cast(),
-            (buf.len() * size_of::<u64>()) as u32,
-            &mut len,
-        )
-    };
+    let ok = unsafe { GetTokenInformation(token, class, out, size, &mut len) };
     let err = io::Error::last_os_error();
     unsafe { CloseHandle(token) };
     if ok == 0 {
         return Err(err);
     }
+    Ok(())
+}
+
+fn token_info(class: TOKEN_INFORMATION_CLASS) -> io::Result<Vec<u64>> {
+    let mut buf = vec![0u64; 64];
+    token_query(
+        class,
+        buf.as_mut_ptr().cast(),
+        (buf.len() * size_of::<u64>()) as u32,
+    )?;
     Ok(buf)
 }
 
 pub fn elevated() -> io::Result<bool> {
-    let buf = token_info(TokenElevation)?;
-    let info = unsafe { &*buf.as_ptr().cast::<TOKEN_ELEVATION>() };
+    let mut info = TOKEN_ELEVATION { TokenIsElevated: 0 };
+    token_query(
+        TokenElevation,
+        (&raw mut info).cast(),
+        size_of::<TOKEN_ELEVATION>() as u32,
+    )?;
     Ok(info.TokenIsElevated != 0)
 }
 
