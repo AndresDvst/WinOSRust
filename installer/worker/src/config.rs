@@ -1,6 +1,5 @@
 use std::fs;
 use std::io;
-use std::path::PathBuf;
 
 use winosrust_core::atomic::write_atomic;
 use winosrust_core::catalog::{Action, FileMode, Hive, RegType};
@@ -15,7 +14,7 @@ use crate::process::Runner;
 use crate::system::System;
 
 pub const NO_USER: &str = "No se encontraron tus carpetas de usuario (AppData y Documentos).";
-const NO_SETTINGS: &str = "Este proceso no puede escribir en el registro de Windows.";
+pub(crate) const NO_SETTINGS: &str = "Este proceso no puede escribir en el registro de Windows.";
 const FILE_CAP: u64 = 4 << 20;
 
 pub trait Settings {
@@ -28,12 +27,12 @@ pub trait Settings {
         kind: RegType,
         value: &str,
     ) -> io::Result<()>;
+    fn subkeys(&self, hive: Hive, key: &str) -> io::Result<Vec<String>>;
     fn env_changed(&mut self);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserDirs {
-    pub home: PathBuf,
     pub roots: Roots,
     pub elevated: bool,
 }

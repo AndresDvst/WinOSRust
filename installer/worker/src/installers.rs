@@ -29,7 +29,6 @@ const NO_REGISTRY: &str = "Este proceso no puede escribir en el registro de Wind
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dirs {
-    pub machine: PathBuf,
     pub apps: PathBuf,
     pub programs: PathBuf,
     pub startup: PathBuf,
@@ -144,6 +143,14 @@ fn font_names(app: &App, exe: &str) -> (String, String) {
     (file, format!("{} ({kind})", app.name))
 }
 
+pub fn removable(dirs: &Dirs, path: &Path) -> bool {
+    let link = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
+    inside(&dirs.apps, path)
+        || (link && (inside(&dirs.programs, path) || inside(&dirs.startup, path)))
+}
+
 fn inside(dir: &Path, path: &Path) -> bool {
     path.parent() == Some(dir)
         && matches!(path.components().next_back(), Some(Component::Normal(_)))
@@ -246,7 +253,7 @@ impl<R: Runner> System<R> {
             run,
             step,
             app,
-            work: machine_run(&dirs.machine, run),
+            work: machine_run(&self.work, run),
             dirs,
             earlier,
         };
@@ -352,7 +359,7 @@ impl<R: Runner> System<R> {
         out
     }
 
-    fn installer(&mut self, file: &Path, args: &[String]) -> Outcome {
+    pub(crate) fn installer(&mut self, file: &Path, args: &[String]) -> Outcome {
         self.command(&Cmd {
             program: text(file),
             args: args.to_vec(),
@@ -490,7 +497,7 @@ impl<R: Runner> System<R> {
             links.push((start, "el inicio automático"));
         }
         for (link, place) in links {
-            if link.exists() && !ours(&job.dirs.machine, &link) {
+            if link.exists() && !ours(&self.work, &link) {
                 out.tail.push(format!(
                     "Ya había un acceso directo «{}» en {place}: se deja como estaba.",
                     link_name(job.app)

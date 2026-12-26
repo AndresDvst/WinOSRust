@@ -172,6 +172,8 @@ pub enum Source {
         exe: Option<String>,
         #[serde(default)]
         args: Vec<String>,
+        #[serde(default, skip_serializing_if = "Scope::is_machine")]
+        scope: Scope,
     },
     Scoop {
         bucket: ScoopBucket,
@@ -237,6 +239,20 @@ pub enum Format {
     Exe,
     Bin,
     Font,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scope {
+    #[default]
+    Machine,
+    User,
+}
+
+impl Scope {
+    pub fn is_machine(&self) -> bool {
+        *self == Scope::Machine
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

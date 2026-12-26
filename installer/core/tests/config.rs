@@ -342,3 +342,12 @@ fn association_xml_has_one_entry_per_extension_with_the_owner_progid() {
     let (_, all_manual) = assoc_xml(&Catalog::embedded(), &plan);
     assert_eq!(all_manual.len(), plan.len());
 }
+
+#[test]
+fn per_user_installers_run_in_the_user_process() {
+    let plan = plan_for(&["rustyrar", "norbanner", "tinycorder"], Themes::default());
+    let process = |id: &str| plan.steps.iter().find(|s| s.id == id).expect(id).process;
+    assert_eq!(process("install:rustyrar"), Process::User);
+    assert_eq!(process("install:norbanner"), Process::User);
+    assert_eq!(process("install:tinycorder"), Process::Worker);
+}

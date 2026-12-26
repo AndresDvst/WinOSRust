@@ -686,7 +686,7 @@ fn the_optional_screen_is_one_list_with_two_sections() {
 
 #[test]
 fn activated_apps_have_their_pinned_sources() {
-    use winosrust_core::catalog::{Format, Source, Status};
+    use winosrust_core::catalog::{Format, Scope, Source, Status};
     let catalog = Catalog::embedded();
     let app = |id: &str| {
         catalog
@@ -729,6 +729,11 @@ fn activated_apps_have_their_pinned_sources() {
                 format,
                 exe: None,
                 args,
+                scope: if id == "rustyrar" {
+                    Scope::User
+                } else {
+                    Scope::Machine
+                },
             }),
             "{id}"
         );
@@ -1191,6 +1196,34 @@ fn actions_are_checked() {
             },
         );
     }
+}
+
+#[test]
+fn only_exe_installers_may_run_as_the_user() {
+    let msi = r#"format = "msi" }
+post = ["#;
+    assert_eq!(
+        apps_errors(
+            msi,
+            "format = \"exe\", args = [\"/S\"], scope = \"user\" }\npost = ["
+        ),
+        vec![]
+    );
+    for format in ["msi", "bin"] {
+        assert_only(
+            apps_errors(
+                msi,
+                &format!("format = \"{format}\", scope = \"user\" }}\npost = ["),
+            ),
+            CatalogError::BadScope {
+                id: id("frame-rust"),
+            },
+        );
+    }
+    assert_eq!(
+        apps_errors(msi, "format = \"msi\", scope = \"machine\" }\npost = ["),
+        vec![]
+    );
 }
 
 #[test]

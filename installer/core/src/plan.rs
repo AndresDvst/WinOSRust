@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::{Action, App, Flag, Format, Hive, Role, Screen, Source};
+use crate::catalog::{Action, App, Flag, Format, Hive, Role, Scope, Screen, Source};
 use crate::config::profile_actions;
 use crate::drivers::update_id;
 use crate::rules::{ItemId, Selection, TweakLevel, join};
@@ -317,7 +317,10 @@ pub(crate) fn build(sel: &Selection, selected: &[&App], owners: &[RoleOwner<'_>]
                 deps.push("scoop".to_owned());
                 Process::User
             }
-            Some(Source::Script { .. }) => Process::User,
+            Some(Source::Script { .. })
+            | Some(Source::Github {
+                scope: Scope::User, ..
+            }) => Process::User,
             _ => Process::Worker,
         };
         let action = StepAction::Install(a.id.clone());

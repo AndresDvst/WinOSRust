@@ -157,6 +157,13 @@ pub enum UndoEntry {
         step: String,
         app: String,
     },
+    Uninstall {
+        run: String,
+        step: String,
+        key: String,
+        command: String,
+        quiet: bool,
+    },
 }
 
 impl UndoEntry {
@@ -170,7 +177,8 @@ impl UndoEntry {
             | UndoEntry::Appx { run, .. }
             | UndoEntry::SelfInstall { run, .. }
             | UndoEntry::App { run, .. }
-            | UndoEntry::Scoop { run, .. } => run,
+            | UndoEntry::Scoop { run, .. }
+            | UndoEntry::Uninstall { run, .. } => run,
         }
     }
 
@@ -185,6 +193,7 @@ impl UndoEntry {
             UndoEntry::SelfInstall { .. } => "selfinstall",
             UndoEntry::App { .. } => "app",
             UndoEntry::Scoop { .. } => "scoop",
+            UndoEntry::Uninstall { .. } => "uninstall",
         }
     }
 
@@ -198,21 +207,22 @@ impl UndoEntry {
             | UndoEntry::Appx { step, .. }
             | UndoEntry::SelfInstall { step, .. }
             | UndoEntry::App { step, .. }
-            | UndoEntry::Scoop { step, .. } => step,
+            | UndoEntry::Scoop { step, .. }
+            | UndoEntry::Uninstall { step, .. } => step,
         }
     }
 
     fn undoable(&self) -> bool {
         match self {
             UndoEntry::Tweaks { undoable, .. } | UndoEntry::Appx { undoable, .. } => *undoable,
-            UndoEntry::App { .. } | UndoEntry::Scoop { .. } => false,
+            UndoEntry::App { .. } | UndoEntry::Scoop { .. } | UndoEntry::Uninstall { .. } => false,
             _ => true,
         }
     }
 
     pub fn why_not(&self) -> &'static str {
         match self {
-            UndoEntry::App { .. } => {
+            UndoEntry::App { .. } | UndoEntry::Uninstall { .. } => {
                 "Las apps instaladas se quedan. Si quieres quitarla, desinstálala desde Configuración › Aplicaciones."
             }
             UndoEntry::Appx { .. } => {
@@ -407,7 +417,7 @@ fn checked<'p>(plan: &'p Plan, from: Process, event: &Event) -> Result<&'p Step,
         && let Some(bad) = event
             .undo
             .iter()
-            .find(|e| matches!(e, UndoEntry::Scoop { .. }))
+            .find(|e| matches!(e, UndoEntry::Scoop { .. } | UndoEntry::Uninstall { .. }))
     {
         return Err(StateError::Forbidden {
             step: event.step.clone(),
@@ -454,7 +464,9 @@ fn checked<'p>(plan: &'p Plan, from: Process, event: &Event) -> Result<&'p Step,
             UndoEntry::File { path, .. } => actions
                 .iter()
                 .any(|a| matches!(a, Action::File { path: p, .. } if p == path)),
-            UndoEntry::Scoop { .. } => matches!(step.action, StepAction::Install(_)),
+            UndoEntry::Scoop { .. } | UndoEntry::Uninstall { .. } => {
+                matches!(step.action, StepAction::Install(_))
+            }
             _ => false,
         };
         if let Some(bad) = event.undo.iter().find(|e| !allowed(e)) {

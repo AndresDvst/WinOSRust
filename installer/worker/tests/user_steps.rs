@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -23,6 +23,7 @@ use winosrust_worker::system::{INSTALL_TIMEOUT, System};
 #[derive(Clone, Default)]
 struct Reg {
     values: Arc<Mutex<BTreeMap<String, String>>>,
+    keys: Arc<Mutex<BTreeSet<String>>>,
     broadcasts: Arc<AtomicUsize>,
 }
 
@@ -40,6 +41,7 @@ impl Reg {
     }
 
     fn set(&self, hive: Hive, key: &str, name: &str, value: &str) {
+        self.keys.lock().unwrap().insert(format!("{hive:?}\\{key}"));
         self.values
             .lock()
             .unwrap()
@@ -64,10 +66,25 @@ impl Settings for Reg {
         Ok(())
     }
 
+    fn subkeys(&self, hive: Hive, key: &str) -> io::Result<Vec<String>> {
+        let prefix = format!("{hive:?}\\{key}\\").to_ascii_lowercase();
+        Ok(self
+            .keys
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|k| k.to_ascii_lowercase().starts_with(&prefix))
+            .map(|k| k[prefix.len()..].to_owned())
+            .filter(|sub| !sub.contains('\\'))
+            .collect())
+    }
+
     fn env_changed(&mut self) {
         self.broadcasts.fetch_add(1, Ordering::Relaxed);
     }
 }
+
+const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 
 #[derive(Default)]
 struct Fake {
@@ -77,6 +94,7 @@ struct Fake {
     installer_code: i32,
     installer_leaves_scoop: bool,
     scoop_works: bool,
+    registers: Option<(Reg, &'static str, &'static str)>,
 }
 
 fn ok(code: i32) -> io::Result<CmdResult> {
@@ -153,6 +171,25 @@ impl Runner for Fake {
                 }
                 _ => ok(self.installer_code),
             },
+            other if other.ends_with(".exe") && cmd.program.contains("downloads") => {
+                if let Some((reg, key, display)) = &self.registers {
+                    let at = format!(r"{UNINSTALL}\{key}");
+                    reg.set(Hive::Hkcu, &at, "DisplayName", display);
+                    reg.set(
+                        Hive::Hkcu,
+                        &at,
+                        "UninstallString",
+                        r#""C:\u\uninstall.exe""#,
+                    );
+                    reg.set(
+                        Hive::Hkcu,
+                        &at,
+                        "QuietUninstallString",
+                        r#""C:\u\uninstall.exe" /S"#,
+                    );
+                }
+                ok(self.installer_code)
+            }
             other => panic!("unexpected program {other}"),
         }
     }
@@ -205,7 +242,6 @@ fn user(tag: &str) -> User {
     let reg = Reg::default();
     sys.settings = Some(Box::new(reg.clone()));
     sys.user = Some(UserDirs {
-        home: home.clone(),
         roots: roots.clone(),
         elevated: false,
     });
@@ -802,4 +838,125 @@ fn unknown_steps_still_fail_clearly() {
     });
     assert_eq!(out.status, StepStatus::Failed);
     assert!(!out.tail.is_empty());
+}
+
+fn rustyrar() -> Step {
+    step_of(
+        &plan_for(&["rustyrar"], Themes::default()),
+        "install:rustyrar",
+    )
+}
+
+impl User {
+    fn pin_github(&mut self, id: &str, body: &[u8]) {
+        self.sys.runner.body = body.to_vec();
+        let app = self
+            .sys
+            .catalog
+            .apps
+            .iter_mut()
+            .find(|a| a.id == id)
+            .expect("app");
+        if let Some(Source::Github { sha256, .. }) = &mut app.source {
+            *sha256 = sha(body);
+        }
+    }
+}
+
+#[test]
+fn a_per_user_installer_runs_unelevated_and_records_its_uninstall_entry() {
+    let mut u = user("rustyrar");
+    u.pin_github("rustyrar", b"rustyrar setup");
+    u.sys.runner.registers = Some((u.reg.clone(), "RustyRAR", "RustyRAR 0.3.13"));
+    let step = rustyrar();
+    assert_eq!(step.process, Process::User);
+    let out = u.run(&step);
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    assert_eq!(u.programs(), ["curl.exe", "rustyrar.exe"]);
+    let (cmd, timeout) = &u.sys.runner.seen[1];
+    assert_eq!(*timeout, INSTALL_TIMEOUT);
+    assert!(
+        PathBuf::from(&cmd.program).starts_with(u.home.join("runs").join("r1").join("downloads"))
+    );
+    assert_eq!(cmd.args, ["/S"]);
+    assert_eq!(
+        out.undo,
+        vec![UndoEntry::Uninstall {
+            run: "r1".into(),
+            step: "install:rustyrar".into(),
+            key: "RustyRAR".into(),
+            command: r#""C:\u\uninstall.exe" /S"#.into(),
+            quiet: true,
+        }]
+    );
+
+    fs::remove_file(u.base.join("attempts")).expect("new run");
+    u.sys.runner.seen.clear();
+    let again = u.run(&step);
+    assert_eq!(again.status, StepStatus::AlreadyDone);
+    assert!(again.undo.is_empty());
+    assert!(u.sys.runner.seen.is_empty());
+}
+
+#[test]
+fn the_catalogue_key_name_wins_and_a_missing_entry_is_reported() {
+    let mut u = user("rustyrar-key");
+    u.pin_github("rustyrar", b"rustyrar setup");
+    if let Some(app) = u.sys.catalog.apps.iter_mut().find(|a| a.id == "rustyrar") {
+        app.check = Some(winosrust_core::catalog::Check {
+            uninstall: "{1234-RUSTYRAR}".into(),
+        });
+    }
+    u.reg.set(
+        Hive::Hkcu,
+        &format!(r"{UNINSTALL}\Other"),
+        "DisplayName",
+        "RustyRAR old copy",
+    );
+    u.sys.runner.registers = Some((u.reg.clone(), "{1234-RUSTYRAR}", "Something else"));
+    let out = u.run(&rustyrar());
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    assert!(
+        matches!(&out.undo[..], [UndoEntry::Uninstall { key, .. }] if key == "{1234-RUSTYRAR}")
+    );
+
+    let mut v = user("rustyrar-none");
+    v.pin_github("rustyrar", b"rustyrar setup");
+    let out = v.run(&rustyrar());
+    assert_eq!(out.status, StepStatus::Ok);
+    assert!(out.undo.is_empty());
+    assert!(
+        out.tail.iter().any(|l| l.contains("desinstalación")),
+        "{:?}",
+        out.tail
+    );
+}
+
+#[test]
+fn a_per_user_installer_is_verified_and_never_runs_elevated() {
+    let mut u = user("rustyrar-bad");
+    u.pin_github("rustyrar", b"rustyrar setup");
+    u.sys.runner.body = b"tampered".to_vec();
+    let out = u.run(&rustyrar());
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(out.tail.iter().any(|l| l == MISMATCH));
+    assert_eq!(u.programs(), ["curl.exe"]);
+
+    let mut v = user("rustyrar-redirect");
+    v.pin_github("rustyrar", b"rustyrar setup");
+    v.sys.runner.redirect = Some("https://evil.example/x.exe".into());
+    assert_eq!(v.run(&rustyrar()).status, StepStatus::Failed);
+    assert_eq!(v.programs(), ["curl.exe"]);
+
+    let mut w = user("rustyrar-elevated");
+    if let Some(dirs) = &mut w.sys.user {
+        dirs.elevated = true;
+    }
+    assert_eq!(w.run(&rustyrar()).status, StepStatus::Skipped);
+    assert!(w.sys.runner.seen.is_empty());
+
+    let mut x = user("rustyrar-worker");
+    x.sys.user = None;
+    assert_eq!(x.run(&rustyrar()).status, StepStatus::Failed);
+    assert!(x.sys.runner.seen.is_empty());
 }

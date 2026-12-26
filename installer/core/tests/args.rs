@@ -6,7 +6,7 @@ use winosrust_core::args::{
     plugin_launcher, powershell, reboot, tar_extract, winget_install, winget_list,
     winget_source_update,
 };
-use winosrust_core::catalog::{Catalog, Format, Source, WinrustComponent};
+use winosrust_core::catalog::{Catalog, Format, Scope, Source, WinrustComponent};
 
 fn strings(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| s.to_string()).collect()
@@ -83,6 +83,7 @@ fn winget_installs_exactly_one_id_from_its_source() {
         format: Format::Msi,
         exe: None,
         args: vec![],
+        scope: Scope::Machine,
     };
     assert_eq!(winget_install(&winget_exe(), &github), None);
     assert_eq!(winget_list(&winget_exe(), &github), None);

@@ -1245,3 +1245,66 @@ fn scoop_apps_stay_when_undoing() {
     let back = UndoRecord::from_bytes(&record.to_bytes().expect("bytes")).expect("parse");
     assert_eq!(back.entries(), vec![entry]);
 }
+
+fn uninstall_entry(step: &str) -> UndoEntry {
+    UndoEntry::Uninstall {
+        run: "r1".into(),
+        step: step.into(),
+        key: "RustyRAR".into(),
+        command: r#""C:\Users\ana\AppData\Local\Programs\RustyRAR\uninstall.exe" /S"#.into(),
+        quiet: true,
+    }
+}
+
+#[test]
+fn per_user_installs_record_their_uninstall_entry_from_the_user_only() {
+    let cat = Catalog::embedded();
+    let s = sel(&["rustyrar", "hyperbox", "argus"]);
+    let p = plan(&cat, &s);
+    let mut state = State::new(Mode::Installed, "0.1.0", s.clone());
+    let mut record = UndoRecord::new();
+    let good = ev(
+        "install:rustyrar",
+        StepStatus::Ok,
+        vec![uninstall_entry("install:rustyrar")],
+    );
+    apply(&mut state, &mut record, &cat, &p, &[good]).expect("allowed");
+    assert_eq!(record.recorded()[0].from, Process::User);
+    assert!(state.installed.contains_key("rustyrar"));
+    for event in [
+        ev(
+            "post:hyperbox",
+            StepStatus::Ok,
+            vec![uninstall_entry("post:hyperbox")],
+        ),
+        ev(
+            "install:argus",
+            StepStatus::Ok,
+            vec![uninstall_entry("install:argus")],
+        ),
+    ] {
+        assert_eq!(
+            apply(
+                &mut state,
+                &mut record,
+                &cat,
+                &p,
+                std::slice::from_ref(&event)
+            ),
+            Err(StateError::Forbidden {
+                step: event.step.clone(),
+                entry: "uninstall".into()
+            }),
+            "{event:?}"
+        );
+    }
+    let mut only = UndoRecord::new();
+    let entry = uninstall_entry("install:rustyrar");
+    only.push(Process::User, entry.clone());
+    let undo = undo_plan(&only);
+    assert!(undo.steps.is_empty());
+    assert_eq!(undo.cannot, vec![entry.clone()]);
+    assert!(!entry.why_not().is_empty());
+    let back = UndoRecord::from_bytes(&only.to_bytes().expect("bytes")).expect("parse");
+    assert_eq!(back.entries(), vec![entry]);
+}

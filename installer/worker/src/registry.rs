@@ -1,15 +1,12 @@
 use std::io;
 use std::ptr::null_mut;
 
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HANDLE};
-use windows_sys::Win32::Security::{
-    GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
-};
+use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_DWORD, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
-    RRF_NOEXPAND, RRF_RT_ANY, RegGetValueW, RegSetKeyValueW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_DWORD, REG_EXPAND_SZ, REG_SZ,
+    REG_VALUE_TYPE, RRF_NOEXPAND, RRF_RT_ANY, RegCloseKey, RegEnumKeyExW, RegGetValueW,
+    RegOpenKeyExW, RegSetKeyValueW,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::Shell::{
     FOLDERID_Documents, FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_RoamingAppData,
 };
@@ -121,6 +118,39 @@ impl Settings for WinSettings {
         }
     }
 
+    fn subkeys(&self, hive: Hive, key: &str) -> io::Result<Vec<String>> {
+        let mut handle: HKEY = null_mut();
+        match unsafe { RegOpenKeyExW(root(hive), wide(key).as_ptr(), 0, KEY_READ, &mut handle) } {
+            ERROR_FILE_NOT_FOUND => return Ok(Vec::new()),
+            ERROR_SUCCESS => {}
+            rc => return Err(os_error(rc)),
+        }
+        let mut names = Vec::new();
+        let mut buf = [0u16; 256];
+        let result = loop {
+            let mut len = buf.len() as u32;
+            let rc = unsafe {
+                RegEnumKeyExW(
+                    handle,
+                    names.len() as u32,
+                    buf.as_mut_ptr(),
+                    &mut len,
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                )
+            };
+            match rc {
+                ERROR_SUCCESS => names.push(String::from_utf16_lossy(&buf[..len as usize])),
+                ERROR_NO_MORE_ITEMS => break Ok(names),
+                rc => break Err(os_error(rc)),
+            }
+        };
+        unsafe { RegCloseKey(handle) };
+        result
+    }
+
     fn env_changed(&mut self) {
         let what = wide(ENV_KEY);
         unsafe {
@@ -144,24 +174,4 @@ pub fn user_roots() -> io::Result<Roots> {
         profile: known_folder(&FOLDERID_Profile)?,
         documents: known_folder(&FOLDERID_Documents)?,
     })
-}
-
-pub fn elevated() -> bool {
-    let mut token: HANDLE = null_mut();
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-        return false;
-    }
-    let mut info = TOKEN_ELEVATION { TokenIsElevated: 0 };
-    let mut len = 0u32;
-    let ok = unsafe {
-        GetTokenInformation(
-            token,
-            TokenElevation,
-            (&mut info as *mut TOKEN_ELEVATION).cast(),
-            size_of::<TOKEN_ELEVATION>() as u32,
-            &mut len,
-        )
-    };
-    unsafe { CloseHandle(token) };
-    ok != 0 && info.TokenIsElevated != 0
 }

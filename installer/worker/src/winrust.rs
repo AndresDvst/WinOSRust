@@ -1,7 +1,7 @@
 use std::fs;
 
 use winosrust_core::args::plugin_launcher;
-use winosrust_core::catalog::{Format, Source, WinrustComponent};
+use winosrust_core::catalog::{Format, Scope, Source, WinrustComponent};
 use winosrust_core::plan::Step;
 use winosrust_core::run::StepStatus;
 use winosrust_core::state::UndoEntry;
@@ -23,11 +23,11 @@ impl<R: Runner> System<R> {
         component: WinrustComponent,
         attempt: &Attempt,
     ) -> Outcome {
-        let Some(dirs) = self.dirs.clone() else {
+        if self.dirs.is_none() {
             return Outcome::failed(NO_DIRS);
-        };
+        }
         let pin = self.catalog.winrust.launcher.clone();
-        let downloads = match folder(&machine_run(&dirs.machine, run).join("downloads")) {
+        let downloads = match folder(&machine_run(&self.work, run).join("downloads")) {
             Ok(dir) => dir,
             Err(err) => return io_failed("No se pudo preparar la carpeta de descargas", &err),
         };
@@ -40,6 +40,7 @@ impl<R: Runner> System<R> {
                 format: Format::Bin,
                 exe: None,
                 args: vec![],
+                scope: Scope::Machine,
             };
             if let Err(out) = fetch_pinned(
                 &mut self.runner,
@@ -52,7 +53,7 @@ impl<R: Runner> System<R> {
                 return out;
             }
         }
-        let kept = folder(&dirs.machine.join("undo")).map(|dir| dir.join(LAUNCHER));
+        let kept = folder(&self.work.join("undo")).map(|dir| dir.join(LAUNCHER));
         let kept = kept.and_then(|copy| {
             if !pinned(&copy) {
                 fs::copy(&launcher, &copy)?;

@@ -1,4 +1,4 @@
-use winosrust_core::catalog::{Format, Source};
+use winosrust_core::catalog::{Format, Scope, Source};
 use winosrust_core::fetch::{Sha256, hex, redirect_allowed, version};
 
 fn digest(parts: &[&[u8]]) -> String {
@@ -53,6 +53,7 @@ fn github() -> Source {
         format: Format::Msi,
         exe: None,
         args: vec![],
+        scope: Scope::Machine,
     }
 }
 

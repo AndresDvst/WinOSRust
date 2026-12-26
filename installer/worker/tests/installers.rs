@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use winosrust_core::args::{Cmd, SystemRoot};
-use winosrust_core::catalog::{Catalog, Format, Hive, RegType, Source};
+use winosrust_core::catalog::{Catalog, Format, Hive, RegType, Scope, Source};
 use winosrust_core::fetch::{Sha256, hex};
 use winosrust_core::plan::{Process, Step, StepAction};
 use winosrust_core::run::StepStatus;
@@ -15,7 +15,7 @@ use winosrust_core::state::{UndoEntry, UndoRecord};
 use winosrust_worker::config::Settings;
 use winosrust_worker::exec::{Attempt, Executor, Outcome};
 use winosrust_worker::files::record_path;
-use winosrust_worker::installers::{Dirs, MISMATCH};
+use winosrust_worker::installers::{Dirs, MISMATCH, removable};
 use winosrust_worker::process::{CmdResult, Runner};
 use winosrust_worker::system::System;
 use winosrust_worker::verify;
@@ -151,6 +151,10 @@ impl Settings for Reg {
         Ok(())
     }
 
+    fn subkeys(&self, _hive: Hive, _key: &str) -> io::Result<Vec<String>> {
+        Ok(vec![])
+    }
+
     fn env_changed(&mut self) {}
 }
 
@@ -158,6 +162,7 @@ struct Case {
     sys: System<Fake>,
     dirs: Dirs,
     reg: Reg,
+    machine: PathBuf,
 }
 
 fn tmp(tag: &str) -> PathBuf {
@@ -182,8 +187,8 @@ fn sha(bytes: &[u8]) -> String {
 
 fn case(tag: &str, id: &str, body: &[u8], hash: Option<&str>) -> Case {
     let base = tmp(tag);
+    let machine = base.join("machine");
     let dirs = Dirs {
-        machine: base.join("machine"),
         apps: base.join("apps"),
         programs: base.join("programs"),
         startup: base.join("startup"),
@@ -198,8 +203,9 @@ fn case(tag: &str, id: &str, body: &[u8], hash: Option<&str>) -> Case {
         .find(|a| a.id == id)
         .expect("app in catalog");
     match &mut app.source {
-        Some(Source::Github { sha256, .. }) => {
+        Some(Source::Github { sha256, scope, .. }) => {
             *sha256 = hash.map_or_else(|| sha(body), str::to_owned);
+            *scope = Scope::Machine;
         }
         Some(Source::Vendor { sha256, .. }) => *sha256 = hash.map(str::to_owned),
         _ => {}
@@ -212,12 +218,17 @@ fn case(tag: &str, id: &str, body: &[u8], hash: Option<&str>) -> Case {
             body: body.to_vec(),
             ..Fake::default()
         },
-        dirs.machine.clone(),
+        machine.clone(),
     );
     sys.dirs = Some(dirs.clone());
     let reg = Reg::default();
     sys.settings = Some(Box::new(reg.clone()));
-    Case { sys, dirs, reg }
+    Case {
+        sys,
+        dirs,
+        reg,
+        machine,
+    }
 }
 
 fn install(id: &str) -> Step {
@@ -233,7 +244,7 @@ fn install(id: &str) -> Step {
 impl Case {
     fn attempt(&self, id: &str) -> Attempt {
         Attempt::new(
-            self.dirs.machine.parent().expect("base").join("attempts"),
+            self.machine.parent().expect("base").join("attempts"),
             &format!("install:{id}"),
         )
     }
@@ -253,7 +264,7 @@ impl Case {
     }
 
     fn downloads(&self) -> PathBuf {
-        self.dirs.machine.join("runs").join("r1").join("downloads")
+        self.machine.join("runs").join("r1").join("downloads")
     }
 }
 
@@ -621,12 +632,8 @@ fn a_shortcut_from_our_own_record_is_refreshed_on_retry() {
             product: None,
         },
     );
-    fs::create_dir_all(record_path(&c.dirs.machine).parent().expect("undo")).expect("undo dir");
-    fs::write(
-        record_path(&c.dirs.machine),
-        record.to_bytes().expect("bytes"),
-    )
-    .expect("record");
+    fs::create_dir_all(record_path(&c.machine).parent().expect("undo")).expect("undo dir");
+    fs::write(record_path(&c.machine), record.to_bytes().expect("bytes")).expect("record");
     let out = c.rerun("hypertask");
     assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
     assert_eq!(c.ran(), ["powershell.exe"]);
@@ -1242,4 +1249,29 @@ fn the_vendor_version_comes_from_the_product_version() {
         amd,
         Some("11.0.9.603")
     ));
+}
+
+#[test]
+fn only_our_folders_and_shortcuts_may_be_removed_later() {
+    let c = case("removable", "miro", b"x", None);
+    let d = &c.dirs;
+    for good in [
+        d.apps.join("miro"),
+        d.programs.join("Miro.lnk"),
+        d.startup.join("Smooth.lnk"),
+    ] {
+        assert!(removable(d, &good), "{good:?}");
+    }
+    for bad in [
+        d.apps.clone(),
+        d.apps.join("miro").join("miro.exe"),
+        d.programs.join("Miro.exe"),
+        d.programs.clone(),
+        d.startup.join("sub").join("x.lnk"),
+        d.fonts.join("CascadiaMonoNF.ttf"),
+        d.apps.join(".."),
+        PathBuf::from("/etc/passwd"),
+    ] {
+        assert!(!removable(d, &bad), "{bad:?}");
+    }
 }

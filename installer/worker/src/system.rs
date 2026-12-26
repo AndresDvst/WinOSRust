@@ -8,7 +8,7 @@ use winosrust_core::args::{
     winget_source_update,
 };
 use winosrust_core::atomic::write_atomic;
-use winosrust_core::catalog::{Catalog, Source};
+use winosrust_core::catalog::{Catalog, Scope, Source};
 use winosrust_core::plan::{Step, StepAction};
 use winosrust_core::rules::TweakLevel;
 use winosrust_core::run::StepStatus;
@@ -523,6 +523,9 @@ impl<R: Runner> Executor for System<R> {
         };
         match source {
             Source::Winget { .. } | Source::Msstore { .. } => self.winget(&source, attempt),
+            Source::Github {
+                scope: Scope::User, ..
+            } => self.user_github(run, step, &app, &source, attempt),
             Source::Github { .. } | Source::Vendor { .. } => {
                 self.fetched(run, &step.id, &app, &source, attempt)
             }

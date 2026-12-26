@@ -579,7 +579,7 @@ fn cancel_wait_detaches_and_only_keeps_the_running_step() {
     wait_for("no user step started", || gate.entered());
     let run = host.runs()[0].clone();
     let before = user_events(&host, &run);
-    assert!(before.contains("post:hyperbox"), "{before}");
+    assert!(before.contains("install:norbanner"), "{before}");
     wizard.invoke_cancel_wait();
     assert_eq!(wizard.get_screen(), ui::SUMMARY);
     assert!(!wizard.get_can_cancel());
@@ -623,7 +623,7 @@ fn cancel_wait_detaches_and_only_keeps_the_running_step() {
     let added = after.strip_prefix(before.as_str()).expect("only appended");
     assert_eq!(added.lines().count(), 1, "{added}");
     assert!(
-        added.contains("\"step\":\"post:hyperbox\"") && added.contains("\"status\":\"ok\""),
+        added.contains("\"step\":\"install:norbanner\"") && added.contains("\"status\":\"ok\""),
         "{added}"
     );
 }

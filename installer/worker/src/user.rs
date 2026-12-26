@@ -1,12 +1,12 @@
 use std::path::{Path, PathBuf};
 
 use winosrust_core::args::powershell;
-use winosrust_core::catalog::{App, ScoopBucket, Source};
+use winosrust_core::catalog::{App, Hive, ScoopBucket, Source};
 use winosrust_core::plan::Step;
 use winosrust_core::run::StepStatus;
 use winosrust_core::state::UndoEntry;
 
-use crate::config::{NO_USER, UserDirs};
+use crate::config::{NO_SETTINGS, NO_USER, UserDirs};
 use crate::download::{fetch_pinned, text};
 use crate::exec::{Attempt, Outcome};
 use crate::files::user_run;
@@ -17,6 +17,9 @@ use crate::system::{INSTALL_TIMEOUT, System};
 const SCOOP_RUN: &str = include_str!("../scripts/scoop.ps1");
 const ELEVATED: &str = "Omitido: scoop no se instala desde una ventana de administrador. Abre WinOSRust sin «Ejecutar como administrador» y usa «Reintentar».";
 const NO_SCOOP: &str = "scoop no está instalado: su paso falló o se omitió.";
+const ELEVATED_USER: &str = "Omitido: este instalador es solo para tu usuario y no se ejecuta como administrador. Abre WinOSRust sin «Ejecutar como administrador» y usa «Reintentar».";
+const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+const NO_ENTRY: &str = "No se encontró su entrada de desinstalación en tu usuario: si quieres quitarla, hazlo desde Configuración › Aplicaciones.";
 
 fn skipped(text: &str) -> Outcome {
     Outcome {
@@ -38,13 +41,8 @@ impl<R: Runner> System<R> {
         self.user.clone().ok_or_else(|| Outcome::failed(NO_USER))
     }
 
-    fn user_download(
-        &mut self,
-        user: &UserDirs,
-        run: &str,
-        name: &str,
-    ) -> Result<PathBuf, Outcome> {
-        folder(&user_run(&user.home, run).join("downloads"))
+    fn user_download(&self, run: &str, name: &str) -> Result<PathBuf, Outcome> {
+        folder(&user_run(&self.work, run).join("downloads"))
             .map(|dir| dir.join(name))
             .map_err(|err| io_failed("No se pudo preparar la carpeta de descargas", &err))
     }
@@ -61,7 +59,7 @@ impl<R: Runner> System<R> {
         if shim(&root).is_file() {
             return Outcome::new(StepStatus::AlreadyDone);
         }
-        let file = match self.user_download(&user, run, "scoop-install.ps1") {
+        let file = match self.user_download(run, "scoop-install.ps1") {
             Ok(file) => file,
             Err(out) => return out,
         };
@@ -98,7 +96,7 @@ impl<R: Runner> System<R> {
     }
 
     fn scoop(&mut self, user: &UserDirs, run: &str, args: &[&str]) -> Result<(), Outcome> {
-        let work = user_run(&user.home, run);
+        let work = user_run(&self.work, run);
         let mut all = vec!["-Scoop".to_owned(), text(&shim(&scoop_root(user)))];
         all.extend(args.iter().map(|a| (*a).to_owned()));
         self.script(&work, "scoop.ps1", SCOOP_RUN, &all, INSTALL_TIMEOUT)
@@ -179,11 +177,10 @@ impl<R: Runner> System<R> {
         let Source::Script { url, sha256, args } = source else {
             return Outcome::failed("Esta app no se instala con un script.");
         };
-        let user = match self.user_dirs() {
-            Ok(user) => user,
-            Err(out) => return out,
-        };
-        let file = match self.user_download(&user, run, &format!("{}.ps1", app.id)) {
+        if let Err(out) = self.user_dirs() {
+            return out;
+        }
+        let file = match self.user_download(run, &format!("{}.ps1", app.id)) {
             Ok(file) => file,
             Err(out) => return out,
         };
@@ -195,5 +192,95 @@ impl<R: Runner> System<R> {
         }
         let cmd = powershell(&self.root, &text(&file), args);
         self.command(&cmd)
+    }
+
+    fn uninstall_entry(&self, app: &App) -> Result<Option<(String, String, bool)>, String> {
+        let settings = self.settings.as_ref().ok_or(NO_SETTINGS)?;
+        let failed =
+            |err: std::io::Error| format!("No se pudo leer el registro de tu usuario: {err}");
+        let keys = match &app.check {
+            Some(check) => vec![check.uninstall.clone()],
+            None => settings.subkeys(Hive::Hkcu, UNINSTALL).map_err(failed)?,
+        };
+        let name = app.name.to_lowercase();
+        for key in keys {
+            let at = format!(r"{UNINSTALL}\{key}");
+            let read = |value: &str| settings.read(Hive::Hkcu, &at, value).map_err(failed);
+            if app.check.is_none()
+                && !read("DisplayName")?.is_some_and(|d| d.to_lowercase().starts_with(&name))
+            {
+                continue;
+            }
+            match (read("QuietUninstallString")?, read("UninstallString")?) {
+                (Some(quiet), _) => return Ok(Some((key, quiet, true))),
+                (None, Some(plain)) => return Ok(Some((key, plain, false))),
+                _ => {}
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn user_github(
+        &mut self,
+        run: &str,
+        step: &Step,
+        app: &App,
+        source: &Source,
+        attempt: &Attempt,
+    ) -> Outcome {
+        let Source::Github {
+            url, sha256, args, ..
+        } = source
+        else {
+            return Outcome::failed("Esta app no se instala desde GitHub.");
+        };
+        let user = match self.user_dirs() {
+            Ok(user) => user,
+            Err(out) => return out,
+        };
+        if user.elevated {
+            return skipped(ELEVATED_USER);
+        }
+        let recorded = |(key, command, quiet): (String, String, bool)| UndoEntry::Uninstall {
+            run: run.to_owned(),
+            step: step.id.clone(),
+            key,
+            command,
+            quiet,
+        };
+        let earlier = match attempt.earlier() {
+            Ok(earlier) => earlier,
+            Err(err) => return io_failed("No se pudo leer el registro de intentos", &err),
+        };
+        match self.uninstall_entry(app) {
+            Err(text) => return Outcome::failed(&text),
+            Ok(Some(found)) if earlier => {
+                return Outcome {
+                    undo: vec![recorded(found)],
+                    ..Outcome::new(StepStatus::Ok)
+                };
+            }
+            Ok(Some(_)) => return Outcome::new(StepStatus::AlreadyDone),
+            Ok(None) => {}
+        }
+        let file = match self.user_download(run, &format!("{}.exe", app.id)) {
+            Ok(file) => file,
+            Err(out) => return out,
+        };
+        if let Err(out) = fetch_pinned(&mut self.runner, &self.root, source, url, sha256, &file) {
+            return out;
+        }
+        if let Err(err) = attempt.mark() {
+            return io_failed("No se pudo apuntar el intento de instalación", &err);
+        }
+        let mut out = self.installer(&file, args);
+        if matches!(out.status, StepStatus::Ok | StepStatus::RebootNeeded) {
+            match self.uninstall_entry(app) {
+                Ok(Some(found)) => out.undo.push(recorded(found)),
+                Ok(None) => out.tail.push(NO_ENTRY.to_owned()),
+                Err(text) => out.tail.push(text),
+            }
+        }
+        out
     }
 }

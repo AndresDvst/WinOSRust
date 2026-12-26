@@ -66,7 +66,7 @@ impl Runner for Fake {
 
 struct Case {
     sys: System<Fake>,
-    dirs: Dirs,
+    machine: PathBuf,
 }
 
 fn sha(bytes: &[u8]) -> String {
@@ -85,8 +85,8 @@ fn case(tag: &str) -> Case {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
     let _ = fs::remove_dir_all(&base);
+    let machine = base.join("machine");
     let dirs = Dirs {
-        machine: base.join("machine"),
         apps: base.join("apps"),
         programs: base.join("programs"),
         startup: base.join("startup"),
@@ -102,10 +102,10 @@ fn case(tag: &str) -> Case {
             body: LAUNCHER.to_vec(),
             ..Fake::default()
         },
-        dirs.machine.clone(),
+        machine.clone(),
     );
-    sys.dirs = Some(dirs.clone());
-    Case { sys, dirs }
+    sys.dirs = Some(dirs);
+    Case { sys, machine }
 }
 
 fn piece(id: &str) -> Step {
@@ -121,10 +121,7 @@ fn piece(id: &str) -> Step {
 impl Case {
     fn run(&mut self, id: &str) -> Outcome {
         let step = piece(id);
-        let attempt = Attempt::new(
-            self.dirs.machine.parent().unwrap().join("attempts"),
-            &step.id,
-        );
+        let attempt = Attempt::new(self.machine.parent().unwrap().join("attempts"), &step.id);
         self.sys.run("r1", &step, &attempt)
     }
 
@@ -178,7 +175,7 @@ fn a_piece_is_dry_run_then_installed_with_the_pinned_launcher() {
         }]
     );
     assert_eq!(
-        fs::read(c.dirs.machine.join("undo").join("plugin-launcher.exe")).expect("pinned copy"),
+        fs::read(c.machine.join("undo").join("plugin-launcher.exe")).expect("pinned copy"),
         LAUNCHER
     );
     assert_eq!(c.run("topbar").status, StepStatus::Ok);

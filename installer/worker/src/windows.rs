@@ -1064,7 +1064,6 @@ fn apply(selection: &Path, held: bool, resume: bool) -> Result<worker::Report, W
     exec.settings = Some(Box::new(WinSettings));
     exec.dirs = (|| {
         Ok::<_, io::Error>(Dirs {
-            machine: machine.clone(),
             apps: program_files()?.join("WinOSRust").join("apps"),
             programs: known_folder(&FOLDERID_CommonPrograms)?,
             startup: known_folder(&FOLDERID_CommonStartup)?,

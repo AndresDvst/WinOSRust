@@ -3,7 +3,9 @@ use std::fmt;
 
 use toml::Value;
 
-use super::{Action, App, Catalog, FileMode, Format, RegType, RoleMode, Screen, Source, Status};
+use super::{
+    Action, App, Catalog, FileMode, Format, RegType, RoleMode, Scope, Screen, Source, Status,
+};
 
 pub(crate) const VENDOR_HOSTS: &[&str] = &["us.download.nvidia.com", "drivers.amd.com"];
 const PLACEHOLDER: &str = "COMPROBAR";
@@ -56,6 +58,9 @@ pub enum CatalogError {
         id: String,
     },
     ZipWithoutExe {
+        id: String,
+    },
+    BadScope {
         id: String,
     },
     BadId {
@@ -174,6 +179,7 @@ impl fmt::Display for CatalogError {
                 write!(f, "{id}: min_version is not 2 to 4 dotted numbers")
             }
             CatalogError::ZipWithoutExe { id } => write!(f, "{id}: zip without exe"),
+            CatalogError::BadScope { id } => write!(f, "{id}: only exe installers run as the user"),
             CatalogError::BadId { kind, id } => write!(f, "bad {kind} id {id:?}"),
             CatalogError::BadExe { id } => write!(f, "{id}: exe is not a relative path"),
             CatalogError::BadPackageId { id } => write!(f, "{id}: bad package id"),
@@ -623,9 +629,13 @@ fn check_source(id: &str, source: &Source, errs: &mut Vec<CatalogError>) {
             sha256,
             format,
             exe,
+            scope,
             ..
         } => {
             check_download(id, url, sha256, errs);
+            if *scope == Scope::User && *format != Format::Exe {
+                errs.push(CatalogError::BadScope { id: id.to_owned() });
+            }
             match exe {
                 None if matches!(format, Format::Zip | Format::Font) => {
                     errs.push(CatalogError::ZipWithoutExe { id: id.to_owned() });
