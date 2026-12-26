@@ -164,38 +164,49 @@ fn publishing_waits_for_the_signature_check() {
     let sign = job(&jobs, "sign");
     let publish = job(&jobs, "publish");
     assert!(needs(&publish).contains(&"sign".to_owned()), "{publish}");
-    assert!(sign.contains("    runs-on: windows-latest\n"));
+    assert!(sign.starts_with(
+        "    needs: build\n    if: github.event_name == 'push'\n    environment: release\n    runs-on: windows-latest\n"
+    ));
+    assert!(sign.contains("      sha256: ${{ steps.hash.outputs.sha256 }}\n"));
 
     let require = position("sign", &sign, "throw 'SignPath is not configured");
     let signpath = position("sign", &sign, SIGNPATH);
     let check = position("sign", &sign, CHECK_STEP);
+    let hash = position("sign", &sign, "      - id: hash\n");
     let upload = position("sign", &sign, "name: winosrust-exe\n");
-    assert!(require < signpath && signpath < check && check < upload);
+    assert!(require < signpath && signpath < check && check < hash && hash < upload);
 
-    let before = &sign[..require];
-    let step = before.rfind("      - ").expect("require step");
-    assert!(before[step..].contains("if: github.event_name == 'push'\n"));
+    let step = sign[..require].rfind("      - ").expect("require step");
     for name in [
         "vars.SIGNPATH_ORGANIZATION_ID",
         "secrets.SIGNPATH_API_TOKEN != ''",
     ] {
-        assert!(before[step..].contains(name), "{name}");
+        assert!(sign[step..require].contains(name), "{name}");
     }
     let step = sign[..signpath].rfind("      - ").expect("signpath step");
-    assert!(
-        sign[step..signpath]
-            .contains("if: github.event_name == 'push' && vars.SIGNPATH_ORGANIZATION_ID != ''\n")
-    );
+    assert!(sign[step..signpath].contains("if: vars.SIGNPATH_ORGANIZATION_ID != ''\n"));
     let step = sign[..check].rfind("      - ").expect("check step");
-    assert!(sign[step..check].contains("if: github.event_name == 'push'\n"));
     assert!(sign[step..check].contains("SIGNER: ${{ vars.WINOSRUST_SIGNER }}"));
+    assert!(sign[hash..upload].contains(
+        "(Get-FileHash -Algorithm SHA256 -LiteralPath dist/winosrust.exe).Hash.ToLowerInvariant()"
+    ));
+    assert!(!sign.contains("name: unsigned"));
+    assert_eq!(release.matches("environment:").count(), 1);
 
-    let unsigned = position("sign", &sign, "name: unsigned\n");
-    let step = sign[..unsigned].rfind("      - ").expect("dry run step");
-    assert!(sign[step..unsigned].contains("if: github.event_name != 'push'\n"));
-
-    assert!(publish.contains("name: winosrust-exe\n"));
+    assert!(publish.contains("name: winosrust-exe\n          path: exe\n"));
+    assert!(publish.contains("name: source\n          path: src\n"));
     assert!(!publish.contains("name: unsigned"));
+    assert!(publish.contains("EXE_SHA256: ${{ needs.sign.outputs.sha256 }}\n"));
+    let verify = position(
+        "publish",
+        &publish,
+        "if [ \"$actual\" != \"$EXE_SHA256\" ]; then",
+    );
+    let sums = position("publish", &publish, "> SHA256SUMS\n");
+    assert!(verify < sums);
+    assert!(
+        publish[..verify].contains("actual=\"$(sha256sum exe/winosrust.exe | cut -d ' ' -f 1)\"")
+    );
 }
 
 #[test]
@@ -267,7 +278,12 @@ fn the_release_carries_the_gpl_source_of_its_tag() {
         "cargo vendor --locked --versioned-dirs vendor",
     );
     let tar = position("source", &source, "-czf \"dist/$name.tar.gz\"");
-    assert!(archive < vendor && vendor < tar);
+    let upload = position(
+        "source",
+        &source,
+        "name: source\n          path: dist/winosrust-*-src.tar.gz\n",
+    );
+    assert!(archive < vendor && vendor < tar && tar < upload);
     assert!(source.contains("name=\"winosrust-$VERSION-src\""));
     assert!(needs(&publish).contains(&"source".to_owned()));
     assert!(publish.contains("src=\"winosrust-$VERSION-src.tar.gz\""));
@@ -275,15 +291,37 @@ fn the_release_carries_the_gpl_source_of_its_tag() {
     assert!(publish.contains("GPL-3.0"));
 }
 
+fn subject_is_exact(subject: &str) -> bool {
+    subject.strip_prefix("CN=").is_some_and(|rest| {
+        let cn = rest.split(',').next().unwrap_or_default();
+        !cn.is_empty() && !cn.contains(['*', '?', '['])
+    })
+}
+
+fn readme_signer_examples() -> Vec<&'static str> {
+    [
+        ("`WINOSRUST_SIGNER` es el sujeto exacto", "por ejemplo `"),
+        ("`WINOSRUST_SIGNER` is the exact", "for example `"),
+    ]
+    .into_iter()
+    .map(|(step, lead)| {
+        let at = README.find(step).expect(step);
+        let start = README[at..].find(lead).expect(lead) + at + lead.len();
+        &README[start..start + README[start..].find('`').expect("closing tick")]
+    })
+    .collect()
+}
+
 #[test]
-fn check_signature_wants_a_valid_timestamped_signature_from_the_expected_signer() {
+fn check_signature_wants_a_valid_timestamped_signature_from_exactly_the_expected_signer() {
     assert!(CHECK.is_ascii() && !CHECK.contains('\t'));
     let order = [
         "$ErrorActionPreference = 'Stop'",
         "Set-StrictMode -Version Latest",
+        "if ($Subject -notmatch '^CN=[^*?\\[]+(,|$)') { throw",
         "$Signature = Get-AuthenticodeSignature -LiteralPath $Path",
         "if ($Signature.Status -ne 'Valid') { throw",
-        "if ($Signature.SignerCertificate.Subject -notlike $Subject) { throw",
+        "if ($Signature.SignerCertificate.Subject -cne $Subject) { throw",
         "if (-not $Signature.TimeStamperCertificate) { throw",
         "if ((Get-Item -LiteralPath $Path).VersionInfo.ProductName -ne 'WinOSRust') { throw",
     ];
@@ -295,8 +333,50 @@ fn check_signature_wants_a_valid_timestamped_signature_from_the_expected_signer(
     }
     assert!(CHECK.contains("[Parameter(Mandatory = $true)][string]$Subject"));
     let lower = CHECK.to_ascii_lowercase();
-    for banned in ["invoke-expression", "iex ", "http", "add-type"] {
+    for banned in [
+        "invoke-expression",
+        "iex ",
+        "http",
+        "add-type",
+        "-like",
+        "-notlike",
+    ] {
         assert!(!lower.contains(banned), "{banned}");
+    }
+}
+
+#[test]
+fn the_documented_signer_is_exact_and_matches_the_signer_run_ps1_accepts() {
+    assert!(subject_is_exact(
+        "CN=SignPath Foundation, O=SignPath Foundation"
+    ));
+    assert!(subject_is_exact("CN=SignPath Foundation"));
+    for loose in [
+        "CN=SignPath*",
+        "CN=",
+        "O=SignPath Foundation",
+        "CN=Sign?ath, O=x",
+        "CN=[a], O=x",
+    ] {
+        assert!(!subject_is_exact(loose), "{loose}");
+    }
+    let signer = RUN
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("$Signer = '"))
+        .and_then(|l| l.strip_suffix('\''))
+        .expect("run.ps1 $Signer");
+    let prefix = signer
+        .strip_suffix('*')
+        .expect("run.ps1 $Signer ends with *");
+    assert!(!prefix.contains(['*', '?', '[']));
+    let examples = readme_signer_examples();
+    assert_eq!(examples[0], examples[1]);
+    for example in examples {
+        assert!(subject_is_exact(example), "{example}");
+        assert!(
+            example.starts_with(prefix),
+            "{example} does not match {signer}"
+        );
     }
 }
 
@@ -314,6 +394,15 @@ fn the_readme_explains_the_signpath_setup_in_both_languages() {
             "README needs {needle} in Spanish and English"
         );
     }
+    for needle in [
+        "el entorno `release`",
+        "the `release` environment",
+        "revisor obligatorio",
+        "required reviewer",
+    ] {
+        assert!(README.contains(needle), "README must say {needle:?}");
+    }
     assert!(!README.contains("release.yml` (M11) lo ejecutará"));
     assert!(!README.contains("release.yml` (M11) will run it"));
+    assert!(!README.contains("se compara con `-like`") && !README.contains("matched with `-like`"));
 }

@@ -197,9 +197,10 @@ fn the_startup_entry_is_exactly_the_installed_exe_with_startup() {
         )
     );
     assert!(build.contains("$Program = Join-Path $Mount 'Program Files\\WinOSRust'"));
-    assert!(build.contains(
-        "Copy-Item -LiteralPath $ExeFull -Destination (Join-Path $Program 'winosrust.exe')"
-    ));
+    assert!(
+        build.contains("[IO.File]::WriteAllBytes((Join-Path $Program 'winosrust.exe'), $ExeBytes)")
+    );
+    assert!(!build.contains("Copy-Item -LiteralPath $ExeFull"));
 }
 
 #[test]
@@ -294,68 +295,142 @@ fn build_iso_calls_every_tool_by_its_full_path() {
     assert!(missing < position(&build, "Mount-DiskImage"));
 }
 
-#[test]
-fn build_iso_checks_the_hash_before_mounting_and_cleans_up_in_finally() {
-    let build = lf(BUILD);
-    let format = position(
-        &build,
-        "if ($IsoSha256 -notmatch '^[0-9A-Fa-f]{64}$') { throw",
-    );
-    let admin = position(
-        &build,
-        "[Security.Principal.WindowsBuiltInRole]::Administrator",
-    );
-    let work = position(&build, "$null = New-Item -ItemType Directory -Path $Work");
-    let reparse = position(
-        &build,
-        "if ((Get-Item -LiteralPath $Work -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw",
-    );
-    let created = position(&build, "$Created = $true");
-    let stream = position(
-        &build,
-        "$Stream = [IO.File]::Open($IsoFull, 'Open', 'Read', 'Read')",
-    );
-    let compare = position(&build, "if ($Actual -ne $IsoSha256) { throw");
-    let mount = position(
-        &build,
-        "$Disk = Mount-DiskImage -ImagePath $IsoFull -Access ReadOnly",
-    );
-    let wim = position(
-        &build,
-        "Mount-WindowsImage -ImagePath $Wim -Index $Number -Path $Mount",
-    );
-    let save = position(&build, "Dismount-WindowsImage -Path $Mount -Save");
-    let finally = position(&build, "} finally {");
-    assert!(format < admin && admin < work && work < reparse && reparse < created);
-    assert!(created < stream && stream < compare && compare < mount);
-    assert!(mount < wim && wim < save && save < finally);
-    let cleanup = &build[finally..];
+fn in_order(name: &str, body: &str, needles: &[&str]) {
     let mut last = 0;
-    for needle in [
-        "if ($Loaded) {",
-        "& $Reg unload \"HKLM\\$Hive\"",
-        "if ($Mounted) {",
-        "Dismount-WindowsImage -Path $Mount -Discard",
-        "$Mounted = $false",
-        "if ($Disk) {",
-        "Dismount-DiskImage -ImagePath $IsoFull",
-        "if ($Stream) { $Stream.Dispose() }",
-        "if ($Created -and -not $Mounted) {",
-        "[IO.Directory]::Delete($Work, $true)",
-    ] {
-        let at = position(cleanup, needle);
-        assert!(last <= at, "cleanup order: {needle}");
-        last = at;
+    for needle in needles {
+        let at = body[last..]
+            .find(needle)
+            .unwrap_or_else(|| panic!("{name}: {needle:?} missing or out of order"))
+            + last;
+        last = at + needle.len();
     }
-    assert_eq!(build.matches("} finally {").count(), 1);
-    assert!(!build.contains("Remove-Item -LiteralPath $Work"));
-    assert!(build.contains("if (Test-Path -LiteralPath $OutputFull) { throw"));
-    assert!(
-        build.contains("(Get-Item -LiteralPath $ExeFull).VersionInfo.ProductName -ne 'WinOSRust'")
+}
+
+#[test]
+fn build_iso_pins_the_iso_and_the_exe_before_mounting_anything() {
+    let build = lf(BUILD);
+    in_order(
+        "pins",
+        &build,
+        &[
+            "[Parameter(Mandatory = $true)][string]$ExeSha256",
+            "if ($IsoSha256 -notmatch '^[0-9A-Fa-f]{64}$') { throw",
+            "if ($ExeSha256 -notmatch '^[0-9A-Fa-f]{64}$') { throw",
+            "[Security.Principal.WindowsBuiltInRole]::Administrator",
+            "try {",
+            "$ExeStream = [IO.File]::Open($ExeFull, 'Open', 'Read', 'Read')",
+            "(Get-Item -LiteralPath $ExeFull).VersionInfo.ProductName -ne 'WinOSRust'",
+            "$ExeStream.CopyTo($Buffer)",
+            "$ExeBytes = $Buffer.ToArray()",
+            "$ExeActual = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($ExeBytes)) -replace '-'",
+            "if ($ExeActual -ne $ExeSha256) { throw",
+            "$Stream = [IO.File]::Open($IsoFull, 'Open', 'Read', 'Read')",
+            "if ($Actual -ne $IsoSha256) { throw",
+            "$Disk = Mount-DiskImage -ImagePath $IsoFull -Access ReadOnly",
+            "} finally {",
+            "if ($ExeStream) { $ExeStream.Dispose() }",
+        ],
     );
+    assert!(build.contains("if (Test-Path -LiteralPath $OutputFull) { throw"));
     assert!(build.contains(
         "Copy-Item -LiteralPath $Answer -Destination (Join-Path $Media 'autounattend.xml')"
     ));
+}
+
+#[test]
+fn the_work_folder_is_protected_guarded_and_on_a_fixed_ntfs_drive() {
+    let build = lf(BUILD);
+    in_order(
+        "work folder",
+        &build,
+        &[
+            "if ($Parent -notmatch '^[A-Za-z]:\\\\') { throw",
+            "$Drive = [IO.DriveInfo]::new($Parent.Substring(0, 1))",
+            "if ($Drive.DriveType -ne 'Fixed' -or $Drive.DriveFormat -ne 'NTFS') { throw",
+            "$Acl = New-Object System.Security.AccessControl.DirectorySecurity",
+            "$Acl.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')",
+            "try {",
+            "if (Test-Path -LiteralPath $Work) { throw",
+            "$null = [IO.Directory]::CreateDirectory($Work, $Acl)",
+            "$Guard = [IO.File]::Open((Join-Path $Work '.lock'), 'CreateNew', 'ReadWrite', 'None')",
+            "if ((Get-Item -LiteralPath $Work -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw",
+            "$Created = $true",
+            "foreach ($Folder in $Media, $Mount, $Scratch) {",
+            "$null = [IO.Directory]::CreateDirectory($Folder)",
+            "if ((Get-Item -LiteralPath $Folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw",
+            "$Stream = [IO.File]::Open($IsoFull, 'Open', 'Read', 'Read')",
+        ],
+    );
+    assert!(!build.contains("New-Item -ItemType Directory -Path $Work"));
+    assert!(!build.contains("New-Item -ItemType Directory -Path $Media"));
+    assert!(!build.contains("Remove-Item -LiteralPath $Work"));
+    assert!(build.contains("$Scratch = Join-Path $Work 'scratch'"));
+    assert!(build.contains("\"-bootdata:2#p0,e,b$Bios#pEF,e,b$Uefi\" $Media $OutputFull\n"));
+}
+
+#[test]
+fn every_dism_cmdlet_uses_the_protected_scratch_folder() {
+    let build = lf(BUILD);
+    let lines: Vec<&str> = build
+        .lines()
+        .filter(|l| {
+            [
+                "Get-WindowsImage",
+                "Mount-WindowsImage",
+                "Dismount-WindowsImage",
+            ]
+            .iter()
+            .any(|c| l.contains(c))
+        })
+        .collect();
+    assert!(lines.len() >= 5, "{lines:?}");
+    for line in lines {
+        assert!(line.contains("-ScratchDirectory $Scratch"), "{line}");
+    }
+}
+
+#[test]
+fn build_iso_marks_the_image_mounted_only_after_it_mounts_and_cleans_up_in_finally() {
+    let build = lf(BUILD);
+    let mount = position(
+        &build,
+        "Mount-WindowsImage -ImagePath $Wim -Index $Number -Path $Mount -ScratchDirectory $Scratch | Out-Null\n        $Mounted = $true\n",
+    );
+    assert_eq!(build[..mount].matches("$Mounted = $true").count(), 0);
+    in_order(
+        "build",
+        &build,
+        &[
+            "Mount-DiskImage",
+            "Mount-WindowsImage",
+            "Dismount-WindowsImage -Path $Mount -Save",
+            "} finally {",
+        ],
+    );
+    let finally = position(&build, "} finally {");
+    in_order(
+        "cleanup",
+        &build[finally..],
+        &[
+            "if ($Loaded) {",
+            "& $Reg unload \"HKLM\\$Hive\"",
+            "if (-not $Mounted -and $Created) {",
+            "Get-WindowsImage -Mounted -ScratchDirectory $Scratch",
+            "$_.Path.TrimEnd('\\') -eq $Mount",
+            "catch { $Mounted = $true }",
+            "if ($Mounted) {",
+            "Dismount-WindowsImage -Path $Mount -Discard",
+            "$Mounted = $false",
+            "if ($Disk) {",
+            "Dismount-DiskImage -ImagePath $IsoFull",
+            "if ($Stream) { $Stream.Dispose() }",
+            "if ($ExeStream) { $ExeStream.Dispose() }",
+            "if ($Guard) { $Guard.Dispose() }",
+            "if ($Created -and -not $Mounted) {",
+            "[IO.Directory]::Delete($Work, $true)",
+        ],
+    );
+    assert_eq!(build.matches("} finally {").count(), 1);
 }
 
 #[test]
@@ -369,5 +444,12 @@ fn the_readme_has_the_personal_iso_section_and_says_it_is_untested() {
         assert!(README.contains(needle), "README must say {needle:?}");
     }
     assert!(README.matches("scripts/build-iso.ps1").count() >= 2);
+    assert!(
+        README
+            .matches("powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\build-iso.ps1")
+            .count()
+            >= 2
+    );
+    assert!(README.matches("-ExeSha256 <SHA-256").count() >= 2);
     assert!(README.matches("WinOSRustStartup").count() >= 2);
 }
