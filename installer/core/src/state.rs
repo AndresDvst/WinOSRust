@@ -256,6 +256,8 @@ pub struct UndoRecord {
     schema: u32,
     #[serde(default)]
     entries: Vec<Recorded>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    undone: Vec<Recorded>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -278,6 +280,7 @@ impl UndoRecord {
         UndoRecord {
             schema: SCHEMA,
             entries: Vec::new(),
+            undone: Vec::new(),
         }
     }
 
@@ -291,6 +294,19 @@ impl UndoRecord {
 
     pub fn recorded(&self) -> &[Recorded] {
         &self.entries
+    }
+
+    pub fn undone(&self) -> &[Recorded] {
+        &self.undone
+    }
+
+    pub fn park(&mut self, pieces: Vec<Recorded>, mut keep: impl FnMut(&Recorded) -> bool) {
+        self.undone.retain(&mut keep);
+        for piece in pieces {
+            if !self.undone.contains(&piece) {
+                self.undone.push(piece);
+            }
+        }
     }
 
     pub fn retain(&mut self, keep: impl FnMut(&Recorded) -> bool) {

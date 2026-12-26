@@ -11,11 +11,11 @@ use winosrust_core::catalog::{Hive, RegType};
 use winosrust_core::config::expand;
 use winosrust_core::fetch::{Sha256, hex};
 use winosrust_core::plan::Process;
-use winosrust_core::state::{ENV_KEY, Recorded, State, UndoEntry, UndoRecord};
+use winosrust_core::state::{ENV_KEY, Pending, Recorded, State, UndoEntry, UndoRecord};
 use winosrust_core::tweaks::{Pass, TWEAKS_SCRIPT, WINUTIL_FUNCTIONS};
 use winosrust_core::undo::{
-    ASSOC_POLICY_KEY, ASSOC_POLICY_VALUE, UndoPlan, UndoResult, accepted, forget, undo_plan, valid,
-    why,
+    ASSOC_POLICY_KEY, ASSOC_POLICY_VALUE, UndoPlan, UndoResult, accepted, forget, product_code,
+    undo_plan, valid, why,
 };
 
 use crate::WorkerError;
@@ -25,7 +25,7 @@ use crate::files::{
     FILE_CAP, ensure_dir, lock_path, plain, read_capped, read_optional, record_path, reparse,
     state_path,
 };
-use crate::installers::{Dirs, NO_DIRS, removable};
+use crate::installers::{Dirs, FONTS_KEY, NO_DIRS, removable};
 use crate::lock::Lock;
 use crate::process::Runner;
 use crate::system::{
@@ -36,6 +36,7 @@ use crate::user::{SCOOP_RUN, UNINSTALL, scoop_root, shim};
 
 pub const LAUNCHER: &str = "plugin-launcher.exe";
 pub const ASSOC_RESTORE: &str = "assoc-restore.xml";
+pub const LEFT: &str = "no se ha cambiado nada";
 pub const UNDO_RESULT: &str = "undo-result.json";
 pub const USER_RESULT: &str = "result.json";
 const RESULT_CAP: u64 = 4 << 20;
@@ -78,6 +79,26 @@ fn sha256(bytes: &[u8]) -> String {
 
 fn same_font(path: &Path, sha: Option<&str>) -> bool {
     sha.is_some_and(|sha| sha256_file(path).is_ok_and(|now| now == sha))
+}
+
+fn msiexec_line(root: &SystemRoot, line: &str, quiet: bool) -> Option<Cmd> {
+    let mut parts = line.split_whitespace();
+    let (Some(program), Some(arg), None) = (parts.next(), parts.next(), parts.next()) else {
+        return None;
+    };
+    let switch = arg.get(..2)?;
+    let code = arg.get(2..)?;
+    if !program.eq_ignore_ascii_case("msiexec.exe")
+        || !(switch.eq_ignore_ascii_case("/x") || switch.eq_ignore_ascii_case("/i"))
+        || !product_code(code)
+    {
+        return None;
+    }
+    let mut cmd = msiexec_uninstall(root, code);
+    if !quiet {
+        cmd.args = vec![format!("/x{code}")];
+    }
+    Some(cmd)
 }
 
 fn command_line(line: &str) -> Option<Cmd> {
@@ -213,7 +234,7 @@ impl<R: Runner, S: Settings> Undoer<R, S> {
         self.command(&plugin_rollback(&program))
     }
 
-    fn registry(&mut self, entry: &UndoEntry) -> Done {
+    fn registry(&mut self, entry: &UndoEntry, kept_fonts: &[String]) -> Done {
         let UndoEntry::Registry {
             hive,
             key,
@@ -226,6 +247,16 @@ impl<R: Runner, S: Settings> Undoer<R, S> {
         else {
             return Err("No es un valor del registro.".to_owned());
         };
+        if *hive == Hive::Hklm
+            && key.eq_ignore_ascii_case(FONTS_KEY)
+            && after
+                .as_deref()
+                .is_some_and(|file| kept_fonts.iter().any(|k| k.eq_ignore_ascii_case(file)))
+        {
+            return Ok(vec![format!(
+                "{key}\\{name} se queda porque su fuente no es la que instaló WinOSRust; {LEFT}."
+            )]);
+        }
         let current = self
             .settings
             .read(*hive, key, name)
@@ -297,6 +328,7 @@ impl<R: Runner, S: Settings> Undoer<R, S> {
         before: Option<&str>,
         hash: Option<&str>,
         written: Option<&str>,
+        earlier: &[Option<String>],
     ) -> Done {
         let full = self.resolve(path)?;
         let home = self.user_dirs()?.roots.local_appdata.join("WinOSRust");
@@ -305,25 +337,28 @@ impl<R: Runner, S: Settings> Undoer<R, S> {
             saved.extend(name.split('\\'));
             saved
         });
-        let left = |why: String| match &copy {
-            Some(copy) => format!("{why} La copia de antes está en {}.", copy.display()),
-            None => why,
+        let left = |why: String| {
+            Ok(vec![match &copy {
+                Some(copy) => format!("{why} La copia de antes está en {}.", copy.display()),
+                None => why,
+            }])
         };
         let current = read_optional(&full, FILE_CAP)
-            .map_err(|err| io_text(&format!("No se pudo leer {path} sin seguir enlaces"), &err))?;
+            .map_err(|err| io_text(&format!("No se pudo leer {path} sin seguir enlaces"), &err))?
+            .map(|bytes| sha256(&bytes));
+        if hash.map(str::to_owned) == current || earlier.contains(&current) {
+            return Ok(vec![match current {
+                None => format!("{path} ya no estaba."),
+                Some(_) => format!("{path} ya estaba como antes."),
+            }]);
+        }
         let Some(written) = written else {
-            return Err(left(format!(
-                "WinOSRust no guardó qué escribió en {path}; por si cambió después de instalar, se deja como está."
-            )));
+            return left(format!(
+                "WinOSRust no guardó qué escribió en {path}; por si cambió después de instalar, {LEFT}."
+            ));
         };
-        match &current {
-            None if copy.is_none() => return Ok(vec![format!("{path} ya no estaba.")]),
-            Some(bytes) if sha256(bytes) == written => {}
-            _ => {
-                return Err(left(format!(
-                    "{path} cambió después de instalar, así que se deja como está."
-                )));
-            }
+        if current.as_deref() != Some(written) {
+            return left(format!("{path} cambió después de instalar; {LEFT}."));
         }
         let (Some(saved), Some(hash)) = (copy, hash) else {
             return match fs::remove_file(&full) {
@@ -416,8 +451,8 @@ impl<R: Runner, S: Settings> Undoer<R, S> {
                     continue;
                 }
                 Ok(_) if path.parent() == Some(dirs.fonts.as_path()) && !same_font(&path, font) => {
-                    failed.push(format!(
-                        "{shown} ya no es la fuente que instaló WinOSRust: no se toca."
+                    lines.push(format!(
+                        "{shown} ya no es la fuente que instaló WinOSRust; {LEFT}."
                     ));
                     continue;
                 }
@@ -472,10 +507,16 @@ impl<R: Runner, S: Settings> Undoer<R, S> {
         let listed = || {
             self.settings
                 .subkeys(Hive::Hkcu, UNINSTALL)
-                .is_ok_and(|keys| keys.iter().any(|k| k.eq_ignore_ascii_case(key)))
+                .map(|keys| keys.iter().any(|k| k.eq_ignore_ascii_case(key)))
+                .map_err(|err| {
+                    io_text(
+                        "No se pudo leer la lista de desinstalación de tu usuario",
+                        &err,
+                    )
+                })
         };
         match now {
-            None if !listed() => Ok(vec![
+            None if !listed()? => Ok(vec![
                 "Su entrada de desinstalación ya no está en tu usuario: ya no estaba.".to_owned(),
             ]),
             None => Err(
@@ -486,6 +527,9 @@ impl<R: Runner, S: Settings> Undoer<R, S> {
                 "Su comando de desinstalación cambió desde que WinOSRust la instaló, así que no se ejecuta. Si quieres quitarla, hazlo desde Configuración › Aplicaciones."
                     .to_owned(),
             ),
+            Some(_) if let Some(cmd) = msiexec_line(&self.root, command, quiet) => {
+                self.command_ok(&cmd, &[0, 1605, 1641, 3010])
+            }
             Some(_) => {
                 let cmd = command_line(command).ok_or(
                     "No se entiende su comando de desinstalación, así que no se ejecuta. Quítala desde Configuración › Aplicaciones.",
@@ -496,12 +540,61 @@ impl<R: Runner, S: Settings> Undoer<R, S> {
     }
 }
 
+fn earlier(path: &str, older: &[Recorded]) -> Vec<Option<String>> {
+    older
+        .iter()
+        .filter_map(|r| match &r.entry {
+            UndoEntry::File {
+                path: p,
+                sha256,
+                written,
+                ..
+            } if p.eq_ignore_ascii_case(path) => {
+                Some([Some(sha256.clone()), written.clone().map(Some)])
+            }
+            _ => None,
+        })
+        .flatten()
+        .flatten()
+        .collect()
+}
+
+impl<R: Runner, S: Settings> Undoer<R, S> {
+    fn kept_fonts(&self, entries: &[Recorded]) -> Vec<String> {
+        let Some(dirs) = &self.dirs else {
+            return Vec::new();
+        };
+        entries
+            .iter()
+            .filter_map(|r| match &r.entry {
+                UndoEntry::App { paths, sha256, .. } => Some((paths, sha256)),
+                _ => None,
+            })
+            .flat_map(|(paths, sha)| {
+                paths.iter().filter_map(move |shown| {
+                    let path = PathBuf::from(shown);
+                    let kept = path.parent() == Some(dirs.fonts.as_path())
+                        && fs::symlink_metadata(&path).is_ok_and(|m| !reparse(&m))
+                        && !same_font(&path, sha.as_deref());
+                    if kept {
+                        path.file_name()?.to_str().map(str::to_owned)
+                    } else {
+                        None
+                    }
+                })
+            })
+            .collect()
+    }
+}
+
 impl<R: Runner, S: Settings> Revert for Undoer<R, S> {
     fn revert(&mut self, entries: &[Recorded]) -> Vec<UndoResult> {
         let mut rollback: Option<Done> = None;
+        let kept_fonts = self.kept_fonts(entries);
         entries
             .iter()
-            .map(|recorded| {
+            .enumerate()
+            .map(|(at, recorded)| {
                 let entry = &recorded.entry;
                 let done = if recorded.from != self.pass || !valid(recorded.from, entry) {
                     Err(INVALID.to_owned())
@@ -513,7 +606,7 @@ impl<R: Runner, S: Settings> Revert for Undoer<R, S> {
                         UndoEntry::Winrust { .. } => {
                             rollback.get_or_insert_with(|| self.winrust()).clone()
                         }
-                        UndoEntry::Registry { .. } => self.registry(entry),
+                        UndoEntry::Registry { .. } => self.registry(entry, &kept_fonts),
                         UndoEntry::File {
                             path,
                             before,
@@ -525,6 +618,7 @@ impl<R: Runner, S: Settings> Revert for Undoer<R, S> {
                             before.as_deref(),
                             sha256.as_deref(),
                             written.as_deref(),
+                            &earlier(path, &entries[at + 1..]),
                         ),
                         UndoEntry::Assoc { before, .. } => self.assoc(before),
                         UndoEntry::App {
@@ -617,14 +711,32 @@ pub fn undo_machine(
     revert: &mut dyn Revert,
     me: Option<&str>,
 ) -> Result<Vec<UndoResult>, WorkerError> {
+    undo_machine_with(machine, user_root, revert, me, &mut || {})
+}
+
+pub fn undo_machine_with(
+    machine: &Path,
+    user_root: &Path,
+    revert: &mut dyn Revert,
+    me: Option<&str>,
+    locked: &mut dyn FnMut(),
+) -> Result<Vec<UndoResult>, WorkerError> {
     let _lock = Lock::acquire(&lock_path(machine))?;
+    locked();
     let mut record = read_record(machine)?;
     let mut state = match read_optional(&state_path(machine), FILE_CAP)? {
         Some(bytes) => Some(State::from_bytes(&bytes)?),
         None => None,
     };
     if let Some(state) = state.as_mut() {
-        state.pending = None;
+        state.pending = state.pending.take().and_then(|p| {
+            p.temp_exe.map(|exe| Pending {
+                run: p.run,
+                reboot: false,
+                boot: p.boot,
+                temp_exe: Some(exe),
+            })
+        });
     }
     let plan = undo_plan(&record, me);
     let results = revert.revert(&plan.worker);

@@ -21,7 +21,8 @@ use winosrust_worker::installers::Dirs;
 use winosrust_worker::lock::Lock;
 use winosrust_worker::process::{CmdResult, Runner};
 use winosrust_worker::undo::{
-    LAUNCHER, Revert, UNDO_RESULT, USER_RESULT, Undoer, planned, undo_machine, undo_user,
+    LAUNCHER, Revert, UNDO_RESULT, USER_RESULT, Undoer, planned, undo_machine, undo_machine_with,
+    undo_user,
 };
 
 const WINUTIL: &str = "26.12.13";
@@ -86,6 +87,7 @@ struct Hives {
     values: BTreeMap<Key, String>,
     writes: Vec<(Key, Option<String>)>,
     env: usize,
+    listing_fails: bool,
 }
 
 fn key(hive: Hive, key: &str, name: &str) -> Key {
@@ -116,6 +118,9 @@ impl Settings for Hives {
     }
 
     fn subkeys(&self, _: Hive, _: &str) -> io::Result<Vec<String>> {
+        if self.listing_fails {
+            return Err(io::Error::other("access denied"));
+        }
         Ok(Vec::new())
     }
 
@@ -693,7 +698,7 @@ fn a_forged_empty_before_from_another_account_never_deletes_the_file() {
     .expect("claim");
     let mut w = undoer(&m, Process::Worker, Shell::default(), Hives::default());
     undo_machine(&m.machine, &m.user, &mut w, Some(ME)).expect("worker");
-    assert_eq!(record(&m), [piece(), forged]);
+    assert_eq!(record(&m), [forged]);
 }
 
 #[test]
@@ -1072,17 +1077,14 @@ fn a_file_changed_after_the_install_is_left_alone() {
     );
     let mut u = undoer(&m, Process::User, Shell::default(), Hives::default());
     let results = undo_user(&m.machine, &m.user, &mut u, ME).expect("user");
-    assert_eq!(
-        results.iter().map(|r| r.ok).collect::<Vec<_>>(),
-        [true, false, false, false],
-        "{results:?}"
-    );
+    assert!(results.iter().all(|r| r.ok), "{results:?}");
     assert!(!gone.exists());
     for f in [&saved, &made, &old] {
         assert_eq!(fs::read_to_string(f).expect("kept"), "edited by hand");
     }
     for r in &results[1..] {
         assert!(said(r, "cambió después"), "{:?}", r.tail);
+        assert!(said(r, "no se ha cambiado nada"), "{:?}", r.tail);
     }
     assert!(
         said(&results[3], &copy.to_string_lossy()),
@@ -1154,19 +1156,39 @@ fn a_font_changed_since_is_left_alone() {
         &m,
         &[
             (Process::Worker, font(&ours, b"ttf")),
+            (Process::Worker, font_value("Ours (TrueType)", "Ours.ttf")),
             (Process::Worker, font(&theirs, b"ttf")),
+            (
+                Process::Worker,
+                font_value("Theirs (TrueType)", "Theirs.ttf"),
+            ),
             (Process::Worker, app(&[&old], None)),
         ],
     );
-    let mut w = undoer(&m, Process::Worker, Shell::default(), Hives::default());
+    let mut hives = Hives::default();
+    for (name, file) in [
+        ("Ours (TrueType)", "Ours.ttf"),
+        ("Theirs (TrueType)", "Theirs.ttf"),
+    ] {
+        hives
+            .values
+            .insert(key(Hive::Hklm, FONTS, name), file.into());
+    }
+    let mut w = undoer(&m, Process::Worker, Shell::default(), hives);
     let results = undo_machine(&m.machine, &m.user, &mut w, Some(ME)).expect("worker");
-    assert_eq!(
-        results.iter().map(|r| r.ok).collect::<Vec<_>>(),
-        [false, false, true],
-        "{results:?}"
-    );
+    assert!(results.iter().all(|r| r.ok), "{results:?}");
     assert!(!ours.exists());
     assert!(theirs.exists() && old.exists());
+    assert_eq!(
+        w.settings.writes,
+        [(key(Hive::Hklm, FONTS, "Ours (TrueType)"), None)]
+    );
+    assert!(
+        said(&results[1], "no se ha cambiado nada"),
+        "{:?}",
+        results[1].tail
+    );
+    assert!(!m.machine.join("undo").exists());
 }
 
 #[test]
@@ -1177,20 +1199,27 @@ fn undoing_drops_a_pending_resume() {
         &[(Process::Worker, tweaks("tweaks", &["WPFTweaksTele"]))],
     );
     let mut s = state(&m);
-    s.pending = Some(winosrust_core::state::Pending {
-        run: "r1".into(),
-        boot: "b1".into(),
-        reboot: true,
-        temp_exe: None,
-    });
-    fs::write(state_path(&m.machine), s.to_bytes().expect("state")).expect("state");
-    let shell = Shell {
-        fail: vec!["WPFTweaksTele".into()],
-        ..Shell::default()
-    };
-    let mut w = undoer(&m, Process::Worker, shell, Hives::default());
-    undo_machine(&m.machine, &m.user, &mut w, Some(ME)).expect("worker");
-    assert_eq!(state(&m).pending, None);
+    for temp_exe in [
+        None,
+        Some(r"C:\Windows\Temp\WinOSRust-setup.exe".to_owned()),
+    ] {
+        s.pending = Some(winosrust_core::state::Pending {
+            run: "r1".into(),
+            boot: "b1".into(),
+            reboot: true,
+            temp_exe: temp_exe.clone(),
+        });
+        fs::write(state_path(&m.machine), s.to_bytes().expect("state")).expect("state");
+        let shell = Shell {
+            fail: vec!["WPFTweaksTele".into()],
+            ..Shell::default()
+        };
+        let mut w = undoer(&m, Process::Worker, shell, Hives::default());
+        undo_machine(&m.machine, &m.user, &mut w, Some(ME)).expect("worker");
+        let left = state(&m).pending;
+        assert!(left.as_ref().is_none_or(|p| !p.reboot), "{left:?}");
+        assert_eq!(left.and_then(|p| p.temp_exe), temp_exe);
+    }
 }
 
 #[test]
@@ -1203,4 +1232,205 @@ fn an_old_user_result_never_survives_a_new_user_pass() {
     let mut u = undoer(&m, Process::User, Shell::default(), Hives::default());
     assert!(undo_user(&m.machine, &m.user, &mut u, ME).is_err());
     assert!(!stale.exists());
+}
+
+fn font_value(name: &str, file: &str) -> UndoEntry {
+    UndoEntry::Registry {
+        run: "r1".into(),
+        step: "install:argus".into(),
+        hive: Hive::Hklm,
+        key: FONTS.into(),
+        name: name.into(),
+        value_type: RegType::Sz,
+        before: None,
+        after: Some(file.into()),
+        owner: "argus".into(),
+        target: None,
+    }
+}
+
+#[test]
+fn a_second_user_pass_finds_its_files_already_restored() {
+    let m = machine("two-passes");
+    let dir = m.appdata.join("WinRust");
+    fs::create_dir_all(&dir).expect("dir");
+    let stacked = dir.join("stacked.ini");
+    let single = dir.join("single.ini");
+    let made = dir.join("made.ini");
+    let gone_first = dir.join("gone-first.ini");
+    fs::write(&stacked, "two").expect("stacked");
+    fs::write(&single, "new").expect("single");
+    fs::write(&made, "ours").expect("made");
+    fs::write(&gone_first, "second").expect("gone first");
+    for bytes in [b"orig".as_slice(), b"one", b"old", b"first"] {
+        backup(&m, bytes);
+    }
+    save(
+        &m,
+        &[
+            (Process::Worker, piece()),
+            (
+                Process::User,
+                file(r"%APPDATA%\WinRust\stacked.ini", Some(b"orig"), b"one"),
+            ),
+            (
+                Process::User,
+                file(r"%APPDATA%\WinRust\stacked.ini", Some(b"one"), b"two"),
+            ),
+            (
+                Process::User,
+                file(r"%APPDATA%\WinRust\single.ini", Some(b"old"), b"new"),
+            ),
+            (
+                Process::User,
+                file(r"%APPDATA%\WinRust\made.ini", None, b"ours"),
+            ),
+            (
+                Process::User,
+                file(r"%APPDATA%\WinRust\gone-first.ini", None, b"first"),
+            ),
+            (
+                Process::User,
+                file(
+                    r"%APPDATA%\WinRust\gone-first.ini",
+                    Some(b"first"),
+                    b"second",
+                ),
+            ),
+        ],
+    );
+    for pass in 1..=2 {
+        let mut u = undoer(&m, Process::User, Shell::default(), Hives::default());
+        let results = undo_user(&m.machine, &m.user, &mut u, ME).expect("user");
+        assert_eq!(results.len(), 6);
+        assert!(results.iter().all(|r| r.ok), "pass {pass}: {results:?}");
+        assert!(
+            results.iter().all(|r| !said(r, "cambió después")),
+            "pass {pass}: {results:?}"
+        );
+        assert_eq!(fs::read_to_string(&stacked).expect("stacked"), "orig");
+        assert_eq!(fs::read_to_string(&single).expect("single"), "old");
+        assert!(!made.exists() && !gone_first.exists());
+        if pass == 2 {
+            assert!(
+                results
+                    .iter()
+                    .filter(|r| r.entry.entry.step().starts_with("post:"))
+                    .all(|r| said(r, "ya estaba como antes") || said(r, "ya no estaba")),
+                "{results:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_uninstall_entry_is_not_taken_as_gone_when_hkcu_cannot_be_listed() {
+    let m = machine("uninstall-listing");
+    let command = r#""C:\Users\a\unins000.exe" /S"#;
+    save(&m, &[(Process::User, uninstall(command))]);
+    let hives = Hives {
+        listing_fails: true,
+        ..Hives::default()
+    };
+    let mut u = undoer(&m, Process::User, Shell::default(), hives);
+    let results = undo_user(&m.machine, &m.user, &mut u, ME).expect("user");
+    assert_eq!(oks(&results), [("install:rustyrar", false)]);
+    assert!(said(&results[0], "access denied"), "{:?}", results[0].tail);
+}
+
+fn msi_uninstall(command: &str, quiet: bool) -> UndoEntry {
+    let mut entry = uninstall(command);
+    if let UndoEntry::Uninstall { quiet: q, .. } = &mut entry {
+        *q = quiet;
+    }
+    entry
+}
+
+fn msi_hives(command: &str, quiet: bool) -> Hives {
+    let mut hives = Hives::default();
+    let value = if quiet {
+        "QuietUninstallString"
+    } else {
+        "UninstallString"
+    };
+    hives.values.insert(
+        key(Hive::Hkcu, &format!(r"{UNINSTALL}\RustyRAR_is1"), value),
+        command.into(),
+    );
+    hives
+}
+
+#[test]
+fn an_msiexec_uninstall_from_hkcu_runs_the_system_msiexec() {
+    let cases: [(String, bool, Option<Vec<String>>); 5] = [
+        (
+            format!("MsiExec.exe /X{PRODUCT}"),
+            true,
+            Some(vec![
+                "/x".into(),
+                PRODUCT.into(),
+                "/qn".into(),
+                "/norestart".into(),
+            ]),
+        ),
+        (
+            format!("msiexec.EXE /I{PRODUCT}"),
+            false,
+            Some(vec![format!("/x{PRODUCT}")]),
+        ),
+        (format!("MsiExec.exe /X{PRODUCT} /qn"), true, None),
+        ("MsiExec.exe /Xnot-a-guid".into(), true, None),
+        (format!("MsiExec.exe /F{PRODUCT}"), true, None),
+    ];
+    for (command, quiet, expected) in cases {
+        let m = machine("msiexec");
+        save(&m, &[(Process::User, msi_uninstall(&command, quiet))]);
+        let mut u = undoer(
+            &m,
+            Process::User,
+            Shell::default(),
+            msi_hives(&command, quiet),
+        );
+        let results = undo_user(&m.machine, &m.user, &mut u, ME).expect("user");
+        assert_eq!(results[0].ok, expected.is_some(), "{command}: {results:?}");
+        match expected {
+            Some(args) => {
+                let [cmd] = u.runner.seen.as_slice() else {
+                    panic!("{command}: {:?}", u.runner.seen);
+                };
+                assert_eq!(cmd.program, r"C:\Windows\System32\msiexec.exe");
+                assert_eq!(cmd.args, args, "{command}");
+            }
+            None => assert!(u.runner.seen.is_empty(), "{command}: {:?}", u.runner.seen),
+        }
+    }
+}
+
+#[test]
+fn the_resume_task_goes_only_once_the_undo_holds_the_lock() {
+    let m = machine("task-after-lock");
+    save(
+        &m,
+        &[(Process::Worker, tweaks("tweaks", &["WPFTweaksTele"]))],
+    );
+    let mut called = 0;
+    {
+        let _held = Lock::acquire(&m.machine.join("lock")).expect("lock");
+        let mut w = undoer(&m, Process::Worker, Shell::default(), Hives::default());
+        assert!(matches!(
+            undo_machine_with(&m.machine, &m.user, &mut w, Some(ME), &mut || called += 1),
+            Err(WorkerError::Locked)
+        ));
+    }
+    assert_eq!(called, 0);
+    let mut w = undoer(&m, Process::Worker, Shell::default(), Hives::default());
+    let mut seen_before = None;
+    let ran = undo_machine_with(&m.machine, &m.user, &mut w, Some(ME), &mut || {
+        called += 1;
+        seen_before = Some(m.machine.join("lock").exists());
+    })
+    .expect("undo");
+    assert_eq!(called, 1);
+    assert_eq!(seen_before, Some(true));
+    assert_eq!(oks(&ran), [("tweaks", true)]);
 }

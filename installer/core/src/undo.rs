@@ -195,6 +195,7 @@ fn pieces(record: &UndoRecord) -> BTreeSet<String> {
     record
         .recorded()
         .iter()
+        .chain(record.undone())
         .filter_map(piece_of)
         .map(str::to_owned)
         .collect()
@@ -289,16 +290,18 @@ pub fn forget(
     me: Option<&str>,
 ) -> bool {
     let before = undo_plan(record, me);
-    let pending: BTreeSet<&str> = record
+    let pending: BTreeSet<String> = record
         .recorded()
         .iter()
         .filter(|r| !done.contains(r))
         .flat_map(|r| tied(&r.entry))
+        .map(str::to_owned)
         .collect();
-    let kept: Vec<Recorded> = record
+    let tying = |r: &Recorded| piece_of(r).is_some_and(|id| pending.contains(id));
+    let parked: Vec<Recorded> = record
         .recorded()
         .iter()
-        .filter(|r| piece_of(r).is_some_and(|id| pending.contains(id)))
+        .filter(|r| done.contains(r) && tying(r))
         .cloned()
         .collect();
     for Recorded { entry, .. } in done {
@@ -322,7 +325,8 @@ pub fn forget(
             | UndoEntry::SelfInstall { .. } => {}
         }
     }
-    record.retain(|r| !done.contains(r) || kept.contains(r));
+    record.park(parked, tying);
+    record.retain(|r| !done.contains(r));
     let left = undo_plan(record, me);
     before
         .worker

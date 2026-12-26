@@ -200,6 +200,7 @@ pub struct TestHost {
     pub undo_fails: AtomicBool,
     pub undo_gate: Option<Arc<Gate>>,
     pub undo_panics: AtomicBool,
+    pub undo_note: Mutex<Option<String>>,
 }
 
 pub const SID: &str = "S-1-5-21-1000";
@@ -210,6 +211,7 @@ pub struct Reverter {
     seen: Arc<Mutex<Vec<(Process, UndoEntry)>>>,
     gate: Option<Arc<Gate>>,
     panics: bool,
+    note: Option<String>,
 }
 
 impl Revert for Reverter {
@@ -231,7 +233,7 @@ impl Revert for Reverter {
                     tail: if self.fail {
                         vec!["no se pudo".into()]
                     } else {
-                        Vec::new()
+                        self.note.clone().into_iter().collect()
                     },
                 }
             })
@@ -284,6 +286,7 @@ impl TestHost {
             undo_fails: AtomicBool::new(false),
             undo_gate: None,
             undo_panics: AtomicBool::new(false),
+            undo_note: Mutex::new(None),
         }
     }
 
@@ -527,6 +530,7 @@ impl Host for TestHost {
             seen: self.reverted.clone(),
             gate: self.undo_gate.clone(),
             panics: self.undo_panics.load(Ordering::SeqCst),
+            note: self.undo_note.lock().expect("note").clone(),
         })
     }
 
@@ -548,6 +552,7 @@ impl Host for TestHost {
             seen: self.reverted.clone(),
             gate: None,
             panics: false,
+            note: None,
         };
         thread::spawn(move || {
             let _finished = finished;

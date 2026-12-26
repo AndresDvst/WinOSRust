@@ -90,7 +90,7 @@ use crate::process::{Folders, ProcessRunner, clean_env};
 use crate::registry::WinSettings;
 use crate::resume::{Target, after_run, remove_task};
 use crate::system::{FAMILY, System, TAIL, pick_winget};
-use crate::undo::{Undoer, undo_machine};
+use crate::undo::{Undoer, undo_machine_with};
 use crate::worker::{self, Config};
 
 const MACHINE_SDDL: &str = "O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)";
@@ -1113,6 +1113,7 @@ fn undo() -> Result<bool, WorkerError> {
     let machine = machine_dir()?;
     let root = system_root()?;
     let sid = user_sid()?;
+    let task_root = root.clone();
     let mut undoer = Undoer {
         runner: plain_runner(&root, &machine)?,
         settings: WinSettings,
@@ -1126,7 +1127,21 @@ fn undo() -> Result<bool, WorkerError> {
         launcher: Some(Catalog::embedded().winrust.launcher.sha256.clone()),
     };
     let user_root = local_app_data()?.join("WinOSRust");
-    let results = undo_machine(&machine, &user_root, &mut undoer, Some(&sid))?;
+    let mut drop_task = || {
+        let removed = plain_runner(&task_root, &machine)
+            .map_err(|err| err.to_string())
+            .and_then(|mut runner| remove_task(&mut runner, &task_root, &machine, true));
+        if let Err(err) = removed {
+            let _ = note_error(&machine, None, &err);
+        }
+    };
+    let results = undo_machine_with(
+        &machine,
+        &user_root,
+        &mut undoer,
+        Some(&sid),
+        &mut drop_task,
+    )?;
     for failed in results.iter().filter(|r| !r.ok) {
         let _ = note_error(
             &machine,
@@ -1142,26 +1157,17 @@ pub fn worker_main(task: WorkerTask) -> ExitCode {
         .then(|| std::env::current_exe().and_then(|exe| hold(&exe)))
         .and_then(Result::ok);
     match task {
-        WorkerTask::Undo => {
-            if let Ok(machine) = machine_dir()
-                && let Ok(root) = system_root()
-                && let Ok(mut runner) = plain_runner(&root, &machine)
-                && let Err(err) = remove_task(&mut runner, &root, &machine, true)
-            {
-                let _ = note_error(&machine, None, &err);
-            }
-            match undo() {
-                Ok(true) => ExitCode::SUCCESS,
-                Ok(false) => ExitCode::from(UNDO_PARTIAL),
-                Err(err) => {
-                    if let Ok(machine) = machine_dir() {
-                        let _ = note_error(&machine, None, &err.to_string());
-                    }
-                    eprintln!("{err}");
-                    ExitCode::FAILURE
+        WorkerTask::Undo => match undo() {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::from(UNDO_PARTIAL),
+            Err(err) => {
+                if let Ok(machine) = machine_dir() {
+                    let _ = note_error(&machine, None, &err.to_string());
                 }
+                eprintln!("{err}");
+                ExitCode::FAILURE
             }
-        }
+        },
         WorkerTask::UninstallSelf => {
             let result = machine_dir()
                 .map_err(|err| err.to_string())

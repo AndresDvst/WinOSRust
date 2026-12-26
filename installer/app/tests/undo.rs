@@ -262,3 +262,22 @@ fn undoing_leaves_nothing_to_resume() {
     settle(&h, &host, &wizard);
     assert_eq!(resumable(&*host, &|_| Some(plan.clone())), None);
 }
+
+#[test]
+fn what_was_left_as_it_is_shows_in_the_summary() {
+    let h = harness();
+    let host = recorded("undo-left");
+    let left = format!("settings.ini cambió después de instalar; {}.", undo::LEFT);
+    *host.undo_note.lock().expect("note") = Some(left.clone());
+    let app = undo_mode(&h, &host);
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_undo();
+    settle(&h, &host, &wizard);
+    let notes = texts(wizard.get_worker_notes());
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains(&left) && n.contains("WPFTweaksDarkMode")),
+        "{notes:?}"
+    );
+}

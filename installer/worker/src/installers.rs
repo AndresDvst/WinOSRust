@@ -24,7 +24,7 @@ const OUTSIDE: &str = "La app quedaría fuera de las carpetas de WinOSRust: no s
 const SIGNATURE: &str = include_str!("../scripts/signature.ps1");
 const SHORTCUT: &str = include_str!("../scripts/shortcut.ps1");
 const LOG_CAP: u64 = 64 << 20;
-const FONTS_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts";
+pub(crate) const FONTS_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts";
 const FONTS_UNREADABLE: &str = "No se pudo leer el registro de fuentes";
 const NO_REGISTRY: &str = "Este proceso no puede escribir en el registro de Windows.";
 

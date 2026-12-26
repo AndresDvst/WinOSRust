@@ -477,7 +477,9 @@ fn another_accounts_entries_keep_the_record_and_removed_apps_leave_the_state() {
         done(U, Some(ME), &bucket),
     ];
     assert!(!forget(&mut state, &mut r, &reverted, Some(ME)));
-    assert_eq!(r.entries(), [rt, theirs]);
+    assert_eq!(r.entries(), std::slice::from_ref(&theirs));
+    assert_eq!(of(r.undone()), [rt]);
+    assert_eq!(undo_plan(&r, Some(OTHER)).user.len(), 1);
     assert_eq!(state.installed.keys().collect::<Vec<_>>(), ["glint"]);
 }
 
@@ -525,17 +527,23 @@ fn a_piece_that_was_undone_stays_while_one_of_its_settings_failed() {
     let mut state = State::new(Mode::Installed, "0.1.0", Selection::default());
     state.winrust = [RT.to_owned()].into();
     assert!(!forget(&mut state, &mut r, &[done(W, None, &rt)], Some(ME)));
-    assert_eq!(r.entries(), [rt.clone(), setting.clone()]);
+    assert_eq!(r.entries(), std::slice::from_ref(&setting));
     let plan = undo_plan(&r, Some(ME));
     assert_eq!(of(&plan.user), std::slice::from_ref(&setting));
-    assert!(!forget(&mut state, &mut r, &[done(W, None, &rt)], Some(ME)));
+    assert!(plan.worker.is_empty(), "{:?}", plan.worker);
+    assert!(!forget(&mut state, &mut r, &[], Some(ME)));
+    assert_eq!(
+        of(&undo_plan(&r, Some(ME)).user),
+        std::slice::from_ref(&setting)
+    );
     assert!(forget(
         &mut state,
         &mut r,
-        &[done(W, None, &rt), done(U, Some(ME), &setting)],
+        &[done(U, Some(ME), &setting)],
         Some(ME)
     ));
     assert!(r.entries().is_empty());
+    assert!(r.undone().is_empty());
     assert!(state.winrust.is_empty());
 }
 

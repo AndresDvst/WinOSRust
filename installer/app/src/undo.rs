@@ -14,6 +14,8 @@ pub const NONE: &str = "No hay un registro de deshacer de confianza en este equi
 pub const NOTHING: &str = "No queda nada que deshacer.";
 pub const DENIED: &str =
     "Sin permiso de administrador no se deshace lo del equipo; lo de tu cuenta ya se deshizo.";
+pub use winosrust_worker::undo::LEFT;
+
 pub const INSTALLING: &str = "Espera a que termine la instalación antes de deshacer.";
 pub const UNDOING_NOW: &str = "Espera a que termine Deshacer antes de seguir con la instalación.";
 pub const CRASHED: &str =
@@ -64,12 +66,14 @@ pub fn cannot((entry, why): &(UndoEntry, &str)) -> String {
 }
 
 fn report(results: &[UndoResult], lines: &mut Vec<String>) {
-    for result in results.iter().filter(|r| !r.ok) {
-        lines.push(format!(
-            "No se pudo deshacer «{}»: {}",
-            describe(&result.entry.entry),
-            result.tail.join(" ")
-        ));
+    for result in results {
+        let what = describe(&result.entry.entry);
+        let tail = result.tail.join(" ");
+        if !result.ok {
+            lines.push(format!("No se pudo deshacer «{what}»: {tail}"));
+        } else if tail.contains(LEFT) {
+            lines.push(format!("Se dejó «{what}» como estaba: {tail}"));
+        }
     }
 }
 
