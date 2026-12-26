@@ -2,7 +2,9 @@
 
 Instalador gráfico, escrito en Rust, para dejar Windows 11 más ligero: cambia programas de Windows por alternativas que consumen menos (la mayoría en Rust), aplica ajustes de telemetría en tres niveles y actualiza los drivers.
 
-Estado: diseño. Todavía no hay código.
+Estado: el código del asistente (ajustes, drivers, apps, terminal, apps opcionales, deshacer, reanudar tras reiniciar, forma instalada, comando de una línea e ISO) existe y tiene pruebas automáticas. Todavía no hay ninguna versión publicada: se está probando en Windows 11 real y algunas partes aún no están verificadas en hardware real. El exe firmado se publicará cuando el firmado de código con SignPath Foundation esté configurado.
+
+Status: the wizard code (tweaks, drivers, apps, terminal, optional apps, undo, resume after reboot, installed form, one-line command and ISO) exists and has automated tests. There is no published release yet: it is being tested on real Windows 11, and some parts are not yet verified on real hardware. The signed exe will be published once code signing with SignPath Foundation is set up.
 
 ## Cómo funciona
 
@@ -61,7 +63,9 @@ El catálogo cambia según maduran los programas: algunos están en seguimiento 
 
 ## Uso
 
-### Comando de una línea
+### Comando de una línea (todavía no disponible)
+
+> **Todavía no disponible:** llegará con la primera versión firmada. Todavía no hay release ni `run.ps1` adjunto. Mientras tanto, usa «Compilar desde el código».
 
 Abre PowerShell (el normal, no el de administrador) y ejecuta:
 
@@ -71,10 +75,10 @@ irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/run.ps1 | i
 
 - Baja `winosrust.exe` y `SHA256SUMS` de la última versión a una carpeta nueva dentro de `%LOCALAPPDATA%\Temp`, comprueba el SHA-256 y, si el exe va firmado, su firma.
 - Abre el asistente con `--once`. Él mismo pide permiso de administrador cuando lo necesita.
-- Seguir después de los reinicios y borrarse al terminar, dejando solo el registro de deshacer y los logs en `%ProgramData%\WinOSRust`, llega en M5.
+- Con esta forma, seguir después de los reinicios y borrarse al terminar (dejando solo el registro de deshacer y los logs en `%ProgramData%\WinOSRust`) todavía no está hecho.
 - Desde un PowerShell de administrador, los pasos de scoop se omitirán, porque scoop no se instala como administrador.
 
-Para deshacer los ajustes, las piezas de WinRust, las asociaciones y las apps que WinOSRust instaló por su cuenta (las de winget, las de la Microsoft Store y el punto de restauración se quedan). El exe abre «Deshacer» con la lista de lo que se revierte y de lo que no se puede deshacer, y no toca nada hasta que confirmas. Primero revierte lo de tu cuenta sin permisos de administrador y después pide permiso para lo del equipo; lo de tu cuenta nunca se ejecuta como administrador. Lo que hizo otra cuenta de Windows solo se deshace desde esa cuenta. Lee solo el registro de deshacer de `%ProgramData%\WinOSRust\undo`, no el catálogo:
+Para deshacer los ajustes, las piezas de WinRust, las asociaciones y las apps que WinOSRust instaló por su cuenta (las de winget, las de la Microsoft Store y el punto de restauración se quedan). El exe abre «Deshacer» con la lista de lo que se revierte y de lo que no se puede deshacer, y no toca nada hasta que confirmas. Primero revierte lo de tu cuenta sin permisos de administrador y después pide permiso para lo del equipo; lo de tu cuenta nunca se ejecuta como administrador. Lo que hizo otra cuenta de Windows solo se deshace desde esa cuenta. Lee solo el registro de deshacer de `%ProgramData%\WinOSRust\undo`, no el catálogo. Comando todavía no disponible, llegará con la primera versión firmada:
 
 ```powershell
 irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/revert.ps1 | iex
@@ -102,9 +106,37 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-iso.ps1 -Iso <
 
 «No volver a mostrar» todavía no quita la entrada de inicio. Para quitarla a mano, desde un administrador: `reg delete HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run /v WinOSRustStartup /f`.
 
+## Compilar desde el código
+
+Requisitos:
+
+- Windows 11.
+- Rust en la versión fijada en `rust-toolchain.toml` (ahora `1.99.1`). Con [rustup](https://rustup.rs) instalado, `cargo` descarga esa versión la primera vez.
+- Visual Studio Build Tools con la carga de trabajo de C++ para escritorio (MSVC y el SDK de Windows).
+
+Desde PowerShell, en la carpeta del repositorio:
+
+```powershell
+cargo build --release --locked -p winosrust-app
+cargo test --workspace --locked
+```
+
+El exe queda en `target\release\winosrust.exe`.
+
+Pruebas en Linux: el CI (`.github/workflows/ci.yml`) las ejecuta en Ubuntu después de instalar estas bibliotecas:
+
+```bash
+sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev libx11-dev libx11-xcb-dev
+cargo test --workspace --locked
+```
+
+El job de Windows del CI ejecuta el mismo `cargo test --workspace --locked` en `windows-latest`.
+
 ## Usage
 
-### One-line command
+### One-line command (not available yet)
+
+> **Not available yet:** it will come with the first signed release. There is no release and no `run.ps1` attached yet. Meanwhile, use «Build from source».
 
 Open PowerShell (a normal one, not an administrator one) and run:
 
@@ -114,10 +146,10 @@ irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/run.ps1 | i
 
 - It downloads `winosrust.exe` and `SHA256SUMS` from the latest release into a new folder inside `%LOCALAPPDATA%\Temp`, checks the SHA-256 and, once the exe is signed, its signature.
 - It opens the wizard with `--once`. The wizard asks for administrator rights itself when it needs them.
-- Carrying on after reboots and deleting itself when done, leaving only the undo record and the logs in `%ProgramData%\WinOSRust`, is coming in M5.
+- In this form, carrying on after reboots and deleting itself when done (leaving only the undo record and the logs in `%ProgramData%\WinOSRust`) is not done yet.
 - From an administrator PowerShell, the scoop steps will be skipped, because scoop does not install as administrator.
 
-To undo the tweaks, the WinRust components, the file associations and the apps WinOSRust installed on its own (the restore point and the apps from winget or the Microsoft Store stay). The exe opens «Deshacer» with the list of what is reverted and what cannot be undone, and changes nothing until you confirm. It first reverts your account's changes without administrator rights and then asks for permission for the machine-wide ones; your account's part never runs as administrator. What another Windows account did is undone only from that account. It reads only the undo record in `%ProgramData%\WinOSRust\undo`, not the catalog:
+To undo the tweaks, the WinRust components, the file associations and the apps WinOSRust installed on its own (the restore point and the apps from winget or the Microsoft Store stay). The exe opens «Deshacer» with the list of what is reverted and what cannot be undone, and changes nothing until you confirm. It first reverts your account's changes without administrator rights and then asks for permission for the machine-wide ones; your account's part never runs as administrator. What another Windows account did is undone only from that account. It reads only the undo record in `%ProgramData%\WinOSRust\undo`, not the catalog. Not available yet, it comes with the first signed release:
 
 ```powershell
 irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/revert.ps1 | iex
@@ -144,6 +176,32 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-iso.ps1 -Iso <
 ```
 
 «No volver a mostrar» (don't show again) does not remove the startup entry yet. To remove it by hand, from an administrator: `reg delete HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run /v WinOSRustStartup /f`.
+
+## Build from source
+
+Requirements:
+
+- Windows 11.
+- Rust at the version pinned in `rust-toolchain.toml` (currently `1.99.1`). With [rustup](https://rustup.rs) installed, `cargo` downloads it the first time.
+- Visual Studio Build Tools with the C++ desktop workload (MSVC and the Windows SDK).
+
+From PowerShell, in the repository folder:
+
+```powershell
+cargo build --release --locked -p winosrust-app
+cargo test --workspace --locked
+```
+
+The exe ends up in `target\release\winosrust.exe`.
+
+Tests on Linux: CI (`.github/workflows/ci.yml`) runs them on Ubuntu after installing these libraries:
+
+```bash
+sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev libx11-dev libx11-xcb-dev
+cargo test --workspace --locked
+```
+
+The CI Windows job runs the same `cargo test --workspace --locked` on `windows-latest`.
 
 ## Qué no hace
 
