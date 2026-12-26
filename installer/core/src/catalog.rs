@@ -4,7 +4,7 @@ use std::fmt;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-mod validate;
+pub(crate) mod validate;
 
 pub use validate::CatalogError;
 

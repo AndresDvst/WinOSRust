@@ -82,6 +82,7 @@ use winosrust_core::task::{RUN_KEY, RUN_VALUE};
 use crate::WorkerError;
 use crate::files::{ERROR, empty_dir, ensure_dir, lock_path, note_error, now, plain, run_id};
 use crate::install::{EXE, Install, Removal, Removed, same_bytes, uninstall_self};
+use crate::installers::Dirs;
 use crate::lock::Lock;
 use crate::process::{Folders, ProcessRunner, clean_env};
 use crate::resume::{Target, after_run, remove_task};
@@ -1058,6 +1059,14 @@ fn apply(selection: &Path, held: bool, resume: bool) -> Result<worker::Report, W
             None
         }
     };
+    exec.dirs = program_files()
+        .and_then(|pf| Ok((pf, known_folder(&FOLDERID_CommonPrograms)?)))
+        .ok()
+        .map(|(pf, programs)| Dirs {
+            machine: machine.clone(),
+            apps: pf.join("WinOSRust").join("apps"),
+            programs,
+        });
     let report = worker::run_then(&cfg, &mut exec, &mut |report| {
         let Some(run) = &run else {
             return;

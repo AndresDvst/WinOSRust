@@ -7,10 +7,13 @@ use winosrust_core::rules::RuleError;
 use winosrust_core::run::LogError;
 use winosrust_core::state::StateError;
 
+pub mod archive;
+pub mod download;
 pub mod exec;
 pub mod files;
 pub mod gui;
 pub mod install;
+pub mod installers;
 pub mod lock;
 pub mod process;
 pub mod resume;

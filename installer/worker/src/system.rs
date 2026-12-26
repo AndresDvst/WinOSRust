@@ -22,6 +22,7 @@ use winosrust_core::winget_codes::{WingetClass, classify};
 use crate::exec::{Attempt, Executor, Outcome};
 use crate::files::{FILE_CAP, ensure_dir, machine_run, read_optional};
 use crate::install::{Install, self_install};
+use crate::installers::Dirs;
 use crate::process::{CmdResult, Runner};
 
 pub mod drivers;
@@ -81,14 +82,15 @@ pub struct System<R: Runner> {
     pub runner: R,
     pub work: PathBuf,
     pub install: Option<Install>,
+    pub dirs: Option<Dirs>,
     refreshed: bool,
 }
 
-fn launch_failed(cmd: &Cmd, err: &std::io::Error) -> Outcome {
+pub(crate) fn launch_failed(cmd: &Cmd, err: &std::io::Error) -> Outcome {
     Outcome::failed(&format!("No se pudo ejecutar {}: {err}", cmd.program))
 }
 
-fn timed_out(result: CmdResult, limit: Duration) -> Outcome {
+pub(crate) fn timed_out(result: CmdResult, limit: Duration) -> Outcome {
     let mut tail = result.tail;
     tail.push(format!(
         "Se pasó el tiempo máximo ({} min) y se detuvo.",
@@ -197,6 +199,7 @@ impl<R: Runner> System<R> {
             runner,
             work,
             install: None,
+            dirs: None,
             refreshed: false,
         }
     }
@@ -388,6 +391,7 @@ impl<R: Runner> System<R> {
                 let status = match result.code {
                     Some(0) => StepStatus::Ok,
                     Some(3010 | 1641) => StepStatus::RebootNeeded,
+                    Some(1638) => StepStatus::AlreadyDone,
                     _ => StepStatus::Failed,
                 };
                 Outcome {
@@ -500,17 +504,20 @@ impl<R: Runner> Executor for System<R> {
                 return Outcome::failed("Este paso llega en una versión posterior de WinOSRust.");
             }
         };
-        let Some(source) = self
+        let Some((app, source)) = self
             .catalog
             .apps
             .iter()
             .find(|a| &a.id == id)
-            .and_then(|a| a.source.clone())
+            .and_then(|a| Some((a.clone(), a.source.clone()?)))
         else {
             return Outcome::failed(&format!("La app «{id}» no está en el catálogo."));
         };
         match source {
             Source::Winget { .. } | Source::Msstore { .. } => self.winget(&source, attempt),
+            Source::Github { .. } | Source::Vendor { .. } => {
+                self.fetched(run, &step.id, &app, &source, attempt)
+            }
             _ => Outcome::failed(
                 "Este tipo de instalación llega en una versión posterior de WinOSRust.",
             ),

@@ -1,0 +1,116 @@
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::Path;
+
+use crate::files::plain;
+
+const END: u32 = 0x0605_4b50;
+const ENTRY: u32 = 0x0201_4b50;
+const END_LEN: usize = 22;
+const CENTRAL_CAP: u64 = 64 << 20;
+const UNIX: u16 = 3;
+const MAC: u16 = 19;
+const LINK_MODE: u32 = 0o120_000;
+const REPARSE: u32 = 0x400;
+
+fn bad(text: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, text)
+}
+
+fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+}
+
+fn safe_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(['/', '\\'])
+        && !name.chars().any(|c| c.is_control() || c == ':')
+        && name
+            .split(['/', '\\'])
+            .all(|part| part == "." || !(part.ends_with('.') || part.ends_with(' ')))
+}
+
+fn linked(made_by: u16, external: u32) -> bool {
+    let host = made_by >> 8;
+    let unix_link = matches!(host, UNIX | MAC) && (external >> 16) & 0o170_000 == LINK_MODE;
+    unix_link || external & REPARSE != 0
+}
+
+fn read_at(file: &mut File, at: u64, len: usize) -> io::Result<Vec<u8>> {
+    file.seek(SeekFrom::Start(at))?;
+    let mut bytes = vec![0; len];
+    file.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
+pub fn check_zip(path: &Path) -> io::Result<()> {
+    let mut file = File::open(path)?;
+    let len = file.metadata()?.len();
+    let tail_len = len.min((END_LEN + usize::from(u16::MAX)) as u64);
+    let tail = read_at(&mut file, len - tail_len, tail_len as usize)?;
+    let at = (0..tail.len().saturating_sub(END_LEN - 1))
+        .rev()
+        .find(|&i| u32_at(&tail, i) == Some(END))
+        .ok_or_else(|| bad("el archivo no es un zip".into()))?;
+    let end = &tail[at..];
+    let field = |i| u16_at(end, i).ok_or_else(|| bad("el final del zip está cortado".into()));
+    let (disk, start_disk, here, total) = (field(4)?, field(6)?, field(8)?, field(10)?);
+    let size = u32_at(end, 12).unwrap_or(u32::MAX);
+    let offset = u32_at(end, 16).unwrap_or(u32::MAX);
+    if disk != 0 || start_disk != 0 || here != total || total == u16::MAX {
+        return Err(bad(
+            "zip partido en varios trozos o zip64: no se admite".into()
+        ));
+    }
+    if size == u32::MAX
+        || offset == u32::MAX
+        || u64::from(size) > CENTRAL_CAP
+        || u64::from(offset) + u64::from(size) > len
+    {
+        return Err(bad("el índice del zip no es válido".into()));
+    }
+    let central = read_at(&mut file, u64::from(offset), size as usize)?;
+    let broken = || bad("el índice del zip está dañado".into());
+    let mut pos = 0;
+    for _ in 0..total {
+        if u32_at(&central, pos) != Some(ENTRY) {
+            return Err(broken());
+        }
+        let made_by = u16_at(&central, pos + 4).ok_or_else(broken)?;
+        let name_len = usize::from(u16_at(&central, pos + 28).ok_or_else(broken)?);
+        let extra = usize::from(u16_at(&central, pos + 30).ok_or_else(broken)?);
+        let comment = usize::from(u16_at(&central, pos + 32).ok_or_else(broken)?);
+        let external = u32_at(&central, pos + 38).ok_or_else(broken)?;
+        let raw = central
+            .get(pos + 46..pos + 46 + name_len)
+            .ok_or_else(broken)?;
+        let name = std::str::from_utf8(raw)
+            .map_err(|_| bad("el zip trae un nombre que no es UTF-8".into()))?;
+        if !safe_name(name) {
+            return Err(bad(format!("el zip trae una ruta no segura: «{name}»")));
+        }
+        if linked(made_by, external) {
+            return Err(bad(format!("el zip trae un enlace: «{name}»")));
+        }
+        pos += 46 + name_len + extra + comment;
+    }
+    if pos != central.len() {
+        return Err(broken());
+    }
+    Ok(())
+}
+
+pub fn no_links(dir: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        plain(&path)?;
+        if fs::symlink_metadata(&path)?.is_dir() {
+            no_links(&path)?;
+        }
+    }
+    Ok(())
+}

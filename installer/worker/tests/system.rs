@@ -195,18 +195,18 @@ fn timeouts_and_launch_errors_fail_the_step_with_a_reason() {
 #[test]
 fn steps_this_version_cannot_run_yet_fail_clearly() {
     let mut s = system(vec![]);
-    let github = Catalog::embedded()
+    let scoop = Catalog::embedded()
         .apps
         .into_iter()
         .find(|a| {
             matches!(
                 a.source,
-                Some(winosrust_core::catalog::Source::Github { .. })
+                Some(winosrust_core::catalog::Source::Scoop { .. })
             )
         })
-        .expect("a github app");
+        .expect("a scoop app");
     for step in [
-        install(&github.id),
+        install(&scoop.id),
         install("no-such-app"),
         Step {
             id: "drivers".into(),

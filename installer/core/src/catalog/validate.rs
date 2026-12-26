@@ -5,7 +5,7 @@ use toml::Value;
 
 use super::{Action, App, Catalog, Format, RegType, RoleMode, Screen, Source, Status};
 
-const VENDOR_HOSTS: &[&str] = &["us.download.nvidia.com", "drivers.amd.com"];
+pub(crate) const VENDOR_HOSTS: &[&str] = &["us.download.nvidia.com", "drivers.amd.com"];
 const PLACEHOLDER: &str = "COMPROBAR";
 const MAX_DESC: usize = 90;
 const CONFIG_ROOTS: &[&str] = &["%APPDATA%\\", "%LOCALAPPDATA%\\"];

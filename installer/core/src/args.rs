@@ -1,4 +1,6 @@
+use std::collections::BTreeMap;
 use std::fmt;
+use std::time::Duration;
 
 use crate::catalog::{Source, WinrustComponent};
 
@@ -128,6 +130,61 @@ pub fn msiexec(system_root: &SystemRoot, msi: &str, log: &str) -> Cmd {
     Cmd {
         program: format!(r"{}\System32\msiexec.exe", system_root.base()),
         args: strings(&["/i", msi, "/qn", "/norestart", "/l*v", log]),
+    }
+}
+
+pub const CURL_STATUS: &str = "winosrust-http";
+
+pub fn curl(
+    system_root: &SystemRoot,
+    url: &str,
+    out: &str,
+    headers: &BTreeMap<String, String>,
+    max: Duration,
+) -> Cmd {
+    let mut args = strings(&[
+        "--disable",
+        "--silent",
+        "--show-error",
+        "--fail",
+        "--proto",
+        "=https",
+        "--tlsv1.2",
+        "--connect-timeout",
+        "30",
+        "--max-time",
+    ]);
+    args.push(max.as_secs().to_string());
+    for (name, value) in headers {
+        args.push("--header".to_owned());
+        args.push(format!("{name}: {value}"));
+    }
+    args.extend([
+        "--output".to_owned(),
+        out.to_owned(),
+        "--write-out".to_owned(),
+        format!("\\n{CURL_STATUS} %{{http_code}} %{{redirect_url}}\\n"),
+        "--url".to_owned(),
+        url.to_owned(),
+    ]);
+    Cmd {
+        program: format!(r"{}\System32\curl.exe", system_root.base()),
+        args,
+    }
+}
+
+pub fn curl_status(tail: &[String]) -> Option<(u16, String)> {
+    tail.iter().rev().find_map(|line| {
+        let rest = line.strip_prefix(CURL_STATUS)?.strip_prefix(' ')?;
+        let (code, redirect) = rest.split_once(' ').unwrap_or((rest, ""));
+        Some((code.parse().ok()?, redirect.trim().to_owned()))
+    })
+}
+
+pub fn tar_extract(system_root: &SystemRoot, archive: &str, into: &str) -> Cmd {
+    Cmd {
+        program: format!(r"{}\System32\tar.exe", system_root.base()),
+        args: strings(&["-x", "-f", archive, "-C", into]),
     }
 }
 

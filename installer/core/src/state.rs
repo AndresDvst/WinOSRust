@@ -144,6 +144,13 @@ pub enum UndoEntry {
         shortcut: String,
         key: String,
     },
+    App {
+        run: String,
+        step: String,
+        #[serde(default)]
+        paths: Vec<String>,
+        uninstall: Option<String>,
+    },
 }
 
 impl UndoEntry {
@@ -155,7 +162,8 @@ impl UndoEntry {
             | UndoEntry::File { run, .. }
             | UndoEntry::Assoc { run, .. }
             | UndoEntry::Appx { run, .. }
-            | UndoEntry::SelfInstall { run, .. } => run,
+            | UndoEntry::SelfInstall { run, .. }
+            | UndoEntry::App { run, .. } => run,
         }
     }
 
@@ -168,6 +176,7 @@ impl UndoEntry {
             UndoEntry::Assoc { .. } => "assoc",
             UndoEntry::Appx { .. } => "appx",
             UndoEntry::SelfInstall { .. } => "selfinstall",
+            UndoEntry::App { .. } => "app",
         }
     }
 
@@ -179,7 +188,8 @@ impl UndoEntry {
             | UndoEntry::File { step, .. }
             | UndoEntry::Assoc { step, .. }
             | UndoEntry::Appx { step, .. }
-            | UndoEntry::SelfInstall { step, .. } => step,
+            | UndoEntry::SelfInstall { step, .. }
+            | UndoEntry::App { step, .. } => step,
         }
     }
 
@@ -588,7 +598,7 @@ pub fn undo_plan(record: &UndoRecord) -> UndoPlan {
                     .chain(target)
                     .any(|id| pieces.contains(format!("winrust:{id}").as_str()))
             }
-            UndoEntry::SelfInstall { .. } => false,
+            UndoEntry::SelfInstall { .. } | UndoEntry::App { .. } => false,
             _ => true,
         };
         if !keep {

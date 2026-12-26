@@ -1,6 +1,9 @@
+use std::collections::BTreeMap;
+use std::time::Duration;
+
 use winosrust_core::args::{
-    ArgError, Cmd, SystemRoot, WinPath, msiexec, plugin_launcher, powershell, reboot,
-    winget_install, winget_list, winget_source_update,
+    ArgError, Cmd, SystemRoot, WinPath, curl, curl_status, msiexec, plugin_launcher, powershell,
+    reboot, tar_extract, winget_install, winget_list, winget_source_update,
 };
 use winosrust_core::catalog::{Catalog, Format, Source, WinrustComponent};
 
@@ -261,6 +264,75 @@ fn reboot_runs_shutdown_from_system32_at_once() {
         Cmd {
             program: r"C:\Windows\System32\shutdown.exe".into(),
             args: strings(&["/r", "/t", "0"]),
+        }
+    );
+}
+
+#[test]
+fn curl_downloads_one_hop_over_https_without_a_config_file() {
+    let headers = BTreeMap::from([("Referer".to_string(), "https://www.amd.com/".to_string())]);
+    let cmd = curl(
+        &root(),
+        "https://github.com/a/b/releases/download/v1/a.msi",
+        r"C:\ProgramData\WinOSRust\runs\1\downloads\a.msi",
+        &headers,
+        Duration::from_secs(600),
+    );
+    assert_eq!(cmd.program, r"C:\Windows\System32\curl.exe");
+    assert_eq!(cmd.args[0], "--disable");
+    let has = |pair: &[&str]| cmd.args.windows(pair.len()).any(|w| w == pair);
+    assert!(has(&["--proto", "=https"]), "{:?}", cmd.args);
+    assert!(has(&["--max-time", "600"]));
+    assert!(has(&["--header", "Referer: https://www.amd.com/"]));
+    assert!(has(&[
+        "--output",
+        r"C:\ProgramData\WinOSRust\runs\1\downloads\a.msi"
+    ]));
+    assert!(has(&[
+        "--url",
+        "https://github.com/a/b/releases/download/v1/a.msi"
+    ]));
+    assert!(
+        !cmd.args
+            .iter()
+            .any(|a| a == "-L" || a == "--location" || a == "--insecure" || a == "-k")
+    );
+}
+
+#[test]
+fn the_curl_status_line_gives_the_code_and_the_redirect() {
+    let tail = |lines: &[&str]| lines.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        curl_status(&tail(&[
+            "winosrust-http 302 https://objects.githubusercontent.com/a"
+        ])),
+        Some((302, "https://objects.githubusercontent.com/a".to_string()))
+    );
+    assert_eq!(
+        curl_status(&tail(&["noise", "winosrust-http 200 "])),
+        Some((200, String::new()))
+    );
+    assert_eq!(curl_status(&tail(&["winosrust-http 2x0 "])), None);
+    assert_eq!(curl_status(&tail(&["HTTP 200"])), None);
+}
+
+#[test]
+fn tar_extracts_into_one_folder_by_its_absolute_path() {
+    assert_eq!(
+        tar_extract(
+            &root(),
+            r"C:\a\b.zip",
+            r"C:\Program Files\WinOSRust\apps\x.part"
+        ),
+        Cmd {
+            program: r"C:\Windows\System32\tar.exe".into(),
+            args: strings(&[
+                "-x",
+                "-f",
+                r"C:\a\b.zip",
+                "-C",
+                r"C:\Program Files\WinOSRust\apps\x.part",
+            ]),
         }
     );
 }

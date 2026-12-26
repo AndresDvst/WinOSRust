@@ -4,6 +4,7 @@ pub mod catalog;
 pub mod cli;
 pub mod diff;
 pub mod drivers;
+pub mod fetch;
 pub mod hw;
 pub mod plan;
 pub mod rules;
