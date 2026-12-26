@@ -17,7 +17,7 @@
 
 WinOSRust es un instalador gráfico, escrito en Rust, que deja Windows 11 listo para usar con programas más ligeros. Cambia programas pesados de Windows por alternativas que consumen menos (la mayoría son apps en Rust), aplica ajustes de privacidad y actualiza los drivers. Te enseña todo antes y no cambia nada hasta que lo confirmas.
 
-> **Estado:** la primera beta (0.1.0) está a punto de salir. No va firmada y todavía se están haciendo pruebas en Windows real. Lee [Descargar](#descargar) antes de ejecutar nada.
+> **Estado:** ya está la [primera beta (0.1.0 beta 1)](https://github.com/AndresDvst/WinOSRust/releases/tag/0.1.0-beta.1). No va firmada y todavía se están haciendo pruebas en Windows real. Lee [Descargar](#descargar) antes de ejecutar nada.
 
 <p align="center">
   <img src="docs/images/welcome.png" width="720" alt="Pantalla de bienvenida de WinOSRust">
