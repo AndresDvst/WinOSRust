@@ -162,6 +162,9 @@ pub fn install(
 ) -> Result<(), String> {
     let (host, plan, selection) = {
         let run = shared.borrow();
+        if let Some(reason) = run.blocked {
+            return Err(reason.into());
+        }
         let host = run.host.clone().ok_or(live::ABSENT)?;
         live::check_claim(&*host)?;
         let plan = run.plan.clone().ok_or("No hay plan que instalar.")?;
@@ -225,6 +228,9 @@ pub fn resume(
     choices: &Rc<RefCell<Choices>>,
     shared: &Shared,
 ) -> Result<(), String> {
+    if let Some(reason) = shared.borrow().blocked {
+        return Err(reason.into());
+    }
     let host = shared.borrow().host.clone().ok_or(live::ABSENT)?;
     live::check_claim(&*host)?;
     let id = live::pending_run(&*host)?;

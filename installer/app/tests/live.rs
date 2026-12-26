@@ -393,6 +393,29 @@ fn a_second_window_does_not_start_a_second_install() {
 }
 
 #[test]
+fn an_elevated_window_refuses_to_install_or_resume() {
+    let h = harness();
+    let host = Arc::new(TestHost {
+        elevated: true,
+        ..TestHost::new("elevated", vec![])
+    });
+    let app = open(&h, &host, quiet());
+    let wizard = app.global::<Wizard>();
+    let refusal =
+        "Abre WinOSRust sin \"Ejecutar como administrador\"; ya pedirá permiso cuando haga falta.";
+    assert_eq!(wizard.get_note().as_str(), refusal);
+    assert!(!host.user_root().join("gui.lock").exists());
+    wizard.invoke_go_to(ui::PREVIEW);
+    wizard.invoke_install();
+    assert_eq!(wizard.get_screen(), ui::PREVIEW);
+    assert_eq!(wizard.get_note().as_str(), refusal);
+    wizard.invoke_resume_now();
+    assert_eq!(wizard.get_note().as_str(), refusal);
+    assert_eq!(host.launched(), 0);
+    assert!(host.runs().is_empty());
+}
+
+#[test]
 fn slow_steps_shorter_than_quiet_do_not_trip_the_watchdog() {
     let h = harness();
     let slow = Fake::new()

@@ -10,8 +10,8 @@ use winosrust_worker::exec::Executor;
 use winosrust_worker::process::ProcessRunner;
 use winosrust_worker::system::{INSTALL_TIMEOUT, LIST_TIMEOUT, System, TAIL};
 use winosrust_worker::windows::{
-    LaunchError, boot_id, documents, launch_worker, local_app_data, machine_trusted, program_data,
-    program_files, system_root, winget_path,
+    LaunchError, boot_id, documents, elevated, launch_worker, local_app_data, machine_trusted,
+    program_data, program_files, system_root, winget_path,
 };
 
 use crate::live::{Host, Launched};
@@ -51,6 +51,10 @@ impl Host for WindowsHost {
 
     fn trusted(&self, machine: &Path) -> bool {
         machine_trusted(machine).unwrap_or(false)
+    }
+
+    fn elevated(&self) -> bool {
+        elevated().unwrap_or(true)
     }
 
     fn user_root(&self) -> PathBuf {

@@ -7,11 +7,12 @@ use std::collections::BTreeSet;
 use slint::{ComponentHandle, Model};
 use winosrust_app::choices::Choices;
 use winosrust_app::progress::Board;
-use winosrust_app::sys::fake::Executor;
+use winosrust_app::sys::fake::{self, Executor};
 use winosrust_app::{AppWindow, StepState, Wizard};
 use winosrust_core::plan::Plan;
 use winosrust_core::rules::TweakLevel;
 use winosrust_core::run::{Log, StepStatus};
+use winosrust_core::tweaks::{TweakLevels, Undo};
 
 use common::*;
 
@@ -105,8 +106,13 @@ fn a_skipped_step_names_the_kind_and_name_of_what_it_waited_for() {
         .collect();
     assert!(!skipped.is_empty());
     for row in &skipped {
-        assert_eq!(row.because_kind, "restore", "{}", row.id);
-        assert_ne!(row.because, "restore", "{}", row.id);
+        let waited = if row.id == "tweaks-user" {
+            "tweaks"
+        } else {
+            "restore"
+        };
+        assert_eq!(row.because_kind, waited, "{}", row.id);
+        assert_ne!(row.because, waited, "{}", row.id);
     }
     let restore = rows
         .iter()
@@ -114,4 +120,27 @@ fn a_skipped_step_names_the_kind_and_name_of_what_it_waited_for() {
         .expect("restore row");
     assert_eq!(restore.state, StepState::Failed);
     assert_eq!(restore.detail, "El paso terminó con el código 1.");
+}
+
+#[test]
+fn the_level_screen_marks_every_tweak_that_cannot_be_undone() {
+    let levels = TweakLevels::embedded();
+    let shown = fake::levels();
+    for (index, level) in [
+        (1, TweakLevel::Basico),
+        (2, TweakLevel::Medio),
+        (3, TweakLevel::Extremo),
+    ] {
+        let want = levels
+            .tweak
+            .iter()
+            .filter(|t| t.level == level && t.undo == Undo::No)
+            .count();
+        let marked = shown[index]
+            .notes
+            .iter()
+            .filter(|n| n.as_str() == "Sin deshacer")
+            .count();
+        assert_eq!(marked, want, "{level:?}");
+    }
 }

@@ -72,6 +72,7 @@ struct Run {
     executor: Option<Executor>,
     host: Option<Arc<dyn Host>>,
     live: Option<Live>,
+    blocked: Option<&'static str>,
     ticker: Timer,
     clock: Timer,
 }
@@ -118,7 +119,15 @@ pub fn build_with(
 
     let choices = Rc::new(RefCell::new(Choices::new(&app)));
     wire(&app, &choices);
-    let claimed = host.as_deref().map_or(Ok(()), live::check_claim);
+    let blocked = host
+        .as_deref()
+        .is_some_and(|h| h.elevated())
+        .then_some(live::ELEVATED);
+    let claimed = match (blocked, host.as_deref()) {
+        (Some(reason), _) => Err(reason.to_owned()),
+        (None, Some(h)) => live::check_claim(h),
+        (None, None) => Ok(()),
+    };
     if let Err(text) = &claimed {
         note(&app, text);
     }
@@ -130,6 +139,7 @@ pub fn build_with(
     let explicit = options.resume || options.startup;
     let run: Shared = Rc::new(RefCell::new(Run {
         host,
+        blocked,
         ..Run::default()
     }));
     wire_run(&app, &choices, &run, &appx);

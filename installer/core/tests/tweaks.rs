@@ -638,6 +638,56 @@ fn the_shipped_split_keeps_user_work_out_of_the_elevated_pass() {
     );
 }
 
+#[test]
+fn the_shipped_scripts_fail_when_a_removal_or_an_uninstall_fails() {
+    let (levels, _) = real();
+    let mut scripts = Vec::new();
+    for t in &levels.tweak {
+        for own in [&t.machine, &t.user].into_iter().flatten() {
+            for text in own.invoke.iter().chain(&own.undo) {
+                scripts.push((t.id.as_str(), text.as_str()));
+            }
+        }
+    }
+    for (id, text) in &scripts {
+        for line in text.lines().filter(|l| l.contains("Remove-AppxPackage")) {
+            assert!(line.contains("-ErrorAction Stop"), "{id}: {line}");
+        }
+        if text.contains("winget ") {
+            assert!(text.contains("$LASTEXITCODE"), "{id}: {text}");
+            assert!(text.contains("throw"), "{id}: {text}");
+        }
+    }
+    let onedrive = levels
+        .tweak
+        .iter()
+        .find(|t| t.id == "WPFTweaksRemoveOneDrive")
+        .and_then(|t| t.user.as_ref())
+        .expect("OneDrive user part");
+    let invoke = onedrive.invoke.concat();
+    assert!(invoke.contains("-PassThru"), "{invoke}");
+    let checked = invoke.find(".ExitCode").expect("exit code check");
+    for removal in [
+        "Remove-Item",
+        "Directory]::Delete",
+        "SetEnvironmentVariable",
+    ] {
+        let at = invoke.find(removal).expect(removal);
+        assert!(
+            checked < at,
+            "{removal} runs before the uninstall is checked"
+        );
+    }
+    let undo = onedrive.undo.concat();
+    for flag in [
+        "--silent",
+        "--accept-source-agreements",
+        "--accept-package-agreements",
+    ] {
+        assert!(undo.contains(flag), "{flag}: {undo}");
+    }
+}
+
 fn sha256(data: &[u8]) -> String {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,

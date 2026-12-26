@@ -30,6 +30,7 @@ struct Shell {
     launch_error: bool,
     fail: Vec<String>,
     stop_after: Option<usize>,
+    result_dir: bool,
     seen: Vec<Cmd>,
 }
 
@@ -65,7 +66,11 @@ impl Runner for Shell {
                 };
                 lines.push_str(&format!("{word} {id}\r\n"));
             }
-            fs::write(result, lines)?;
+            if self.result_dir {
+                fs::create_dir_all(result)?;
+            } else {
+                fs::write(result, lines)?;
+            }
         }
         Ok(CmdResult {
             code: self.code,
@@ -450,4 +455,28 @@ fn earlier_winutil_definitions_are_kept_and_a_damaged_file_stops_the_step() {
         assert_eq!(out.status, StepStatus::Failed, "{damaged}");
         assert!(s.runner.seen.is_empty(), "{damaged}");
     }
+}
+
+#[test]
+fn an_unreadable_result_still_leaves_every_id_for_undo() {
+    let (mut s, dir) = system(Shell {
+        code: Some(0),
+        result_dir: true,
+        ..Shell::default()
+    });
+    let out = run(&mut s, &dir, &tweaks(TweakLevel::Medio));
+    assert_eq!(out.status, StepStatus::Failed);
+    let mut want = pass_ids(TweakLevel::Medio, Pass::Machine);
+    let mut kept = undo_ids(&out, true);
+    kept.extend(undo_ids(&out, false));
+    want.sort();
+    kept.sort();
+    assert_eq!(kept, want);
+    assert!(
+        out.tail
+            .iter()
+            .any(|l| l.contains("No se pudo leer el resultado") && l.contains("deshacer")),
+        "{:?}",
+        out.tail
+    );
 }

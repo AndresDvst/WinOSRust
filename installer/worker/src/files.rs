@@ -181,6 +181,28 @@ pub fn read_optional(path: &Path, cap: u64) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
+pub fn empty_dir(dir: &Path) -> io::Result<()> {
+    let entries = match fs::read_dir(dir) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    let mut first = Ok(());
+    for entry in entries {
+        let removed = entry.and_then(|entry| {
+            let path = entry.path();
+            if entry.file_type()?.is_dir() {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path).or_else(|_| fs::remove_dir(&path))
+            }
+        });
+        if first.is_ok() {
+            first = removed;
+        }
+    }
+    first
+}
+
 pub fn append_plain(path: &Path, bytes: &[u8]) -> io::Result<()> {
     match plain(path) {
         Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),

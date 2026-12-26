@@ -38,6 +38,12 @@ pub struct Folders {
     pub app_data: String,
     pub local_app_data: String,
     pub temp: String,
+    pub common_files: String,
+    pub common_files_x86: String,
+    pub public: String,
+    pub user_name: String,
+    pub user_domain: String,
+    pub computer_name: String,
 }
 
 const PATHEXT: &str = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC";
@@ -52,6 +58,12 @@ pub fn clean_env(f: &Folders) -> Vec<(String, String)> {
         "AMD64"
     };
     let cpus = thread::available_parallelism().map_or(1, |n| n.get());
+    let profile = f.profile.as_str();
+    let home_drive = profile
+        .get(..2)
+        .filter(|d| d.ends_with(':'))
+        .unwrap_or_default();
+    let home_path = profile.get(home_drive.len()..).unwrap_or(profile);
     [
         ("SystemRoot", root.to_owned()),
         ("windir", root.to_owned()),
@@ -66,7 +78,17 @@ pub fn clean_env(f: &Folders) -> Vec<(String, String)> {
         ("ProgramFiles", f.program_files.clone()),
         ("ProgramFiles(x86)", f.program_files_x86.clone()),
         ("ProgramW6432", f.program_files.clone()),
+        ("CommonProgramFiles", f.common_files.clone()),
+        ("CommonProgramFiles(x86)", f.common_files_x86.clone()),
+        ("CommonProgramW6432", f.common_files.clone()),
+        ("ALLUSERSPROFILE", f.program_data.clone()),
+        ("PUBLIC", f.public.clone()),
         ("USERPROFILE", f.profile.clone()),
+        ("HOMEDRIVE", home_drive.to_owned()),
+        ("HOMEPATH", home_path.to_owned()),
+        ("USERNAME", f.user_name.clone()),
+        ("USERDOMAIN", f.user_domain.clone()),
+        ("COMPUTERNAME", f.computer_name.clone()),
         ("APPDATA", f.app_data.clone()),
         ("LOCALAPPDATA", f.local_app_data.clone()),
         ("TEMP", f.temp.clone()),

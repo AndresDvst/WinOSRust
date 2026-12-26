@@ -53,3 +53,28 @@ fn error_lines_are_clean_short_and_the_file_stops_growing() {
     assert!(size <= ERROR_CAP, "{size}");
     assert!(size > ERROR_CAP - 2 * LINE as u64, "{size}");
 }
+
+#[cfg(unix)]
+#[test]
+fn emptying_the_temp_folder_keeps_it_and_never_follows_links() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("empty-dir");
+    let _ = fs::remove_dir_all(&root);
+    let temp = root.join("temp");
+    let outside = root.join("outside");
+    fs::create_dir_all(temp.join("nested").join("deeper")).expect("nested");
+    fs::create_dir_all(&outside).expect("outside");
+    fs::write(outside.join("keep.txt"), "keep").expect("keep");
+    fs::write(temp.join("a.tmp"), "a").expect("a");
+    fs::write(temp.join("nested").join("deeper").join("b.tmp"), "b").expect("b");
+    std::os::unix::fs::symlink(&outside, temp.join("link")).expect("link");
+    std::os::unix::fs::symlink(&outside, temp.join("nested").join("link")).expect("nested link");
+    winosrust_worker::files::empty_dir(&temp).expect("empty");
+    assert!(temp.is_dir());
+    assert_eq!(fs::read_dir(&temp).expect("read").count(), 0);
+    assert_eq!(
+        fs::read_to_string(outside.join("keep.txt")).expect("kept"),
+        "keep"
+    );
+    winosrust_worker::files::empty_dir(&root.join("missing"))
+        .expect("a missing folder is already empty");
+}

@@ -71,9 +71,10 @@ fn phases_follow_the_plan() {
     ] {
         assert_eq!(step(&p, id).phase, phase, "{id}");
     }
-    for id in ["tweaks", "tweaks-user", "appx-remove", "drivers"] {
+    for id in ["tweaks", "appx-remove", "drivers"] {
         assert_eq!(step(&p, id).deps, strings(&["restore"]), "{id}");
     }
+    assert_eq!(step(&p, "tweaks-user").deps, strings(&["tweaks"]));
     assert_eq!(
         step(&p, "tweaks").action,
         StepAction::Tweaks(TweakLevel::Medio)

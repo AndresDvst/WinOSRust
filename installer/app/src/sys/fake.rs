@@ -111,7 +111,7 @@ pub fn levels() -> Vec<Level> {
                 ("Carpetas más rápidas", ""),
                 ("Ubicación apagada", "Sin zona horaria automática"),
                 ("Sin compartir descargas", ""),
-                ("Borrar temporales", ""),
+                ("Borrar temporales", "Sin deshacer"),
                 ("«Finalizar tarea» en la barra", ""),
             ],
         ),

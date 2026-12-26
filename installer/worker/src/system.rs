@@ -308,13 +308,15 @@ impl<R: Runner> System<R> {
         };
         let cmd = powershell(&self.root, &script, &args);
         let result = self.runner.run(&cmd, INSTALL_TIMEOUT);
-        let (started, ok) = match read_result(&result_file, &ids) {
-            Ok(found) => found,
-            Err(err) => {
-                return Outcome::failed(&format!(
-                    "No se pudo leer el resultado de los ajustes: {err}"
-                ));
-            }
+        let (started, ok, unread) = match read_result(&result_file, &ids) {
+            Ok((started, ok)) => (started, ok, None),
+            Err(err) => (
+                ids.clone(),
+                Vec::new(),
+                Some(format!(
+                    "No se pudo leer el resultado de los ajustes: {err}. Se guardan todos para poder deshacerlos."
+                )),
+            ),
         };
         let ran: Vec<_> = levels
             .level(level)
@@ -357,6 +359,7 @@ impl<R: Runner> System<R> {
             .filter(|t| ids.contains(&t.id) && !ok.contains(&t.id))
             .map(|t| t.name.as_str())
             .collect();
+        outcome.tail.extend(unread);
         if !missed.is_empty() {
             outcome.status = StepStatus::Failed;
             outcome

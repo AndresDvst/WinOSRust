@@ -22,9 +22,10 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::{
     ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorControl, GetSecurityDescriptorDacl,
-    IsWellKnownSid, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
-    PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES,
-    WinBuiltinAdministratorsSid, WinLocalSystemSid,
+    GetTokenInformation, IsWellKnownSid, LookupAccountSidW, OWNER_SECURITY_INFORMATION,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED,
+    SECURITY_ATTRIBUTES, SID_NAME_USE, TOKEN_ELEVATION, TOKEN_INFORMATION_CLASS, TOKEN_QUERY,
+    TOKEN_USER, TokenElevation, TokenUser, WinBuiltinAdministratorsSid, WinLocalSystemSid,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT,
@@ -45,10 +46,14 @@ use windows_sys::Win32::System::LibraryLoader::{
 };
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
-use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken, WaitForSingleObject,
+};
+use windows_sys::Win32::System::WindowsProgramming::{GetComputerNameW, GetUserNameW};
 use windows_sys::Win32::UI::Shell::{
     FOLDERID_Documents, FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_ProgramData,
-    FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT,
+    FOLDERID_ProgramFiles, FOLDERID_ProgramFilesCommon, FOLDERID_ProgramFilesCommonX86,
+    FOLDERID_ProgramFilesX86, FOLDERID_Public, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT,
     SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
     SHGetKnownFolderPath, ShellExecuteExW,
 };
@@ -62,7 +67,7 @@ use winosrust_core::hw::vendors;
 use winosrust_core::rules::Env;
 
 use crate::WorkerError;
-use crate::files::{ensure_dir, note_error, now, plain, run_id};
+use crate::files::{empty_dir, ensure_dir, note_error, now, plain, run_id};
 use crate::process::{Folders, ProcessRunner, clean_env};
 use crate::system::{FAMILY, System, TAIL, pick_winget};
 use crate::worker::{self, Config};
@@ -70,6 +75,7 @@ use crate::worker::{self, Config};
 const MACHINE_SDDL: &str = "O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)";
 const LOCK_SDDL: &str = "O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)";
 const MICROSOFT: &str = "_8wekyb3d8bbwe";
+const TEMP: &str = "temp";
 const UNDO_LATER: &str = "Deshacer llega en M8.";
 const BOOT_KEY: &str =
     r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters";
@@ -587,8 +593,71 @@ fn text(path: PathBuf) -> io::Result<String> {
     })
 }
 
+fn named(call: impl Fn(PWSTR, *mut u32) -> i32) -> io::Result<String> {
+    let mut buf = [0u16; 512];
+    let mut len = buf.len() as u32;
+    if call(buf.as_mut_ptr(), &mut len) == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(until_nul(&buf))
+}
+
+fn token_info(class: TOKEN_INFORMATION_CLASS) -> io::Result<Vec<u64>> {
+    let mut token: HANDLE = null_mut();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut buf = vec![0u64; 64];
+    let mut len = 0u32;
+    let ok = unsafe {
+        GetTokenInformation(
+            token,
+            class,
+            buf.as_mut_ptr().cast(),
+            (buf.len() * size_of::<u64>()) as u32,
+            &mut len,
+        )
+    };
+    let err = io::Error::last_os_error();
+    unsafe { CloseHandle(token) };
+    if ok == 0 {
+        return Err(err);
+    }
+    Ok(buf)
+}
+
+pub fn elevated() -> io::Result<bool> {
+    let buf = token_info(TokenElevation)?;
+    let info = unsafe { &*buf.as_ptr().cast::<TOKEN_ELEVATION>() };
+    Ok(info.TokenIsElevated != 0)
+}
+
+fn user_domain() -> io::Result<String> {
+    let buf = token_info(TokenUser)?;
+    let user = unsafe { &*buf.as_ptr().cast::<TOKEN_USER>() };
+    let mut name = [0u16; 256];
+    let mut domain = [0u16; 256];
+    let (mut name_len, mut domain_len) = (name.len() as u32, domain.len() as u32);
+    let mut kind: SID_NAME_USE = 0;
+    let ok = unsafe {
+        LookupAccountSidW(
+            null(),
+            user.User.Sid,
+            name.as_mut_ptr(),
+            &mut name_len,
+            domain.as_mut_ptr(),
+            &mut domain_len,
+            &mut kind,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(until_nul(&domain))
+}
+
 fn worker_env(root: &SystemRoot, machine: &Path) -> io::Result<Vec<(String, String)>> {
-    let temp = machine.join("temp");
+    let temp = machine.join(TEMP);
     ensure_dir(&temp)?;
     Ok(clean_env(&Folders {
         system_root: root.clone(),
@@ -599,6 +668,12 @@ fn worker_env(root: &SystemRoot, machine: &Path) -> io::Result<Vec<(String, Stri
         app_data: text(known_folder(&FOLDERID_RoamingAppData)?)?,
         local_app_data: text(local_app_data()?)?,
         temp: text(temp)?,
+        common_files: text(known_folder(&FOLDERID_ProgramFilesCommon)?)?,
+        common_files_x86: text(known_folder(&FOLDERID_ProgramFilesCommonX86)?)?,
+        public: text(known_folder(&FOLDERID_Public)?)?,
+        user_name: named(|buf, len| unsafe { GetUserNameW(buf, len) })?,
+        user_domain: user_domain()?,
+        computer_name: named(|buf, len| unsafe { GetComputerNameW(buf, len) })?,
     }))
 }
 
@@ -640,7 +715,15 @@ fn apply(selection: &Path) -> Result<worker::Report, WorkerError> {
         env: Some(clean),
     };
     let mut exec = System::new(catalog.clone(), winget, root, runner, machine.clone());
-    worker::run(&cfg, &mut exec)
+    let report = worker::run(&cfg, &mut exec);
+    if let Err(err) = empty_dir(&machine.join(TEMP)) {
+        let _ = note_error(
+            &machine,
+            run_id(selection).ok().as_deref(),
+            &format!("No se pudo vaciar la carpeta temporal: {err}"),
+        );
+    }
+    report
 }
 
 pub fn worker_main(task: WorkerTask) -> ExitCode {

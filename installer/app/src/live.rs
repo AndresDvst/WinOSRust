@@ -32,6 +32,8 @@ pub const LOCK: &str = "gui.lock";
 pub const TAKEN: &str = "WinOSRust ya está abierto en otra ventana o sigue instalando en segundo plano. Espera a que termine antes de empezar otra instalación.";
 pub const NOT_READY: &str = "El proceso de administrador no llegó a estar listo para reintentar, así que esta ventana no ejecuta ningún paso.";
 pub const UNCHECKED: &str = "No se pudo comprobar si WinOSRust ya está abierto";
+pub const ELEVATED: &str =
+    "Abre WinOSRust sin \"Ejecutar como administrador\"; ya pedirá permiso cuando haga falta.";
 pub const CRASHED: &str = "La instalación se detuvo por un fallo interno. Revisa el registro.";
 
 pub enum Launched {
@@ -43,6 +45,7 @@ pub enum Launched {
 pub trait Host: Send + Sync {
     fn machine(&self) -> PathBuf;
     fn trusted(&self, machine: &Path) -> bool;
+    fn elevated(&self) -> bool;
     fn user_root(&self) -> PathBuf;
     fn boot(&self) -> Result<String, String>;
     fn poll(&self) -> Duration;

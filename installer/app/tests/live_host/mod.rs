@@ -86,6 +86,7 @@ pub struct TestHost {
     pub boot: Mutex<String>,
     pub denied: AtomicBool,
     pub untrusted: AtomicBool,
+    pub elevated: bool,
     pub hang: AtomicBool,
     pub quiet: Duration,
     pub workers: Mutex<VecDeque<Fake>>,
@@ -111,6 +112,7 @@ impl TestHost {
             boot: Mutex::new("b1".into()),
             denied: AtomicBool::new(false),
             untrusted: AtomicBool::new(false),
+            elevated: false,
             hang: AtomicBool::new(false),
             quiet: Duration::from_secs(20),
             workers: Mutex::new(workers.into()),
@@ -177,6 +179,10 @@ impl Host for TestHost {
 
     fn trusted(&self, machine: &Path) -> bool {
         !self.untrusted.load(Ordering::SeqCst) && machine.is_dir()
+    }
+
+    fn elevated(&self) -> bool {
+        self.elevated
     }
 
     fn user_root(&self) -> PathBuf {

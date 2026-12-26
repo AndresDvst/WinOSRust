@@ -134,6 +134,12 @@ fn the_worker_environment_comes_only_from_known_folders() {
         app_data: r"C:\Users\ana\AppData\Roaming".into(),
         local_app_data: r"C:\Users\ana\AppData\Local".into(),
         temp: r"C:\ProgramData\WinOSRust\temp".into(),
+        common_files: r"C:\Program Files\Common Files".into(),
+        common_files_x86: r"C:\Program Files (x86)\Common Files".into(),
+        public: r"C:\Users\Public".into(),
+        user_name: "ana".into(),
+        user_domain: "PC-ANA".into(),
+        computer_name: "PC-ANA".into(),
     };
     let env = clean_env(&folders);
     let get = |k: &str| {
@@ -159,6 +165,56 @@ fn the_worker_environment_comes_only_from_known_folders() {
     assert_eq!(get("TEMP"), Some(r"C:\ProgramData\WinOSRust\temp"));
     assert_eq!(get("TMP"), get("TEMP"));
     assert_eq!(get("USERPROFILE"), Some(r"C:\Users\ana"));
+    assert_eq!(
+        get("CommonProgramFiles"),
+        Some(r"C:\Program Files\Common Files")
+    );
+    assert_eq!(get("CommonProgramW6432"), get("CommonProgramFiles"));
+    assert_eq!(
+        get("CommonProgramFiles(x86)"),
+        Some(r"C:\Program Files (x86)\Common Files")
+    );
+    assert_eq!(get("ALLUSERSPROFILE"), Some(r"C:\ProgramData"));
+    assert_eq!(get("PUBLIC"), Some(r"C:\Users\Public"));
+    assert_eq!(get("HOMEDRIVE"), Some("C:"));
+    assert_eq!(get("HOMEPATH"), Some(r"\Users\ana"));
+    assert_eq!(get("USERNAME"), Some("ana"));
+    assert_eq!(get("USERDOMAIN"), Some("PC-ANA"));
+    assert_eq!(get("COMPUTERNAME"), Some("PC-ANA"));
+    let mut names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
+    names.sort_unstable();
+    let mut want = vec![
+        "ALLUSERSPROFILE",
+        "APPDATA",
+        "COMPUTERNAME",
+        "ComSpec",
+        "CommonProgramFiles",
+        "CommonProgramFiles(x86)",
+        "CommonProgramW6432",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "LOCALAPPDATA",
+        "NUMBER_OF_PROCESSORS",
+        "OS",
+        "PATH",
+        "PATHEXT",
+        "PROCESSOR_ARCHITECTURE",
+        "PUBLIC",
+        "ProgramData",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+        "SystemDrive",
+        "SystemRoot",
+        "TEMP",
+        "TMP",
+        "USERDOMAIN",
+        "USERNAME",
+        "USERPROFILE",
+        "windir",
+    ];
+    want.sort_unstable();
+    assert_eq!(names, want);
     for absent in [
         "PSModulePath",
         "COR_ENABLE_PROFILING",

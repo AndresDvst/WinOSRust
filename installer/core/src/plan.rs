@@ -266,7 +266,7 @@ pub(crate) fn build(sel: &Selection, selected: &[&App], owners: &[RoleOwner<'_>]
             2,
             Process::User,
             StepAction::TweaksUser(level),
-            restore(),
+            vec!["tweaks".to_owned()],
         ));
     }
     if !sel.appx_remove.is_empty() {
