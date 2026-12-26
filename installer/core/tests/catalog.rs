@@ -717,6 +717,13 @@ fn activated_apps_have_their_pinned_sources() {
             Format::Msi,
             vec![],
         ),
+        (
+            "solidcraft",
+            "https://github.com/tangency-labs/solidcraft/releases/download/v0.73.0/solidcraft-0.73.0-windows-x64.msi",
+            "77766a79b5ae06f7d41ffdef99927e588bd9d31e3e4bdfe519b790e4660d04ff",
+            Format::Msi,
+            vec![],
+        ),
     ] {
         let found = app(id);
         assert_ne!(found.status, Status::EnEspera, "{id}");

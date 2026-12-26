@@ -444,13 +444,13 @@ why_off = "Sin versión aún."
 [[app]]
 id = "solidcraft"
 name = "SolidCraft"
-desc = "de la comunidad"
+desc = "CAD 3D paramétrico"
 mono = "SC"
 screen = "opcionales"
 group = "craft-other"
 rust = true
-status = "en-espera"
-why_off = "Sin repositorio."
+flags = ["joven"]
+source = { kind = "github", url = "https://github.com/tangency-labs/solidcraft/releases/download/v0.73.0/solidcraft-0.73.0-windows-x64.msi", sha256 = "77766a79b5ae06f7d41ffdef99927e588bd9d31e3e4bdfe519b790e4660d04ff", format = "msi" }
 
 [[app]]
 id = "claude-code"

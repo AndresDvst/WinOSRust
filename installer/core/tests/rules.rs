@@ -367,7 +367,7 @@ fn waiting_items_are_off_with_their_reason() {
             reason: Reason::Waiting("rowel".into())
         }]
     );
-    for id in ["rustyrar", "mailcraft", "notecraft"] {
+    for id in ["rustyrar", "mailcraft", "notecraft", "solidcraft"] {
         assert_eq!(avail(&cat, &s, &Env::default(), id), Avail::On, "{id}");
     }
 }
