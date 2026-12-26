@@ -1,3 +1,5 @@
+$env:PSModulePath = "$PSHOME\Modules"
+
 $ErrorActionPreference = 'Stop'
 
 $key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'

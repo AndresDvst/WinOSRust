@@ -318,6 +318,7 @@ fn successful_steps_update_the_state_and_the_record() {
     };
     let mut events = vec![
         ev("tweaks", StepStatus::Ok, vec![tweaks_entry()]),
+        ev("tweaks-user", StepStatus::Ok, vec![]),
         ev("appx-remove", StepStatus::Ok, vec![appx.clone()]),
         ev("install:argus", StepStatus::AlreadyDone, vec![]),
         ev(
@@ -848,6 +849,18 @@ fn applied_levels_and_drivers_need_their_step_to_succeed() {
         ev("drivers", StepStatus::RebootNeeded, vec![]),
     ];
     apply(&mut state, &mut record, &cat, &p, &events).expect("ok");
+    assert_eq!(state.applied.tweak_level, None);
+    let events = [
+        ev("tweaks", StepStatus::Ok, vec![tweaks_entry()]),
+        ev("tweaks-user", StepStatus::Failed, vec![]),
+    ];
+    apply(&mut state, &mut record, &cat, &p, &events).expect("user failed");
+    assert_eq!(state.applied.tweak_level, None);
+    let events = [
+        ev("tweaks-user", StepStatus::Ok, vec![]),
+        ev("tweaks", StepStatus::Ok, vec![tweaks_entry()]),
+    ];
+    apply(&mut state, &mut record, &cat, &p, &events).expect("ok");
     assert_eq!(state.applied.tweak_level, Some(TweakLevel::Medio));
     assert_eq!(
         state.applied.drivers,
@@ -989,5 +1002,45 @@ fn undo_entries_remember_the_process_that_made_them() {
         text.replacen("\"from\": \"user\",", "", 1),
     ] {
         assert!(UndoRecord::from_bytes(bad.as_bytes()).is_err(), "{bad}");
+    }
+}
+
+fn user_tweaks(ids: &[&str], winutil: &str) -> UndoEntry {
+    UndoEntry::Tweaks {
+        run: "r1".into(),
+        step: "tweaks-user".into(),
+        ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+        winutil: winutil.into(),
+        undoable: true,
+    }
+}
+
+#[test]
+fn the_user_tweaks_step_may_only_record_tweaks_of_its_level() {
+    let cat = Catalog::embedded();
+    let mut s = sel(&[]);
+    s.tweak_level = Some(TweakLevel::Medio);
+    let p = plan(&cat, &s);
+    let mut state = State::new(Mode::Installed, "0.1.0", s.clone());
+    let mut record = UndoRecord::new();
+    let own = user_tweaks(&["WPFTweaksEndTaskOnTaskbar"], "26.12.13");
+    let e = ev("tweaks-user", StepStatus::Ok, vec![own.clone()]);
+    apply(&mut state, &mut record, &cat, &p, &[e]).expect("own level");
+    assert_eq!(record.recorded()[0].from, Process::User);
+    assert_eq!(record.entries(), [own]);
+    for bad in [
+        user_tweaks(&["WPFTweaksRemoveOneDrive"], "26.12.13"),
+        user_tweaks(&["WPFTweaksTele"], "26.12.13"),
+        user_tweaks(&["WPFTweaksEndTaskOnTaskbar"], "1.0"),
+        registry("tweaks-user", "argus"),
+    ] {
+        let mut record = UndoRecord::new();
+        let e = ev("tweaks-user", StepStatus::Ok, vec![bad.clone()]);
+        let err = apply(&mut state, &mut record, &cat, &p, &[e]).expect_err("refused");
+        assert!(
+            matches!(err, StateError::Forbidden { .. }),
+            "{bad:?}: {err:?}"
+        );
+        assert!(record.entries().is_empty());
     }
 }

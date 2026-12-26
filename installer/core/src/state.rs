@@ -8,6 +8,7 @@ use crate::catalog::{Action, Catalog, Hive, RegType, Source, WinrustComponent};
 use crate::plan::{Plan, Process, Step, StepAction};
 use crate::rules::{ItemId, Selection, TweakLevel};
 use crate::run::{Event, Log, StepStatus};
+use crate::tweaks::TweakLevels;
 
 pub const SCHEMA: u32 = 1;
 
@@ -361,7 +362,21 @@ fn checked<'p>(plan: &'p Plan, from: Process, event: &Event) -> Result<&'p Step,
             StepAction::Config { actions, .. } => actions,
             _ => &[],
         };
+        let levels = TweakLevels::embedded();
+        let own: Vec<&str> = match &step.action {
+            StepAction::TweaksUser(level) => levels
+                .level(*level)
+                .into_iter()
+                .map(|t| t.id.as_str())
+                .collect(),
+            _ => Vec::new(),
+        };
         let allowed = |e: &UndoEntry| match e {
+            UndoEntry::Tweaks { ids, winutil, .. } => {
+                !own.is_empty()
+                    && *winutil == levels.winutil
+                    && ids.iter().all(|id| own.contains(&id.as_str()))
+            }
             UndoEntry::Registry {
                 hive: Hive::Hkcu,
                 key,
@@ -424,7 +439,18 @@ pub fn apply_event(
         return Ok(());
     }
     match &step.action {
-        StepAction::Tweaks(level) => state.applied.tweak_level = Some(*level),
+        StepAction::Tweaks(level) | StepAction::TweaksUser(level) => {
+            let both = plan
+                .steps
+                .iter()
+                .filter(|s| matches!(s.action, StepAction::Tweaks(_) | StepAction::TweaksUser(_)))
+                .all(|s| {
+                    s.id == event.step || log.status(&s.id).is_some_and(StepStatus::succeeded)
+                });
+            if both {
+                state.applied.tweak_level = Some(*level);
+            }
+        }
         StepAction::Drivers(ids) => state.applied.drivers.extend(ids.iter().cloned()),
         _ => {}
     }

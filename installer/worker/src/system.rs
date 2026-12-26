@@ -14,7 +14,7 @@ use winosrust_core::rules::TweakLevel;
 use winosrust_core::run::StepStatus;
 use winosrust_core::state::UndoEntry;
 use winosrust_core::tweaks::{
-    RESTORE_SCRIPT, TWEAKS_SCRIPT, TweakLevels, Undo, WINUTIL_FUNCTIONS, WINUTIL_TWEAKS,
+    Pass, RESTORE_SCRIPT, TWEAKS_SCRIPT, TweakLevels, Undo, WINUTIL_FUNCTIONS, WINUTIL_TWEAKS,
     definitions,
 };
 use winosrust_core::winget_codes::{WingetClass, classify};
@@ -76,7 +76,7 @@ pub struct System<R: Runner> {
     pub winget: Option<WinPath>,
     pub root: SystemRoot,
     pub runner: R,
-    pub machine: PathBuf,
+    pub work: PathBuf,
     refreshed: bool,
 }
 
@@ -120,34 +120,52 @@ fn remove_stale(path: &Path) -> io::Result<()> {
     }
 }
 
-fn keep_for_undo(undo_dir: &Path, job: &Value) -> io::Result<()> {
+fn damaged(file: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("{} is damaged", file.display()),
+    )
+}
+
+fn keep_for_undo(undo_dir: &Path, winutil: &str, parts: [(Pass, &Value); 2]) -> io::Result<()> {
     let file = undo_dir.join(WINUTIL_USED);
     let bad = |err: serde_json::Error| io::Error::new(io::ErrorKind::InvalidData, err);
     let mut used: Map<String, Value> = match read_optional(&file, FILE_CAP)? {
         Some(bytes) => serde_json::from_slice(&bytes).map_err(bad)?,
         None => Map::new(),
     };
-    let version = job["winutil"].as_str().unwrap_or_default().to_owned();
     let Some(slot) = used
-        .entry(version)
+        .entry(winutil.to_owned())
         .or_insert_with(|| Value::Object(Map::new()))
         .as_object_mut()
     else {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{} is damaged", file.display()),
-        ));
+        return Err(damaged(&file));
     };
-    slot.extend(job["tweaks"].as_object().cloned().unwrap_or_default());
+    for (pass, job) in parts {
+        let key = serde_json::to_value(pass)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let Some(kept) = slot
+            .entry(key)
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+        else {
+            return Err(damaged(&file));
+        };
+        kept.extend(job["tweaks"].as_object().cloned().unwrap_or_default());
+    }
     write_atomic(&file, &serde_json::to_vec_pretty(&used).map_err(bad)?)
 }
 
 fn read_result(path: &Path, ids: &[String]) -> io::Result<(Vec<String>, Vec<String>)> {
     let bytes = read_optional(path, RESULT_CAP)?.unwrap_or_default();
+    let mut started = Vec::new();
     let mut ok = Vec::new();
     let mut failed = Vec::new();
     for line in String::from_utf8_lossy(&bytes).lines() {
         let (into, id) = match line.trim().split_once(' ') {
+            Some(("start", id)) => (&mut started, id),
             Some(("ok", id)) => (&mut ok, id),
             Some(("failed", id)) => (&mut failed, id),
             _ => continue,
@@ -156,8 +174,8 @@ fn read_result(path: &Path, ids: &[String]) -> io::Result<(Vec<String>, Vec<Stri
             into.push(id.to_owned());
         }
     }
-    ok.retain(|id| !failed.contains(id));
-    Ok((ok, failed))
+    ok.retain(|id| started.contains(id) && !failed.contains(id));
+    Ok((started, ok))
 }
 
 impl<R: Runner> System<R> {
@@ -166,20 +184,20 @@ impl<R: Runner> System<R> {
         winget: Option<WinPath>,
         root: SystemRoot,
         runner: R,
-        machine: PathBuf,
+        work: PathBuf,
     ) -> Self {
         System {
             catalog,
             winget,
             root,
             runner,
-            machine,
+            work,
             refreshed: false,
         }
     }
 
     fn scripts(&self, run: &str) -> io::Result<PathBuf> {
-        let dir = machine_run(&self.machine, run).join(SCRIPTS);
+        let dir = machine_run(&self.work, run).join(SCRIPTS);
         place(
             &dir,
             &[
@@ -227,7 +245,7 @@ impl<R: Runner> System<R> {
         }
     }
 
-    pub fn tweaks(&mut self, run: &str, step: &str, level: TweakLevel) -> Outcome {
+    pub fn tweaks(&mut self, run: &str, step: &str, level: TweakLevel, pass: Pass) -> Outcome {
         let levels = TweakLevels::embedded();
         let defs = match definitions(WINUTIL_TWEAKS) {
             Ok(defs) => defs,
@@ -238,19 +256,40 @@ impl<R: Runner> System<R> {
         if let Some(err) = levels.check(&defs, WINUTIL_FUNCTIONS).first() {
             return Outcome::failed(&format!("Los ajustes no pasan la revisión: {err}"));
         }
-        let job = match levels.job(&defs, level) {
-            Ok(job) => job,
-            Err(err) => return Outcome::failed(&format!("No se pudo preparar los ajustes: {err}")),
+        let jobs = [Pass::Machine, Pass::User].map(|p| levels.job(&defs, level, p));
+        let [Ok(machine), Ok(user)] = &jobs else {
+            return Outcome::failed("No se pudo preparar los ajustes.");
         };
-        let ids: Vec<String> = levels.level(level).iter().map(|t| t.id.clone()).collect();
-        let run_dir = machine_run(&self.machine, run);
+        let mut job = if pass == Pass::Machine {
+            machine.clone()
+        } else {
+            user.clone()
+        };
+        job["winget"] = self
+            .winget
+            .as_ref()
+            .map_or(Value::Null, |w| Value::from(w.as_str()));
+        let ids: Vec<String> = job["ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        let run_dir = machine_run(&self.work, run);
         let prepared = self.scripts(run).and_then(|dir| {
             let job_file = dir.join(TWEAKS_JOB);
             let result_file = dir.join(TWEAKS_RESULT);
             let bytes = serde_json::to_vec(&job).map_err(io::Error::other)?;
             write_atomic(&job_file, &bytes)?;
             remove_stale(&result_file)?;
-            keep_for_undo(&self.machine.join("undo"), &job)?;
+            if pass == Pass::Machine {
+                keep_for_undo(
+                    &self.work.join("undo"),
+                    &levels.winutil,
+                    [(Pass::Machine, machine), (Pass::User, user)],
+                )?;
+            }
             let args = vec![
                 "-Job".to_owned(),
                 text_path(&job_file)?,
@@ -269,7 +308,7 @@ impl<R: Runner> System<R> {
         };
         let cmd = powershell(&self.root, &script, &args);
         let result = self.runner.run(&cmd, INSTALL_TIMEOUT);
-        let (ok, failed) = match read_result(&result_file, &ids) {
+        let (started, ok) = match read_result(&result_file, &ids) {
             Ok(found) => found,
             Err(err) => {
                 return Outcome::failed(&format!(
@@ -277,14 +316,14 @@ impl<R: Runner> System<R> {
                 ));
             }
         };
-        let applied: Vec<_> = levels
+        let ran: Vec<_> = levels
             .level(level)
             .into_iter()
-            .filter(|t| ok.contains(&t.id))
+            .filter(|t| started.contains(&t.id))
             .collect();
         let mut undo = Vec::new();
         for undoable in [true, false] {
-            let ids: Vec<String> = applied
+            let ids: Vec<String> = ran
                 .iter()
                 .filter(|t| (t.undo != Undo::No) == undoable)
                 .map(|t| t.id.clone())
@@ -315,7 +354,7 @@ impl<R: Runner> System<R> {
         let missed: Vec<&str> = levels
             .level(level)
             .into_iter()
-            .filter(|t| !ok.contains(&t.id))
+            .filter(|t| ids.contains(&t.id) && !ok.contains(&t.id))
             .map(|t| t.name.as_str())
             .collect();
         if !missed.is_empty() {
@@ -323,8 +362,6 @@ impl<R: Runner> System<R> {
             outcome
                 .tail
                 .push(format!("No se aplicaron: {}.", missed.join(", ")));
-        }
-        if !failed.is_empty() {
             outcome.tail.push(format!(
                 "El registro de WinUtil está en {}.",
                 run_dir.join("logs").display()
@@ -434,7 +471,10 @@ impl<R: Runner> Executor for System<R> {
     fn run(&mut self, run: &str, step: &Step, attempt: &Attempt) -> Outcome {
         let id = match &step.action {
             StepAction::RestorePoint => return self.restore(run),
-            StepAction::Tweaks(level) => return self.tweaks(run, &step.id, *level),
+            StepAction::Tweaks(level) => {
+                return self.tweaks(run, &step.id, *level, Pass::Machine);
+            }
+            StepAction::TweaksUser(level) => return self.tweaks(run, &step.id, *level, Pass::User),
             StepAction::Install(id) => id,
             _ => {
                 return Outcome::failed("Este paso llega en una versión posterior de WinOSRust.");

@@ -74,7 +74,9 @@ struct Gated {
 
 impl Executor for Gated {
     fn run(&mut self, run: &str, step: &Step, attempt: &Attempt) -> Outcome {
-        self.gate.pass();
+        if step.id != "tweaks-user" {
+            self.gate.pass();
+        }
         self.fake.run(run, step, attempt)
     }
 }

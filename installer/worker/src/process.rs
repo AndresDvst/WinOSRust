@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use winosrust_core::args::Cmd;
+use winosrust_core::args::{Cmd, SystemRoot};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CmdResult {
@@ -25,6 +25,59 @@ pub const LINE: usize = 512;
 pub struct ProcessRunner {
     pub tail: usize,
     pub dir: Option<PathBuf>,
+    pub env: Option<Vec<(String, String)>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Folders {
+    pub system_root: SystemRoot,
+    pub program_data: String,
+    pub program_files: String,
+    pub program_files_x86: String,
+    pub profile: String,
+    pub app_data: String,
+    pub local_app_data: String,
+    pub temp: String,
+}
+
+const PATHEXT: &str = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC";
+
+pub fn clean_env(f: &Folders) -> Vec<(String, String)> {
+    let root = f.system_root.as_str().trim_end_matches('\\');
+    let system32 = format!(r"{root}\System32");
+    let drive = root.get(..2).unwrap_or(root);
+    let arch = if cfg!(target_arch = "aarch64") {
+        "ARM64"
+    } else {
+        "AMD64"
+    };
+    let cpus = thread::available_parallelism().map_or(1, |n| n.get());
+    [
+        ("SystemRoot", root.to_owned()),
+        ("windir", root.to_owned()),
+        ("SystemDrive", drive.to_owned()),
+        ("ComSpec", format!(r"{system32}\cmd.exe")),
+        ("PATHEXT", PATHEXT.to_owned()),
+        (
+            "PATH",
+            format!(r"{system32};{system32}\Wbem;{system32}\WindowsPowerShell\v1.0"),
+        ),
+        ("ProgramData", f.program_data.clone()),
+        ("ProgramFiles", f.program_files.clone()),
+        ("ProgramFiles(x86)", f.program_files_x86.clone()),
+        ("ProgramW6432", f.program_files.clone()),
+        ("USERPROFILE", f.profile.clone()),
+        ("APPDATA", f.app_data.clone()),
+        ("LOCALAPPDATA", f.local_app_data.clone()),
+        ("TEMP", f.temp.clone()),
+        ("TMP", f.temp.clone()),
+        ("OS", "Windows_NT".to_owned()),
+        ("PROCESSOR_ARCHITECTURE", arch.to_owned()),
+        ("NUMBER_OF_PROCESSORS", cpus.to_string()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v))
+    .collect()
 }
 
 type Lines = Arc<Mutex<VecDeque<String>>>;
@@ -82,6 +135,9 @@ impl Runner for ProcessRunner {
             .stderr(Stdio::piped());
         if let Some(dir) = &self.dir {
             command.current_dir(dir);
+        }
+        if let Some(env) = &self.env {
+            command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
         }
         #[cfg(windows)]
         {

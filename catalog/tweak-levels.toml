@@ -30,6 +30,7 @@ level = "basico"
 undo = "yes"
 defender = true
 warning = "También desactiva el envío automático de muestras de Microsoft Defender. La protección sigue activa."
+scripts = "machine"
 
 [[tweak]]
 id = "WPFTweaksActivity"
@@ -45,6 +46,7 @@ desc = "El Explorador usa la vista genérica en vez de adivinar el tipo de carpe
 level = "medio"
 undo = "yes"
 warning = "El Explorador deja de agrupar los archivos de las carpetas."
+scripts = "user"
 
 [[tweak]]
 id = "WPFTweaksLocation"
@@ -76,6 +78,16 @@ level = "extremo"
 undo = "no"
 warning = "No se puede deshacer: el panel se reinstala desde la Microsoft Store («Windows Web Experience Pack»)."
 
+[tweak.machine]
+invoke = ['''
+Get-Process -Name '*Widget*' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-AppxPackage Microsoft.WidgetsPlatformRuntime -AllUsers | Remove-AppxPackage -AllUsers
+Get-AppxPackage MicrosoftWindows.Client.WebExperience -AllUsers | Remove-AppxPackage -AllUsers
+''']
+
+[tweak.user]
+invoke = ["Restart-WinOSRustExplorer"]
+
 [[tweak]]
 id = "WPFTweaksRemoveOneDrive"
 name = "Quitar OneDrive"
@@ -83,6 +95,38 @@ desc = "Desinstala OneDrive. Tus archivos se quedan en el equipo."
 level = "extremo"
 undo = "yes"
 warning = "Se desinstala OneDrive y deja de sincronizar. Tus archivos no se borran."
+
+[tweak.machine]
+invoke = ['''
+if (Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\OneSyncSvc') {
+    Set-Service -Name OneSyncSvc -StartupType Disabled
+}
+''']
+undo = ['''
+if (Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\OneSyncSvc') {
+    Set-Service -Name OneSyncSvc -StartupType Automatic
+}
+''']
+
+[tweak.user]
+invoke = ['''
+$setup = Join-Path $env:SystemRoot 'System32\OneDriveSetup.exe'
+if (Test-Path -LiteralPath $setup) {
+    Start-Process -FilePath $setup -ArgumentList '/uninstall' -Wait -ErrorAction Stop
+}
+Get-Process -Name FileCoAuth -ErrorAction SilentlyContinue | Stop-Process -ErrorAction SilentlyContinue
+$leftover = Join-Path $env:LOCALAPPDATA 'Microsoft\OneDrive'
+if (Test-Path -LiteralPath $leftover) {
+    Remove-Item -LiteralPath $leftover -Recurse -Force -ErrorAction Stop
+}
+$folder = $env:OneDrive
+if (-not [string]::IsNullOrWhiteSpace($folder) -and (Test-Path -LiteralPath $folder -PathType Container) -and -not (Get-ChildItem -LiteralPath $folder -Force)) {
+    [System.IO.Directory]::Delete($folder, $false)
+    [Environment]::SetEnvironmentVariable('OneDrive', $null, 'User')
+}
+Restart-WinOSRustExplorer
+''']
+undo = ["winget install Microsoft.Onedrive --source winget"]
 
 [[tweak]]
 id = "WPFTweaksWindowsAI"
@@ -92,6 +136,29 @@ level = "extremo"
 undo = "partial"
 warning = "Solo se puede deshacer en parte: Copilot, Recall y sus componentes no vuelven."
 
+[tweak.machine]
+invoke = ['''
+$Appx = (Get-AppxPackage MicrosoftWindows.Client.CoreAI).PackageFullName
+$Sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+if ($Appx) {
+    New-Item "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\EndOfLife\$Sid\$Appx" -Force | Out-Null
+}
+Get-AppxPackage -AllUsers '*Copilot*' | Remove-AppxPackage -AllUsers
+Get-AppxPackage -AllUsers Microsoft.MicrosoftOfficeHub | Remove-AppxPackage -AllUsers
+if ($Appx) {
+    Remove-AppxPackage $Appx
+}
+if (Get-Service -Name WSAIFabricSvc -ErrorAction SilentlyContinue) {
+    Set-Service -Name WSAIFabricSvc -StartupType Disabled
+}
+if (Get-WindowsOptionalFeature -Online -FeatureName Recall -ErrorAction SilentlyContinue) {
+    Disable-WindowsOptionalFeature -FeatureName Recall -Online -NoRestart -ErrorAction Stop | Out-Null
+}
+''']
+
+[tweak.user]
+invoke = ['winget uninstall -e --name "Copilot" --silent --force --accept-source-agreements 2>$null']
+
 [[tweak]]
 id = "WPFTweaksRightClickMenu"
 name = "Menú contextual clásico"
@@ -99,6 +166,7 @@ desc = "Vuelve el menú del clic derecho de Windows 10."
 level = "extremo"
 undo = "yes"
 warning = "Puede no funcionar en todas las versiones de Windows 11. El Explorador se reinicia."
+scripts = "user"
 
 [[tweak]]
 id = "WPFTweaksDeleteTempFiles"
@@ -106,3 +174,4 @@ name = "Borrar temporales"
 desc = "Vacía las carpetas de archivos temporales."
 level = "medio"
 undo = "no"
+scripts = "user"

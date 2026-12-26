@@ -276,7 +276,10 @@ fn tweak_levels_record_the_change_and_only_apply_upwards() {
     );
     assert_eq!(step_ids(&down), ["summary"]);
     let up = changes(&cat, &applied(&cat, &basico), &medio);
-    assert_eq!(step_ids(&up), ["restore", "tweaks", "summary"]);
+    assert_eq!(
+        step_ids(&up),
+        ["restore", "tweaks", "tweaks-user", "summary"]
+    );
     assert_eq!(
         up.plan.steps[1].action,
         StepAction::Tweaks(TweakLevel::Medio)
@@ -298,7 +301,24 @@ fn a_partial_tweaks_step_is_offered_again() {
             to: Some(TweakLevel::Medio),
         })
     );
-    assert_eq!(step_ids(&again), ["restore", "tweaks", "summary"]);
+    assert_eq!(
+        step_ids(&again),
+        ["restore", "tweaks", "tweaks-user", "summary"]
+    );
+}
+
+#[test]
+fn a_failed_user_tweaks_pass_is_offered_again() {
+    let cat = Catalog::embedded();
+    let mut medio = sel(&[], &[]);
+    medio.tweak_level = Some(TweakLevel::Medio);
+    let state = applied_with(&cat, &medio, &[("tweaks-user", StepStatus::Failed)]);
+    assert_eq!(state.applied.tweak_level, None);
+    let again = changes(&cat, &state, &medio);
+    assert_eq!(
+        step_ids(&again),
+        ["restore", "tweaks", "tweaks-user", "summary"]
+    );
 }
 
 #[test]

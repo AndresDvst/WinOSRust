@@ -187,7 +187,7 @@ pub fn diff(
                 _ => install.contains(item),
             },
             StepAction::Assoc(_) => !assoc.is_empty(),
-            StepAction::Tweaks(_) => sel.tweak_level > old_level,
+            StepAction::Tweaks(_) | StepAction::TweaksUser(_) => sel.tweak_level > old_level,
             _ => false,
         };
         if keep {

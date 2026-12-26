@@ -1,10 +1,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use winosrust_core::rules::TweakLevel;
 use winosrust_core::tweaks::{
-    Definitions, TweakError, TweakLevels, Undo, WINUTIL_FUNCTIONS, WINUTIL_TWEAKS, definitions,
+    Definitions, Pass, TweakError, TweakLevels, Undo, WINUTIL_FUNCTIONS, WINUTIL_TWEAKS,
+    definitions,
 };
 
 const LEVELS: &str = r#"
@@ -24,6 +25,7 @@ name = "B"
 desc = "B"
 level = "medio"
 undo = "no"
+scripts = "user"
 
 [[tweak]]
 id = "WPFTweaksC"
@@ -40,6 +42,10 @@ const TWEAKS: &str = "{
     \"service\": [
       { \"Name\": \"DiagTrack\", \"StartupType\": \"Disabled\", \"OriginalType\": \"Automatic\" },
       { \"Name\": \"SharedAccess\", \"StartupType\": \"Disabled\", \"OriginalType\": \"Automatic\" }
+    ],
+    \"registry\": [
+      { \"Path\": \"HKCU:\\\\Software\\\\A\", \"Name\": \"U\", \"Value\": \"0\", \"Type\": \"DWord\", \"OriginalValue\": \"<RemoveEntry>\" },
+      { \"Path\": \"HKLM:\\\\SOFTWARE\\\\A\", \"Name\": \"M\", \"Value\": \"0\", \"Type\": \"DWord\", \"OriginalValue\": \"<RemoveEntry>\" }
     ]
   },
   \"WPFTweaksB\": {
@@ -77,8 +83,21 @@ fn real() -> (TweakLevels, Definitions) {
     )
 }
 
+fn with(extra: &str) -> TweakLevels {
+    TweakLevels::parse(&format!("{LEVELS}{extra}")).expect("levels")
+}
+
 fn ids(levels: &TweakLevels, level: TweakLevel) -> Vec<&str> {
     levels.level(level).iter().map(|t| t.id.as_str()).collect()
+}
+
+fn job_ids(job: &Value) -> Vec<&str> {
+    job["ids"]
+        .as_array()
+        .expect("ids")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect()
 }
 
 fn edit(defs: &mut Definitions, id: &str, key: &str, value: Value) {
@@ -224,14 +243,14 @@ fn used_entries_never_touch_driver_updates_hosts_or_edge() {
         let (levels, mut defs) = fixture();
         edit(
             &mut defs,
-            "WPFTweaksC",
+            "WPFTweaksB",
             "InvokeScript",
             Value::from(vec![text]),
         );
         assert_eq!(
             levels.check(&defs, FUNCTIONS),
             vec![TweakError::Forbidden {
-                id: "WPFTweaksC".into(),
+                id: "WPFTweaksB".into(),
                 what: what.into()
             }],
             "{text}"
@@ -247,25 +266,45 @@ fn protected_services_are_never_disabled_but_manual_is_allowed() {
         "WdNisSvc",
         "SecurityHealthService",
         "edgeupdatem",
+        "mpssvc",
+        "wscsvc",
+        "Sense",
+        "BITS",
+        "UsoSvc",
     ] {
         let (levels, mut defs) = fixture();
-        let service = serde_json::json!([
+        let disabled = TweakError::DisablesService {
+            id: "WPFTweaksC".into(),
+            service: name.into(),
+        };
+        let service = json!([
             { "Name": name, "StartupType": "Disabled", "OriginalType": "Manual" }
         ]);
-        edit(&mut defs, "WPFTweaksB", "service", service);
+        edit(&mut defs, "WPFTweaksC", "service", service);
         assert_eq!(
             levels.check(&defs, FUNCTIONS),
-            vec![TweakError::DisablesService {
-                id: "WPFTweaksB".into(),
-                service: name.into()
-            }],
+            vec![disabled.clone()],
             "{name}"
         );
-        let manual = serde_json::json!([
+        let manual = json!([
             { "Name": name, "StartupType": "Manual", "OriginalType": "Automatic" }
         ]);
-        edit(&mut defs, "WPFTweaksB", "service", manual);
+        edit(&mut defs, "WPFTweaksC", "service", manual);
         assert_eq!(levels.check(&defs, FUNCTIONS), vec![], "{name}");
+        let start = json!([{
+            "Path": format!(r"HKLM:\SYSTEM\CurrentControlSet\Services\{name}"),
+            "Name": "Start",
+            "Value": "4",
+            "Type": "DWord",
+            "OriginalValue": "2"
+        }]);
+        edit(&mut defs, "WPFTweaksC", "registry", start);
+        assert_eq!(
+            levels.check(&defs, FUNCTIONS),
+            vec![disabled.clone()],
+            "{name}"
+        );
+        let (levels, mut defs) = fixture();
         let script = format!("Set-Service -Name {name} -StartupType Disabled");
         edit(
             &mut defs,
@@ -289,15 +328,15 @@ fn only_a_tweak_marked_for_defender_may_touch_it() {
     let (levels, mut defs) = fixture();
     edit(
         &mut defs,
-        "WPFTweaksA",
+        "WPFTweaksB",
         "InvokeScript",
         Value::from(vec!["Set-MpPreference -SubmitSamplesConsent 2"]),
     );
     assert_eq!(
         levels.check(&defs, FUNCTIONS),
-        vec![TweakError::Defender("WPFTweaksA".into())]
+        vec![TweakError::Defender("WPFTweaksB".into())]
     );
-    let marked = LEVELS.replace("undo = \"yes\"\n", "undo = \"yes\"\ndefender = true\n");
+    let marked = LEVELS.replace("undo = \"no\"\n", "undo = \"no\"\ndefender = true\n");
     let levels = TweakLevels::parse(&marked).expect("levels");
     assert_eq!(levels.check(&defs, FUNCTIONS), vec![]);
     let (real, _) = real();
@@ -334,6 +373,46 @@ fn entries_that_need_functions_we_did_not_copy_are_refused() {
             key: "appx".into()
         }]
     );
+    let (_, defs) = fixture();
+    let levels = with(
+        "\n[tweak.user]\ninvoke = [\"Restart-WinOSRustExplorer\", \"Stop-WinOSRustNothing\"]\n",
+    );
+    assert_eq!(
+        levels.check(&defs, FUNCTIONS),
+        vec![TweakError::MissingFunction {
+            id: "WPFTweaksC".into(),
+            function: "Stop-WinOSRustNothing".into()
+        }]
+    );
+}
+
+#[test]
+fn the_copied_functions_are_scanned_too() {
+    let (levels, defs) = fixture();
+    let bad: &[(&str, &str)] = &[(
+        "Invoke-WinUtilExplorerUpdate.ps1",
+        "function Invoke-WinUtilExplorerUpdate {\n Set-Service -Name WinDefend -StartupType Disabled\n $k = 'DriverSearching'\n Set-MpPreference -DisableRealtimeMonitoring $true\n}\n",
+    )];
+    let file = "Invoke-WinUtilExplorerUpdate.ps1".to_owned();
+    assert_eq!(
+        levels.check(&defs, bad),
+        vec![
+            TweakError::Forbidden {
+                id: file.clone(),
+                what: "DriverSearching".into()
+            },
+            TweakError::DisablesService {
+                id: file.clone(),
+                service: "WinDefend".into()
+            },
+            TweakError::Defender(file),
+        ]
+    );
+    assert!(
+        WINUTIL_FUNCTIONS
+            .iter()
+            .all(|(name, _)| *name != "Invoke-WinUtilExplorerUpdate.ps1")
+    );
 }
 
 #[test]
@@ -350,31 +429,193 @@ fn a_skipped_service_must_exist_in_the_tweak() {
 }
 
 #[test]
-fn the_job_lists_the_level_in_order_and_drops_skipped_services() {
+fn winutil_scripts_need_a_pass_and_registry_entries_a_known_hive() {
+    let (_, defs) = fixture();
+    let levels = TweakLevels::parse(&LEVELS.replace("scripts = \"user\"\n", "")).expect("levels");
+    assert_eq!(
+        levels.check(&defs, FUNCTIONS),
+        vec![TweakError::NoPass("WPFTweaksB".into())]
+    );
+    let (levels, mut defs) = fixture();
+    let path = r"HKU:\.DEFAULT\Software\X";
+    let registry = json!([{ "Path": path, "Name": "Y", "Value": "1", "Type": "DWord" }]);
+    edit(&mut defs, "WPFTweaksC", "registry", registry);
+    assert_eq!(
+        levels.check(&defs, FUNCTIONS),
+        vec![TweakError::UnknownHive {
+            id: "WPFTweaksC".into(),
+            path: path.into()
+        }]
+    );
+}
+
+#[test]
+fn each_tweak_splits_into_an_elevated_and_a_user_pass() {
     let (levels, defs) = fixture();
-    let job = levels.job(&defs, TweakLevel::Medio).expect("job");
-    assert_eq!(job["winutil"], "26.12.13");
-    assert_eq!(job["ids"], serde_json::json!(["WPFTweaksA", "WPFTweaksB"]));
-    let services: Vec<&str> = job["tweaks"]["WPFTweaksA"]["service"]
+    let machine = levels
+        .job(&defs, TweakLevel::Extremo, Pass::Machine)
+        .expect("machine");
+    let user = levels
+        .job(&defs, TweakLevel::Extremo, Pass::User)
+        .expect("user");
+    assert_eq!(
+        (machine["winutil"].as_str(), machine["pass"].as_str()),
+        (Some("26.12.13"), Some("machine"))
+    );
+    assert_eq!(user["pass"], "user");
+    assert_eq!(job_ids(&machine), ["WPFTweaksA", "WPFTweaksC"]);
+    assert_eq!(job_ids(&user), ["WPFTweaksA", "WPFTweaksB"]);
+    let a = &machine["tweaks"]["WPFTweaksA"];
+    let services: Vec<&str> = a["service"]
         .as_array()
         .expect("services")
         .iter()
         .filter_map(|s| s["Name"].as_str())
         .collect();
     assert_eq!(services, ["DiagTrack"]);
-    assert_eq!(job["tweaks"]["WPFTweaksB"], defs["WPFTweaksB"]);
-    assert!(job["tweaks"].get("WPFTweaksC").is_none());
+    assert_eq!(a["registry"].as_array().map(Vec::len), Some(1));
+    assert_eq!(a["registry"][0]["Name"], "M");
+    let a = &user["tweaks"]["WPFTweaksA"];
+    assert!(a.get("service").is_none());
+    assert_eq!(a["registry"].as_array().map(Vec::len), Some(1));
+    assert_eq!(a["registry"][0]["Name"], "U");
+    assert_eq!(
+        user["tweaks"]["WPFTweaksB"]["InvokeScript"],
+        defs["WPFTweaksB"]["InvokeScript"]
+    );
+    let medio = levels
+        .job(&defs, TweakLevel::Medio, Pass::Machine)
+        .expect("medio");
+    assert_eq!(job_ids(&medio), ["WPFTweaksA"]);
 }
 
 #[test]
-fn telemetry_is_applied_whole_and_shared_access_stays_out() {
-    let (levels, defs) = real();
-    let job = levels.job(&defs, TweakLevel::Basico).expect("job");
-    assert_eq!(
-        job["tweaks"]["WPFTweaksTelemetry"],
-        defs["WPFTweaksTelemetry"]
+fn our_scripts_replace_the_winutil_ones_in_each_pass() {
+    let (_, defs) = fixture();
+    let levels = with(
+        "\n[tweak.machine]\ninvoke = [\"Write-Host m\"]\nundo = [\"Write-Host um\"]\n\n[tweak.user]\ninvoke = [\"Write-Host u\"]\n",
     );
-    let services = job["tweaks"]["WPFTweaksServices"]["service"]
+    assert_eq!(levels.check(&defs, FUNCTIONS), vec![]);
+    let machine = levels
+        .job(&defs, TweakLevel::Extremo, Pass::Machine)
+        .expect("machine");
+    let c = &machine["tweaks"]["WPFTweaksC"];
+    assert_eq!(c["InvokeScript"], json!(["Write-Host m"]));
+    assert_eq!(c["UndoScript"], json!(["Write-Host um"]));
+    assert_eq!(c["registry"][0]["Name"], "Y");
+    let user = levels
+        .job(&defs, TweakLevel::Extremo, Pass::User)
+        .expect("user");
+    assert_eq!(
+        user["tweaks"]["WPFTweaksC"]["InvokeScript"],
+        json!(["Write-Host u"])
+    );
+    assert!(user["tweaks"]["WPFTweaksC"].get("UndoScript").is_none());
+}
+
+#[test]
+fn the_elevated_pass_never_touches_user_places() {
+    for text in [
+        r#"Remove-Item "$Env:Temp\*" -Recurse"#,
+        r#"Remove-Item "$Env:TMP\*""#,
+        r#"Join-Path $env:LOCALAPPDATA 'x'"#,
+        r#"$env:APPDATA"#,
+        r#"$env:USERPROFILE"#,
+        r#"Join-Path $HOME 'x'"#,
+        r#"Get-Acl -LiteralPath $Env:OneDrive"#,
+        "Set-Acl -LiteralPath C:\\x",
+        "icacls C:\\x /deny",
+        "Set-ItemProperty -Path HKCU:\\Software\\X",
+        "reg add HKEY_CURRENT_USER\\Software\\X",
+        "powershell.exe -NoProfile -Command x",
+        "pwsh -c x",
+        "taskkill.exe /F /IM explorer.exe",
+        "Start-Process explorer.exe",
+        "winget uninstall --name Copilot",
+        r"Remove-Item 'C:\ProgramData\Microsoft OneDrive' -Recurse",
+        r"Remove-Item 'C:\Users\Public\x'",
+    ] {
+        let (_, defs) = fixture();
+        let toml = format!("\n[tweak.machine]\ninvoke = ['''{text}''']\n");
+        let errors = with(&toml).check(&defs, FUNCTIONS);
+        assert!(
+            !errors.is_empty()
+                && errors
+                    .iter()
+                    .all(|e| matches!(e, TweakError::Elevated { id, .. } if id == "WPFTweaksC")),
+            "{text}: {errors:?}"
+        );
+        let user = format!("\n[tweak.user]\ninvoke = ['''{text}''']\n");
+        let errors = with(&user).check(&defs, FUNCTIONS);
+        assert!(
+            errors
+                .iter()
+                .all(|e| !matches!(e, TweakError::Elevated { .. })),
+            "{text}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn the_shipped_split_keeps_user_work_out_of_the_elevated_pass() {
+    let (levels, defs) = real();
+    let job = |level, pass| levels.job(&defs, level, pass).expect("job");
+    assert_eq!(job_ids(&job(TweakLevel::Basico, Pass::Machine)).len(), 4);
+    assert_eq!(
+        job_ids(&job(TweakLevel::Basico, Pass::User)),
+        ["WPFTweaksTelemetry"]
+    );
+    assert_eq!(job_ids(&job(TweakLevel::Medio, Pass::Machine)).len(), 7);
+    assert_eq!(
+        job_ids(&job(TweakLevel::Medio, Pass::User)),
+        [
+            "WPFTweaksTelemetry",
+            "WPFTweaksDisableExplorerAutoDiscovery",
+            "WPFTweaksEndTaskOnTaskbar",
+            "WPFTweaksDeleteTempFiles"
+        ]
+    );
+    let machine = job(TweakLevel::Extremo, Pass::Machine);
+    let user = job(TweakLevel::Extremo, Pass::User);
+    assert_eq!(job_ids(&machine).len(), 10);
+    assert_eq!(job_ids(&user).len(), 8);
+    let elevated: String = machine["tweaks"]
+        .as_object()
+        .expect("tweaks")
+        .values()
+        .flat_map(|t| ["InvokeScript", "UndoScript"].map(|k| t[k].to_string()))
+        .collect::<String>()
+        .to_ascii_lowercase();
+    for banned in [
+        "hkcu:",
+        "$env:temp",
+        "localappdata",
+        "$env:onedrive",
+        "set-acl",
+        "icacls",
+        "powershell.exe",
+        "taskkill",
+        "winget",
+        "explorer",
+        "programdata",
+    ] {
+        assert!(!elevated.contains(banned), "{banned}");
+    }
+    let telemetry = &defs["WPFTweaksTelemetry"];
+    let regs = |job: &Value| {
+        job["tweaks"]["WPFTweaksTelemetry"]["registry"]
+            .as_array()
+            .map_or(0, Vec::len)
+    };
+    assert_eq!(
+        regs(&machine) + regs(&user),
+        telemetry["registry"].as_array().expect("registry").len()
+    );
+    let tm = &machine["tweaks"]["WPFTweaksTelemetry"];
+    assert_eq!(tm["service"], telemetry["service"]);
+    assert_eq!(tm["InvokeScript"], telemetry["InvokeScript"]);
+    assert_eq!(tm["UndoScript"], telemetry["UndoScript"]);
+    let services = machine["tweaks"]["WPFTweaksServices"]["service"]
         .as_array()
         .expect("services");
     assert_eq!(services.len(), 4);
@@ -383,6 +624,9 @@ fn telemetry_is_applied_whole_and_shared_access_stays_out() {
             .iter()
             .all(|s| s["Name"].as_str() != Some("SharedAccess"))
     );
+    assert!(machine["tweaks"].get("WPFTweaksDeleteTempFiles").is_none());
+    let onedrive_undo = user["tweaks"]["WPFTweaksRemoveOneDrive"]["UndoScript"].to_string();
+    assert!(onedrive_undo.contains("winget install"), "{onedrive_undo}");
     assert_eq!(
         levels
             .level(TweakLevel::Extremo)

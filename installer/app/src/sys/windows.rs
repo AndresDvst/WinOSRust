@@ -85,13 +85,14 @@ impl Host for WindowsHost {
         let runner = ProcessRunner {
             tail: TAIL,
             dir: Some(self.system32()),
+            env: None,
         };
         Box::new(System::new(
             Catalog::embedded(),
             winget,
             self.root.clone(),
             runner,
-            self.machine.clone(),
+            self.user_root.clone(),
         ))
     }
 

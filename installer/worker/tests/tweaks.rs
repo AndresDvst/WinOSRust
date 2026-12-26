@@ -5,18 +5,23 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use serde_json::Value;
-use winosrust_core::args::{Cmd, SystemRoot};
+use winosrust_core::args::{Cmd, SystemRoot, WinPath};
 use winosrust_core::catalog::Catalog;
 use winosrust_core::plan::{Plan, Process, Step, StepAction};
 use winosrust_core::rules::{Selection, TweakLevel};
 use winosrust_core::run::{Event, Log, StepStatus};
 use winosrust_core::state::{Mode, State, UndoEntry, UndoRecord, apply_event, undo_plan};
-use winosrust_core::tweaks::{RESTORE_SCRIPT, TWEAKS_SCRIPT, TweakLevels, WINUTIL_FUNCTIONS};
+use winosrust_core::tweaks::{
+    Pass, RESTORE_SCRIPT, TWEAKS_SCRIPT, TweakLevels, WINUTIL_FUNCTIONS, WINUTIL_TWEAKS,
+    definitions,
+};
 use winosrust_worker::exec::{Attempt, Executor, Outcome};
 use winosrust_worker::process::{CmdResult, Runner};
 use winosrust_worker::system::{SCRIPTS, System, TWEAKS_JOB, TWEAKS_RESULT, WINUTIL_USED};
 
 const POWERSHELL: &str = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+const WINGET: &str = r"C:\Program Files\WindowsApps\Microsoft.DesktopAppInstaller_1.25.390.0_x64__8wekyb3d8bbwe\winget.exe";
+const MODULES: &str = "$env:PSModulePath = \"$PSHOME\\Modules\"";
 
 #[derive(Default)]
 struct Shell {
@@ -41,22 +46,26 @@ impl Runner for Shell {
         }
         if let (Some(job), Some(result)) = (arg(cmd, "-Job"), arg(cmd, "-Result")) {
             let job: Value = serde_json::from_slice(&fs::read(job)?).map_err(io::Error::other)?;
-            let lines: Vec<String> = job["ids"]
+            let mut lines = String::new();
+            for (n, id) in job["ids"]
                 .as_array()
                 .expect("ids")
                 .iter()
                 .filter_map(Value::as_str)
-                .take(self.stop_after.unwrap_or(usize::MAX))
-                .map(|id| {
-                    let word = if self.fail.iter().any(|f| f == id) {
-                        "failed"
-                    } else {
-                        "ok"
-                    };
-                    format!("{word} {id}\r\n")
-                })
-                .collect();
-            fs::write(result, lines.concat())?;
+                .enumerate()
+            {
+                lines.push_str(&format!("start {id}\r\n"));
+                if self.stop_after.is_some_and(|stop| n >= stop) {
+                    break;
+                }
+                let word = if self.fail.iter().any(|f| f == id) {
+                    "failed"
+                } else {
+                    "ok"
+                };
+                lines.push_str(&format!("{word} {id}\r\n"));
+            }
+            fs::write(result, lines)?;
         }
         Ok(CmdResult {
             code: self.code,
@@ -66,7 +75,7 @@ impl Runner for Shell {
     }
 }
 
-fn machine() -> PathBuf {
+fn folder() -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "tweaks-{}-{}",
@@ -74,21 +83,29 @@ fn machine() -> PathBuf {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("undo")).expect("undo");
     fs::create_dir_all(dir.join("runs").join("r1")).expect("run");
     dir
 }
 
-fn system(shell: Shell) -> (System<Shell>, PathBuf) {
-    let dir = machine();
-    let s = System::new(
+fn machine() -> PathBuf {
+    let dir = folder();
+    fs::create_dir_all(dir.join("undo")).expect("undo");
+    dir
+}
+
+fn system_in(shell: Shell, dir: PathBuf) -> System<Shell> {
+    System::new(
         Catalog::embedded(),
-        None,
+        Some(WinPath::new(WINGET).expect("winget")),
         SystemRoot::new(r"C:\Windows").expect("root"),
         shell,
-        dir.clone(),
-    );
-    (s, dir)
+        dir,
+    )
+}
+
+fn system(shell: Shell) -> (System<Shell>, PathBuf) {
+    let dir = machine();
+    (system_in(shell, dir.clone()), dir)
 }
 
 fn ok_shell() -> Shell {
@@ -98,18 +115,26 @@ fn ok_shell() -> Shell {
     }
 }
 
-fn step(id: &str, action: StepAction) -> Step {
+fn step(id: &str, process: Process, action: StepAction) -> Step {
     Step {
         id: id.into(),
         phase: 2,
-        process: Process::Worker,
+        process,
         action,
         deps: vec![],
     }
 }
 
 fn tweaks(level: TweakLevel) -> Step {
-    step("tweaks", StepAction::Tweaks(level))
+    step("tweaks", Process::Worker, StepAction::Tweaks(level))
+}
+
+fn user_tweaks(level: TweakLevel) -> Step {
+    step("tweaks-user", Process::User, StepAction::TweaksUser(level))
+}
+
+fn restore() -> Step {
+    step("restore", Process::Worker, StepAction::RestorePoint)
 }
 
 fn run(s: &mut System<Shell>, dir: &Path, step: &Step) -> Outcome {
@@ -121,11 +146,17 @@ fn scripts(dir: &Path) -> PathBuf {
     dir.join("runs").join("r1").join(SCRIPTS)
 }
 
-fn level_ids(level: TweakLevel) -> Vec<String> {
-    TweakLevels::embedded()
-        .level(level)
+fn pass_ids(level: TweakLevel, pass: Pass) -> Vec<String> {
+    let defs = definitions(WINUTIL_TWEAKS).expect("tweaks.json");
+    let job = TweakLevels::embedded()
+        .job(&defs, level, pass)
+        .expect("job");
+    job["ids"]
+        .as_array()
+        .expect("ids")
         .iter()
-        .map(|t| t.id.clone())
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
         .collect()
 }
 
@@ -140,10 +171,33 @@ fn undo_ids(out: &Outcome, want: bool) -> Vec<String> {
         .collect()
 }
 
+fn read_job(dir: &Path) -> Value {
+    serde_json::from_slice(&fs::read(scripts(dir).join(TWEAKS_JOB)).expect("job")).expect("json")
+}
+
+#[test]
+fn both_scripts_first_reset_the_module_path_to_the_system_one() {
+    let first = |text: &str| {
+        text.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .find(|l| {
+                !(l.starts_with("param(")
+                    || l.starts_with("[Parameter")
+                    || l.starts_with("[switch]")
+                    || *l == ")")
+            })
+            .map(str::to_owned)
+    };
+    assert_eq!(first(RESTORE_SCRIPT).as_deref(), Some(MODULES));
+    assert_eq!(first(TWEAKS_SCRIPT).as_deref(), Some(MODULES));
+    assert!(TWEAKS_SCRIPT.contains("function winget"));
+}
+
 #[test]
 fn the_restore_point_runs_the_embedded_script_from_the_run_folder() {
     let (mut s, dir) = system(ok_shell());
-    let out = run(&mut s, &dir, &step("restore", StepAction::RestorePoint));
+    let out = run(&mut s, &dir, &restore());
     assert_eq!((out.status, out.code), (StepStatus::Ok, Some(0)));
     assert!(out.undo.is_empty());
     let cmd = &s.runner.seen[0];
@@ -160,7 +214,7 @@ fn a_restore_point_that_cannot_be_made_fails_with_a_reason() {
         code: Some(1),
         ..Shell::default()
     });
-    let out = run(&mut s, &dir, &step("restore", StepAction::RestorePoint));
+    let out = run(&mut s, &dir, &restore());
     assert_eq!((out.status, out.code), (StepStatus::Failed, Some(1)));
     assert!(
         out.tail
@@ -173,13 +227,13 @@ fn a_restore_point_that_cannot_be_made_fails_with_a_reason() {
         launch_error: true,
         ..Shell::default()
     });
-    let out = run(&mut s, &dir, &step("restore", StepAction::RestorePoint));
+    let out = run(&mut s, &dir, &restore());
     assert_eq!(out.status, StepStatus::Failed);
     assert!(out.tail.iter().any(|l| l.contains("no such file")));
 }
 
 #[test]
-fn tweaks_apply_the_level_with_the_copied_winutil_functions() {
+fn the_elevated_pass_runs_only_its_part_with_the_resolved_winget() {
     let (mut s, dir) = system(ok_shell());
     let out = run(&mut s, &dir, &tweaks(TweakLevel::Medio));
     assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
@@ -199,28 +253,53 @@ fn tweaks_apply_the_level_with_the_copied_winutil_functions() {
         let copied = fs::read_to_string(folder.join("winutil").join(name)).expect(name);
         assert_eq!(&copied, text, "{name}");
     }
-    let job: Value =
-        serde_json::from_slice(&fs::read(folder.join(TWEAKS_JOB)).expect("job")).expect("json");
+    let job = read_job(&dir);
+    assert_eq!(job["pass"], "machine");
+    assert_eq!(job["winget"], WINGET);
     let ids: Vec<&str> = job["ids"]
         .as_array()
         .expect("ids")
         .iter()
         .filter_map(Value::as_str)
         .collect();
-    assert_eq!(ids, level_ids(TweakLevel::Medio));
-    assert_eq!(ids.len(), 10);
-    let services = job["tweaks"]["WPFTweaksServices"]["service"].to_string();
-    assert!(!services.contains("SharedAccess"), "{services}");
+    assert_eq!(ids, pass_ids(TweakLevel::Medio, Pass::Machine));
+    assert_eq!(ids.len(), 7);
+    let text = job["tweaks"].to_string();
+    assert!(!text.contains("HKCU"), "{text}");
+    assert!(!text.contains("SharedAccess"), "{text}");
 }
 
 #[test]
-fn applied_tweaks_leave_undo_entries_and_the_winutil_definitions() {
+fn the_user_pass_runs_from_the_user_folder_and_keeps_no_machine_files() {
+    let dir = folder();
+    let mut s = system_in(ok_shell(), dir.clone());
+    let out = run(&mut s, &dir, &user_tweaks(TweakLevel::Medio));
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    let cmd = &s.runner.seen[0];
+    assert_eq!(arg(cmd, "-File"), scripts(&dir).join("tweaks.ps1").to_str());
+    let job = read_job(&dir);
+    assert_eq!(job["pass"], "user");
+    let ids: Vec<&str> = job["ids"]
+        .as_array()
+        .expect("ids")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(ids, pass_ids(TweakLevel::Medio, Pass::User));
+    assert!(!dir.join("undo").exists());
+    assert!(out.undo.iter().all(|e| e.step() == "tweaks-user"));
+    assert_eq!(undo_ids(&out, false), ["WPFTweaksDeleteTempFiles"]);
+}
+
+#[test]
+fn applied_tweaks_leave_undo_entries_and_the_definitions_of_both_passes() {
     let (mut s, dir) = system(ok_shell());
     let out = run(&mut s, &dir, &tweaks(TweakLevel::Medio));
-    let mut undoable = level_ids(TweakLevel::Medio);
-    undoable.retain(|id| id != "WPFTweaksDeleteTempFiles");
-    assert_eq!(undo_ids(&out, true), undoable);
-    assert_eq!(undo_ids(&out, false), ["WPFTweaksDeleteTempFiles"]);
+    assert_eq!(
+        undo_ids(&out, true),
+        pass_ids(TweakLevel::Medio, Pass::Machine)
+    );
+    assert!(undo_ids(&out, false).is_empty());
     assert!(out.undo.iter().all(|e| matches!(
         e,
         UndoEntry::Tweaks { run, step, winutil, .. }
@@ -230,50 +309,60 @@ fn applied_tweaks_leave_undo_entries_and_the_winutil_definitions() {
         &fs::read(dir.join("undo").join(WINUTIL_USED)).expect("winutil-used.json"),
     )
     .expect("json");
-    let kept = used["26.12.13"].as_object().expect("version");
-    assert_eq!(kept.len(), 10);
-    assert!(kept["WPFTweaksDisableExplorerAutoDiscovery"]["UndoScript"].is_array());
+    let kept = &used["26.12.13"];
+    assert_eq!(kept["machine"].as_object().map(|m| m.len()), Some(7));
+    assert_eq!(kept["user"].as_object().map(|m| m.len()), Some(4));
+    assert!(kept["user"]["WPFTweaksDisableExplorerAutoDiscovery"]["UndoScript"].is_array());
+
+    let user_dir = folder();
+    let mut gui = system_in(ok_shell(), user_dir.clone());
+    let user_out = run(&mut gui, &user_dir, &user_tweaks(TweakLevel::Medio));
 
     let medio = Selection {
         tweak_level: Some(TweakLevel::Medio),
         ..Selection::default()
     };
     let plan = Plan {
-        steps: vec![tweaks(TweakLevel::Medio)],
+        steps: vec![tweaks(TweakLevel::Medio), user_tweaks(TweakLevel::Medio)],
         ..Plan::default()
     };
-    let event = Event {
+    let event = |step: &str, out: &Outcome| Event {
         t: 1,
         boot: "b1".into(),
-        step: "tweaks".into(),
+        step: step.into(),
         status: out.status,
         code: out.code,
         ms: 1,
         tail: out.tail.clone(),
         undo: out.undo.clone(),
     };
+    let events = [event("tweaks", &out), event("tweaks-user", &user_out)];
     let mut state = State::new(Mode::Installed, "0.1.0", medio);
     let mut record = UndoRecord::new();
-    let log = Log::from_events(std::slice::from_ref(&event));
-    apply_event(
-        &mut state,
-        &mut record,
-        &Catalog::embedded(),
-        &plan,
-        &log,
-        Process::Worker,
-        "r1",
-        &event,
-    )
-    .expect("apply");
+    let log = Log::from_events(events.iter());
+    for (e, from) in events.iter().zip([Process::Worker, Process::User]) {
+        apply_event(
+            &mut state,
+            &mut record,
+            &Catalog::embedded(),
+            &plan,
+            &log,
+            from,
+            "r1",
+            e,
+        )
+        .expect("apply");
+    }
     assert_eq!(state.applied.tweak_level, Some(TweakLevel::Medio));
     assert_eq!(state.tweaks.len(), 10);
+    let from: Vec<Process> = record.recorded().iter().map(|r| r.from).collect();
+    assert_eq!(from, [Process::Worker, Process::User, Process::User]);
     let undo = undo_plan(&record);
-    assert_eq!((undo.steps.len(), undo.cannot.len()), (1, 1));
+    assert_eq!((undo.steps.len(), undo.cannot.len()), (2, 1));
 }
 
 #[test]
-fn a_tweak_that_fails_fails_the_step_and_keeps_undo_for_the_rest() {
+fn a_tweak_that_fails_fails_the_step_but_stays_undoable() {
     let (mut s, dir) = system(Shell {
         code: Some(1),
         fail: vec!["WPFTweaksLocation".into()],
@@ -286,13 +375,15 @@ fn a_tweak_that_fails_fails_the_step_and_keeps_undo_for_the_rest() {
         "{:?}",
         out.tail
     );
-    let undone = undo_ids(&out, true);
-    assert_eq!(undone.len(), 8);
-    assert!(!undone.contains(&"WPFTweaksLocation".to_owned()));
+    assert_eq!(
+        undo_ids(&out, true),
+        pass_ids(TweakLevel::Medio, Pass::Machine)
+    );
 }
 
 #[test]
-fn a_run_cut_short_only_records_what_finished() {
+fn a_run_cut_short_records_every_tweak_that_started() {
+    let machine = pass_ids(TweakLevel::Basico, Pass::Machine);
     let (mut s, dir) = system(Shell {
         code: Some(0),
         stop_after: Some(2),
@@ -300,10 +391,7 @@ fn a_run_cut_short_only_records_what_finished() {
     });
     let out = run(&mut s, &dir, &tweaks(TweakLevel::Basico));
     assert_eq!(out.status, StepStatus::Failed);
-    assert_eq!(
-        undo_ids(&out, true),
-        ["WPFTweaksConsumerFeatures", "WPFTweaksWPBT"]
-    );
+    assert_eq!(undo_ids(&out, true), machine[..3]);
     let (mut s, dir) = system(Shell {
         timed_out: true,
         stop_after: Some(1),
@@ -312,7 +400,7 @@ fn a_run_cut_short_only_records_what_finished() {
     let out = run(&mut s, &dir, &tweaks(TweakLevel::Basico));
     assert_eq!((out.status, out.code), (StepStatus::Failed, None));
     assert!(out.tail.iter().any(|l| l.contains("tiempo")));
-    assert_eq!(undo_ids(&out, true), ["WPFTweaksConsumerFeatures"]);
+    assert_eq!(undo_ids(&out, true), machine[..2]);
 }
 
 #[test]
@@ -323,9 +411,9 @@ fn a_result_left_by_an_earlier_attempt_is_not_trusted() {
     });
     let folder = scripts(&dir);
     fs::create_dir_all(&folder).expect("scripts");
-    let stale: String = level_ids(TweakLevel::Basico)
+    let stale: String = pass_ids(TweakLevel::Basico, Pass::Machine)
         .iter()
-        .map(|id| format!("ok {id}\n"))
+        .map(|id| format!("start {id}\nok {id}\n"))
         .collect();
     fs::write(folder.join(TWEAKS_RESULT), stale).expect("stale");
     let out = run(&mut s, &dir, &tweaks(TweakLevel::Basico));
@@ -339,18 +427,27 @@ fn earlier_winutil_definitions_are_kept_and_a_damaged_file_stops_the_step() {
     let used = dir.join("undo").join(WINUTIL_USED);
     fs::write(
         &used,
-        r#"{"25.01.01": {"WPFTweaksOld": {"UndoScript": ["x"]}}}"#,
+        r#"{"25.01.01": {"machine": {"WPFTweaksOld": {"UndoScript": ["x"]}}, "user": {}}}"#,
     )
     .expect("old");
     let out = run(&mut s, &dir, &tweaks(TweakLevel::Basico));
     assert_eq!(out.status, StepStatus::Ok);
     let kept: Value = serde_json::from_slice(&fs::read(&used).expect("used")).expect("json");
-    assert!(kept["25.01.01"]["WPFTweaksOld"].is_object());
-    assert_eq!(kept["26.12.13"].as_object().expect("new").len(), 4);
+    assert!(kept["25.01.01"]["machine"]["WPFTweaksOld"].is_object());
+    assert_eq!(
+        kept["26.12.13"]["machine"].as_object().expect("new").len(),
+        4
+    );
 
-    let (mut s, dir) = system(ok_shell());
-    fs::write(dir.join("undo").join(WINUTIL_USED), "{not json").expect("damaged");
-    let out = run(&mut s, &dir, &tweaks(TweakLevel::Basico));
-    assert_eq!(out.status, StepStatus::Failed);
-    assert!(s.runner.seen.is_empty());
+    for damaged in [
+        "{not json",
+        r#"{"26.12.13": []}"#,
+        r#"{"26.12.13": {"machine": 1}}"#,
+    ] {
+        let (mut s, dir) = system(ok_shell());
+        fs::write(dir.join("undo").join(WINUTIL_USED), damaged).expect("damaged");
+        let out = run(&mut s, &dir, &tweaks(TweakLevel::Basico));
+        assert_eq!(out.status, StepStatus::Failed, "{damaged}");
+        assert!(s.runner.seen.is_empty(), "{damaged}");
+    }
 }

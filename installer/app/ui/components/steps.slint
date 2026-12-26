@@ -81,6 +81,9 @@ export global Steps {
         if kind == "tweaks" {
             return @tr("Ajustes del nivel {}", Wizard.levels[Wizard.level].name);
         }
+        if kind == "tweaks-user" {
+            return @tr("Ajustes de tu cuenta del nivel {}", Wizard.levels[Wizard.level].name);
+        }
         if kind == "appx" {
             return @tr("Quitar {} apps preinstaladas", name);
         }

@@ -48,6 +48,7 @@ pub enum Process {
 pub enum StepAction {
     RestorePoint,
     Tweaks(TweakLevel),
+    TweaksUser(TweakLevel),
     AppxRemove(Vec<String>),
     Drivers(Vec<String>),
     Scoop,
@@ -258,6 +259,13 @@ pub(crate) fn build(sel: &Selection, selected: &[&App], owners: &[RoleOwner<'_>]
             2,
             Process::Worker,
             StepAction::Tweaks(level),
+            restore(),
+        ));
+        steps.push(step(
+            "tweaks-user",
+            2,
+            Process::User,
+            StepAction::TweaksUser(level),
             restore(),
         ));
     }

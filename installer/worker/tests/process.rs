@@ -2,8 +2,8 @@
 
 use std::time::{Duration, Instant};
 
-use winosrust_core::args::Cmd;
-use winosrust_worker::process::{LINE, ProcessRunner, Runner};
+use winosrust_core::args::{Cmd, SystemRoot};
+use winosrust_worker::process::{Folders, LINE, ProcessRunner, Runner, clean_env};
 
 fn sh(script: &str) -> Cmd {
     Cmd {
@@ -14,7 +14,11 @@ fn sh(script: &str) -> Cmd {
 
 #[test]
 fn the_exit_code_and_the_last_lines_are_kept() {
-    let mut runner = ProcessRunner { tail: 3, dir: None };
+    let mut runner = ProcessRunner {
+        tail: 3,
+        dir: None,
+        env: None,
+    };
     let out = runner
         .run(
             &sh("echo one; echo two; echo; echo three; echo four; exit 7"),
@@ -32,7 +36,11 @@ fn the_exit_code_and_the_last_lines_are_kept() {
 
 #[test]
 fn a_command_that_runs_too_long_is_killed() {
-    let mut runner = ProcessRunner { tail: 3, dir: None };
+    let mut runner = ProcessRunner {
+        tail: 3,
+        dir: None,
+        env: None,
+    };
     let start = Instant::now();
     let out = runner
         .run(&sh("echo started; sleep 30"), Duration::from_millis(300))
@@ -49,7 +57,11 @@ fn a_command_that_runs_too_long_is_killed() {
 
 #[test]
 fn a_missing_program_is_an_error() {
-    let mut runner = ProcessRunner { tail: 3, dir: None };
+    let mut runner = ProcessRunner {
+        tail: 3,
+        dir: None,
+        env: None,
+    };
     let missing = Cmd {
         program: "/no/such/program".into(),
         args: vec![],
@@ -59,7 +71,11 @@ fn a_missing_program_is_an_error() {
 
 #[test]
 fn carriage_returns_split_lines_and_long_lines_are_cut() {
-    let mut runner = ProcessRunner { tail: 4, dir: None };
+    let mut runner = ProcessRunner {
+        tail: 4,
+        dir: None,
+        env: None,
+    };
     let out = runner
         .run(
             &sh("printf '10%%\\r50%%\\r100%%\\r\\nok\\n'; head -c 100000 /dev/zero | tr '\\0' x"),
@@ -82,10 +98,80 @@ fn the_command_runs_in_the_given_folder() {
     let mut runner = ProcessRunner {
         tail: 1,
         dir: Some(dir.clone()),
+        env: None,
     };
     let out = runner
         .run(&sh("pwd -P"), Duration::from_secs(10))
         .expect("run");
     let want = dir.canonicalize().expect("canonical");
     assert_eq!(out.tail, [want.display().to_string()]);
+}
+
+#[test]
+fn a_clean_environment_replaces_everything_the_parent_had() {
+    let mut runner = ProcessRunner {
+        tail: 1,
+        dir: None,
+        env: Some(vec![("WINOSRUST_ONLY".into(), "yes".into())]),
+    };
+    let out = runner
+        .run(
+            &sh("echo \"$WINOSRUST_ONLY|$HOME|$CARGO|$PSModulePath\""),
+            Duration::from_secs(10),
+        )
+        .expect("run");
+    assert_eq!(out.tail, ["yes|||"]);
+}
+
+#[test]
+fn the_worker_environment_comes_only_from_known_folders() {
+    let folders = Folders {
+        system_root: SystemRoot::new(r"C:\Windows\").expect("root"),
+        program_data: r"C:\ProgramData".into(),
+        program_files: r"C:\Program Files".into(),
+        program_files_x86: r"C:\Program Files (x86)".into(),
+        profile: r"C:\Users\ana".into(),
+        app_data: r"C:\Users\ana\AppData\Roaming".into(),
+        local_app_data: r"C:\Users\ana\AppData\Local".into(),
+        temp: r"C:\ProgramData\WinOSRust\temp".into(),
+    };
+    let env = clean_env(&folders);
+    let get = |k: &str| {
+        env.iter()
+            .find(|(key, _)| key == k)
+            .map(|(_, v)| v.as_str())
+    };
+    assert_eq!(get("SystemRoot"), Some(r"C:\Windows"));
+    assert_eq!(get("windir"), Some(r"C:\Windows"));
+    assert_eq!(get("SystemDrive"), Some("C:"));
+    assert_eq!(get("ComSpec"), Some(r"C:\Windows\System32\cmd.exe"));
+    assert_eq!(
+        get("PATH"),
+        Some(
+            r"C:\Windows\System32;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0"
+        )
+    );
+    assert!(get("PATHEXT").is_some_and(|p| p.starts_with(".COM;.EXE")));
+    assert_eq!(get("ProgramData"), Some(r"C:\ProgramData"));
+    assert_eq!(get("ProgramFiles"), Some(r"C:\Program Files"));
+    assert_eq!(get("ProgramW6432"), Some(r"C:\Program Files"));
+    assert_eq!(get("ProgramFiles(x86)"), Some(r"C:\Program Files (x86)"));
+    assert_eq!(get("TEMP"), Some(r"C:\ProgramData\WinOSRust\temp"));
+    assert_eq!(get("TMP"), get("TEMP"));
+    assert_eq!(get("USERPROFILE"), Some(r"C:\Users\ana"));
+    for absent in [
+        "PSModulePath",
+        "COR_ENABLE_PROFILING",
+        "COR_PROFILER_PATH",
+        "COR_PROFILER",
+        "PSExecutionPolicyPreference",
+        "OneDrive",
+    ] {
+        assert_eq!(get(absent), None, "{absent}");
+    }
+    let mut keys: Vec<String> = env.iter().map(|(k, _)| k.to_ascii_lowercase()).collect();
+    keys.sort();
+    let all = keys.len();
+    keys.dedup();
+    assert_eq!(keys.len(), all);
 }

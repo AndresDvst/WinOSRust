@@ -47,9 +47,10 @@ use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD,
 use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_Documents, FOLDERID_LocalAppData, FOLDERID_ProgramData, FOLDERID_ProgramFiles,
-    KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS,
-    SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW,
+    FOLDERID_Documents, FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_ProgramData,
+    FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT,
+    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    SHGetKnownFolderPath, ShellExecuteExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows_sys::core::{GUID, PWSTR};
@@ -61,8 +62,8 @@ use winosrust_core::hw::vendors;
 use winosrust_core::rules::Env;
 
 use crate::WorkerError;
-use crate::files::{note_error, now, plain, run_id};
-use crate::process::ProcessRunner;
+use crate::files::{ensure_dir, note_error, now, plain, run_id};
+use crate::process::{Folders, ProcessRunner, clean_env};
 use crate::system::{FAMILY, System, TAIL, pick_winget};
 use crate::worker::{self, Config};
 
@@ -577,16 +578,43 @@ fn machine_dir() -> io::Result<PathBuf> {
     Ok(machine)
 }
 
+fn text(path: PathBuf) -> io::Result<String> {
+    path.into_os_string().into_string().map_err(|p| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is not valid Unicode", p.display()),
+        )
+    })
+}
+
+fn worker_env(root: &SystemRoot, machine: &Path) -> io::Result<Vec<(String, String)>> {
+    let temp = machine.join("temp");
+    ensure_dir(&temp)?;
+    Ok(clean_env(&Folders {
+        system_root: root.clone(),
+        program_data: text(program_data()?)?,
+        program_files: text(program_files()?)?,
+        program_files_x86: text(known_folder(&FOLDERID_ProgramFilesX86)?)?,
+        profile: text(known_folder(&FOLDERID_Profile)?)?,
+        app_data: text(known_folder(&FOLDERID_RoamingAppData)?)?,
+        local_app_data: text(local_app_data()?)?,
+        temp: text(temp)?,
+    }))
+}
+
 fn apply(selection: &Path) -> Result<worker::Report, WorkerError> {
     let machine = machine_dir()?;
     let setup = || -> Result<_, WorkerError> {
+        let root = system_root()?;
+        let clean = worker_env(&root, &machine)?;
         Ok((
-            system_root()?,
+            root,
             local_app_data()?.join("WinOSRust"),
             boot_id().map_err(WorkerError::Boot)?,
+            clean,
         ))
     };
-    let (root, user_root, boot) = setup().inspect_err(|err| {
+    let (root, user_root, boot, clean) = setup().inspect_err(|err| {
         let _ = note_error(
             &machine,
             run_id(selection).ok().as_deref(),
@@ -609,6 +637,7 @@ fn apply(selection: &Path) -> Result<worker::Report, WorkerError> {
     let runner = ProcessRunner {
         tail: TAIL,
         dir: Some(PathBuf::from(root.as_str()).join("System32")),
+        env: Some(clean),
     };
     let mut exec = System::new(catalog.clone(), winget, root, runner, machine.clone());
     worker::run(&cfg, &mut exec)

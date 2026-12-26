@@ -55,6 +55,7 @@ fn phases_follow_the_plan() {
     assert_eq!(restore.action, StepAction::RestorePoint);
     for (id, phase) in [
         ("tweaks", 2),
+        ("tweaks-user", 2),
         ("appx-remove", 2),
         ("drivers", 3),
         ("install:intel-dsa", 4),
@@ -70,13 +71,19 @@ fn phases_follow_the_plan() {
     ] {
         assert_eq!(step(&p, id).phase, phase, "{id}");
     }
-    for id in ["tweaks", "appx-remove", "drivers"] {
+    for id in ["tweaks", "tweaks-user", "appx-remove", "drivers"] {
         assert_eq!(step(&p, id).deps, strings(&["restore"]), "{id}");
     }
     assert_eq!(
         step(&p, "tweaks").action,
         StepAction::Tweaks(TweakLevel::Medio)
     );
+    assert_eq!(step(&p, "tweaks").process, Process::Worker);
+    assert_eq!(
+        step(&p, "tweaks-user").action,
+        StepAction::TweaksUser(TweakLevel::Medio)
+    );
+    assert_eq!(step(&p, "tweaks-user").process, Process::User);
     assert_eq!(
         step(&p, "appx-remove").action,
         StepAction::AppxRemove(strings(&["Microsoft.BingNews"]))

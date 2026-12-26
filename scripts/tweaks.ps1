@@ -5,11 +5,37 @@ param(
     [switch]$Undo
 )
 
+$env:PSModulePath = "$PSHOME\Modules"
+
 foreach ($file in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'winutil') -Filter '*.ps1' -ErrorAction Stop) {
     . $file.FullName
 }
 
 $work = Get-Content -LiteralPath $Job -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+
+if ($work.winget) {
+    $script:WingetPath = [string]$work.winget
+    function winget {
+        & $script:WingetPath @args
+    }
+} else {
+    function winget {
+        throw 'winget is not available to WinOSRust.'
+    }
+}
+
+function Restart-WinOSRustExplorer {
+    $session = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+    Get-Process -Name explorer -ErrorAction SilentlyContinue |
+        Where-Object { $_.SessionId -eq $session } |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 2
+    $running = Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }
+    if (-not $running) {
+        Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe')
+    }
+}
+
 $sync = [hashtable]::Synchronized(@{
     configs = @{ tweaks = $work.tweaks }
     winutildir = $Logs
@@ -22,6 +48,7 @@ if ($Undo) {
 
 $failed = 0
 foreach ($id in $ids) {
+    Add-Content -LiteralPath $Result -Value "start $id" -Encoding Ascii -ErrorAction Stop
     $before = [int]$global:WinUtilJobErrorCount
     $ok = $true
     try {

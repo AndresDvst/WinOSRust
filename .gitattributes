@@ -1,1 +1,2 @@
+*.ps1 text eol=lf
 third_party/winutil/** -text

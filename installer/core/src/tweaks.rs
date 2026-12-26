@@ -10,12 +10,6 @@ pub const LEVELS: &str = include_str!("../../../catalog/tweak-levels.toml");
 pub const WINUTIL_TWEAKS: &str = include_str!("../../../third_party/winutil/config/tweaks.json");
 pub const WINUTIL_FUNCTIONS: &[(&str, &str)] = &[
     (
-        "Invoke-WinUtilExplorerUpdate.ps1",
-        include_str!(
-            "../../../third_party/winutil/functions/private/Invoke-WinUtilExplorerUpdate.ps1"
-        ),
-    ),
-    (
         "Invoke-WinUtilScript.ps1",
         include_str!("../../../third_party/winutil/functions/private/Invoke-WinUtilScript.ps1"),
     ),
@@ -61,11 +55,38 @@ const PROTECTED_SERVICES: &[&str] = &[
     "WinDefend",
     "WdNisSvc",
     "SecurityHealthService",
-    "edgeupdate",
+    "mpssvc",
+    "wscsvc",
+    "Sense",
+    "BITS",
+    "UsoSvc",
 ];
+const PROTECTED_PREFIXES: &[&str] = &["edgeupdate"];
+const SERVICES_KEY: &str = r"HKLM:\SYSTEM\CurrentControlSet\Services\";
 const DEFENDER_TEXT: &[&str] = &["MpPreference", "Defender"];
 const UNSUPPORTED_KEYS: &[&str] = &["appx", "scheduledtask"];
-const SCRIPT_KEYS: &[&str] = &["InvokeScript", "UndoScript"];
+const SCRIPT_KEYS: [&str; 2] = ["InvokeScript", "UndoScript"];
+const CALL_MARKS: &[&str] = &["-WinUtil", "-WPF", "-WinOSRust"];
+const ELEVATED_BANNED: &[&str] = &[
+    "HKCU",
+    "HKEY_CURRENT_USER",
+    "$Env:Temp",
+    "$Env:TMP",
+    "AppData",
+    "USERPROFILE",
+    "$HOME",
+    "OneDrive",
+    "Set-Acl",
+    "icacls",
+    "powershell.exe",
+    "pwsh",
+    "taskkill",
+    "explorer",
+    "winget",
+    "ProgramData",
+    r"\Users\",
+    "ClassicContextMenu",
+];
 const CAUTION: &str = "CAUTION";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +95,31 @@ pub enum Undo {
     Yes,
     Partial,
     No,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pass {
+    Machine,
+    User,
+}
+
+impl Pass {
+    fn hive(self) -> &'static str {
+        match self {
+            Pass::Machine => "HKLM:",
+            Pass::User => "HKCU:",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scripts {
+    #[serde(default)]
+    pub invoke: Vec<String>,
+    #[serde(default)]
+    pub undo: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +135,22 @@ pub struct Tweak {
     pub warning: Option<String>,
     #[serde(default)]
     pub skip_services: Vec<String>,
+    pub scripts: Option<Pass>,
+    pub machine: Option<Scripts>,
+    pub user: Option<Scripts>,
+}
+
+impl Tweak {
+    fn own_scripts(&self, pass: Pass) -> Option<&Scripts> {
+        match pass {
+            Pass::Machine => self.machine.as_ref(),
+            Pass::User => self.user.as_ref(),
+        }
+    }
+
+    fn overridden(&self) -> bool {
+        self.machine.is_some() || self.user.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +161,7 @@ pub struct TweakLevels {
 }
 
 pub type Definitions = Map<String, Value>;
+type Part<'t> = (&'t Tweak, Map<String, Value>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TweakError {
@@ -110,6 +173,9 @@ pub enum TweakError {
     MissingFunction { id: String, function: String },
     SkipUnknown { id: String, service: String },
     Caution(String),
+    NoPass(String),
+    UnknownHive { id: String, path: String },
+    Elevated { id: String, what: String },
 }
 
 impl fmt::Display for TweakError {
@@ -130,10 +196,7 @@ impl fmt::Display for TweakError {
                 )
             }
             TweakError::MissingFunction { id, function } => {
-                write!(
-                    f,
-                    "{id} calls {function}, which is not in third_party/winutil"
-                )
+                write!(f, "{id} calls {function}, which WinOSRust does not ship")
             }
             TweakError::SkipUnknown { id, service } => {
                 write!(f, "{id} skips {service}, but the tweak has no such service")
@@ -143,6 +206,18 @@ impl fmt::Display for TweakError {
                     f,
                     "{id} is a WinUtil caution tweak: only in extremo, with a warning"
                 )
+            }
+            TweakError::NoPass(id) => {
+                write!(
+                    f,
+                    "{id} has WinUtil scripts but no scripts = \"machine\" or \"user\""
+                )
+            }
+            TweakError::UnknownHive { id, path } => {
+                write!(f, "{id} writes {path}, which is neither HKLM nor HKCU")
+            }
+            TweakError::Elevated { id, what } => {
+                write!(f, "{id} would touch {what} from the elevated worker")
             }
         }
     }
@@ -200,9 +275,9 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
         .filter(|w| !w.is_empty())
 }
 
-fn defined(functions: &[(&str, &str)]) -> BTreeSet<String> {
+fn defined<'a>(files: impl Iterator<Item = &'a str>) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
-    for (_, text) in functions {
+    for text in files {
         let mut previous = "";
         for word in words(text) {
             if previous.eq_ignore_ascii_case("function") {
@@ -214,23 +289,95 @@ fn defined(functions: &[(&str, &str)]) -> BTreeSet<String> {
     names
 }
 
-fn services(def: &Value) -> impl Iterator<Item = &Value> {
-    def.get("service")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+fn list<'v>(def: &'v Value, key: &str) -> impl Iterator<Item = &'v Value> {
+    def.get(key).and_then(Value::as_array).into_iter().flatten()
 }
 
-fn protected(name: &str) -> Option<&'static str> {
-    PROTECTED_SERVICES.iter().copied().find(|p| {
-        let name = name.to_ascii_lowercase();
-        let p = p.to_ascii_lowercase();
-        if p == "edgeupdate" {
-            name.starts_with(&p)
-        } else {
-            name == p
+fn text_of<'v>(v: &'v Value, key: &str) -> &'v str {
+    v.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn protected(name: &str) -> bool {
+    PROTECTED_SERVICES
+        .iter()
+        .any(|p| p.eq_ignore_ascii_case(name))
+        || PROTECTED_PREFIXES
+            .iter()
+            .any(|p| name.to_ascii_lowercase().starts_with(p))
+}
+
+fn disabled_services(def: &Value) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for s in list(def, "service") {
+        let name = text_of(s, "Name");
+        if protected(name) && text_of(s, "StartupType").eq_ignore_ascii_case("Disabled") {
+            found.insert(name.to_owned());
         }
-    })
+    }
+    for r in list(def, "registry") {
+        let path = text_of(r, "Path");
+        let service = path
+            .get(..SERVICES_KEY.len())
+            .filter(|head| head.eq_ignore_ascii_case(SERVICES_KEY))
+            .and_then(|_| path.get(SERVICES_KEY.len()..))
+            .map(|rest| rest.trim_end_matches('\\'))
+            .filter(|rest| !rest.contains('\\'));
+        if let Some(service) = service
+            && protected(service)
+            && text_of(r, "Name").eq_ignore_ascii_case("Start")
+            && text_of(r, "Value") == "4"
+        {
+            found.insert(service.to_owned());
+        }
+    }
+    for script in scripts(def) {
+        found.extend(words(script).filter(|w| protected(w)).map(str::to_owned));
+    }
+    found
+}
+
+fn part(def: &Value, t: &Tweak, pass: Pass) -> Map<String, Value> {
+    let mut out = Map::new();
+    if pass == Pass::Machine {
+        let services: Vec<Value> = list(def, "service")
+            .filter(|s| {
+                !t.skip_services
+                    .iter()
+                    .any(|k| k.eq_ignore_ascii_case(text_of(s, "Name")))
+            })
+            .cloned()
+            .collect();
+        if !services.is_empty() {
+            out.insert("service".into(), services.into());
+        }
+    }
+    let registry: Vec<Value> = list(def, "registry")
+        .filter(|r| {
+            text_of(r, "Path")
+                .get(..5)
+                .is_some_and(|h| h.eq_ignore_ascii_case(pass.hive()))
+        })
+        .cloned()
+        .collect();
+    if !registry.is_empty() {
+        out.insert("registry".into(), registry.into());
+    }
+    if t.overridden() {
+        if let Some(own) = t.own_scripts(pass) {
+            for (key, lines) in SCRIPT_KEYS.iter().zip([&own.invoke, &own.undo]) {
+                if !lines.is_empty() {
+                    out.insert((*key).into(), lines.clone().into());
+                }
+            }
+        }
+    } else if t.scripts == Some(pass) {
+        for key in SCRIPT_KEYS {
+            if let Some(v) = def.get(key) {
+                out.insert(key.into(), v.clone());
+            }
+        }
+    }
+    out
 }
 
 impl TweakLevels {
@@ -250,7 +397,12 @@ impl TweakLevels {
     }
 
     pub fn check(&self, defs: &Definitions, functions: &[(&str, &str)]) -> Vec<TweakError> {
-        let known = defined(functions);
+        let known = defined(
+            functions
+                .iter()
+                .map(|(_, text)| *text)
+                .chain([TWEAKS_SCRIPT]),
+        );
         let mut errors = Vec::new();
         for t in &self.tweak {
             let id = || t.id.clone();
@@ -264,34 +416,25 @@ impl TweakLevels {
                     what: (*what).to_owned(),
                 });
             }
-            let text = def.to_string();
-            for what in FORBIDDEN_TEXT.iter().filter(|w| contains(&text, w)) {
+            let parts = [Pass::Machine, Pass::User].map(|p| Value::Object(part(def, t, p)));
+            let texts = [def.to_string(), parts[0].to_string(), parts[1].to_string()];
+            let all = texts.concat();
+            for what in FORBIDDEN_TEXT.iter().filter(|w| contains(&all, w)) {
                 errors.push(TweakError::Forbidden {
                     id: id(),
                     what: (*what).to_owned(),
                 });
             }
-            let mut disabled = BTreeSet::new();
-            for s in services(def) {
-                let name = s.get("Name").and_then(Value::as_str).unwrap_or_default();
-                let start = s.get("StartupType").and_then(Value::as_str);
-                if protected(name).is_some()
-                    && start.is_some_and(|v| v.eq_ignore_ascii_case("Disabled"))
-                {
-                    disabled.insert(name.to_owned());
-                }
-            }
-            for script in scripts(def) {
-                for word in words(script).filter(|w| protected(w).is_some()) {
-                    disabled.insert(word.to_owned());
-                }
-            }
+            let mut disabled = disabled_services(def);
+            parts
+                .iter()
+                .for_each(|p| disabled.extend(disabled_services(p)));
             errors.extend(
                 disabled
                     .into_iter()
                     .map(|service| TweakError::DisablesService { id: id(), service }),
             );
-            if !t.defender && DEFENDER_TEXT.iter().any(|w| contains(&text, w)) {
+            if !t.defender && DEFENDER_TEXT.iter().any(|w| contains(&all, w)) {
                 errors.push(TweakError::Defender(id()));
             }
             for key in UNSUPPORTED_KEYS.iter().filter(|k| def.get(**k).is_some()) {
@@ -300,10 +443,11 @@ impl TweakLevels {
                     key: (*key).to_owned(),
                 });
             }
-            let called: BTreeSet<&str> = scripts(def)
-                .into_iter()
+            let called: BTreeSet<&str> = parts
+                .iter()
+                .flat_map(scripts)
                 .flat_map(words)
-                .filter(|w| contains(w, "-WinUtil") || contains(w, "-WPF"))
+                .filter(|w| CALL_MARKS.iter().any(|m| contains(w, m)))
                 .filter(|w| !known.contains(&w.to_ascii_lowercase()))
                 .collect();
             errors.extend(called.into_iter().map(|f| TweakError::MissingFunction {
@@ -311,46 +455,96 @@ impl TweakLevels {
                 function: f.to_owned(),
             }));
             for skip in &t.skip_services {
-                let found = services(def).any(|s| {
-                    s.get("Name")
-                        .and_then(Value::as_str)
-                        .is_some_and(|n| n.eq_ignore_ascii_case(skip))
-                });
-                if !found {
+                if !list(def, "service").any(|s| text_of(s, "Name").eq_ignore_ascii_case(skip)) {
                     errors.push(TweakError::SkipUnknown {
                         id: id(),
                         service: skip.clone(),
                     });
                 }
             }
-            let caution = def
-                .get("category")
-                .and_then(Value::as_str)
-                .is_some_and(|c| c.contains(CAUTION));
+            let caution = text_of(def, "category").contains(CAUTION);
             if caution && (t.level != TweakLevel::Extremo || t.warning.is_none()) {
                 errors.push(TweakError::Caution(id()));
+            }
+            if !t.overridden() && t.scripts.is_none() && !scripts(def).is_empty() {
+                errors.push(TweakError::NoPass(id()));
+            }
+            for r in list(def, "registry") {
+                let path = text_of(r, "Path");
+                let hive = path.get(..5).unwrap_or_default();
+                let known = [Pass::Machine, Pass::User]
+                    .iter()
+                    .any(|p| hive.eq_ignore_ascii_case(p.hive()));
+                if !known {
+                    errors.push(TweakError::UnknownHive {
+                        id: id(),
+                        path: path.to_owned(),
+                    });
+                }
+            }
+            let elevated = scripts(&parts[0]).concat();
+            for what in ELEVATED_BANNED.iter().filter(|w| contains(&elevated, w)) {
+                errors.push(TweakError::Elevated {
+                    id: id(),
+                    what: (*what).to_owned(),
+                });
+            }
+        }
+        for (name, text) in functions {
+            let id = (*name).to_owned();
+            for what in FORBIDDEN_TEXT.iter().filter(|w| contains(text, w)) {
+                errors.push(TweakError::Forbidden {
+                    id: id.clone(),
+                    what: (*what).to_owned(),
+                });
+            }
+            for service in words(text)
+                .filter(|w| protected(w))
+                .collect::<BTreeSet<_>>()
+            {
+                errors.push(TweakError::DisablesService {
+                    id: id.clone(),
+                    service: service.to_owned(),
+                });
+            }
+            if DEFENDER_TEXT.iter().any(|w| contains(text, w)) {
+                errors.push(TweakError::Defender(id));
             }
         }
         errors
     }
 
-    pub fn job(&self, defs: &Definitions, level: TweakLevel) -> Result<Value, TweakError> {
-        let chosen = self.level(level);
-        let mut tweaks = Map::new();
-        for t in &chosen {
-            let mut def = defs
+    fn parts<'t>(
+        &'t self,
+        defs: &Definitions,
+        level: TweakLevel,
+        pass: Pass,
+    ) -> Result<Vec<Part<'t>>, TweakError> {
+        let mut out = Vec::new();
+        for t in self.level(level) {
+            let def = defs
                 .get(&t.id)
-                .cloned()
                 .ok_or_else(|| TweakError::Unknown(t.id.clone()))?;
-            if let Some(list) = def.get_mut("service").and_then(Value::as_array_mut) {
-                list.retain(|s| {
-                    let name = s.get("Name").and_then(Value::as_str).unwrap_or_default();
-                    !t.skip_services.iter().any(|k| k.eq_ignore_ascii_case(name))
-                });
+            let part = part(def, t, pass);
+            if !part.is_empty() {
+                out.push((t, part));
             }
-            tweaks.insert(t.id.clone(), def);
         }
-        let ids: Vec<&str> = chosen.iter().map(|t| t.id.as_str()).collect();
-        Ok(json!({ "winutil": self.winutil, "ids": ids, "tweaks": tweaks }))
+        Ok(out)
+    }
+
+    pub fn job(
+        &self,
+        defs: &Definitions,
+        level: TweakLevel,
+        pass: Pass,
+    ) -> Result<Value, TweakError> {
+        let parts = self.parts(defs, level, pass)?;
+        let ids: Vec<&str> = parts.iter().map(|(t, _)| t.id.as_str()).collect();
+        let tweaks: Map<String, Value> = parts
+            .iter()
+            .map(|(t, p)| (t.id.clone(), Value::Object(p.clone())))
+            .collect();
+        Ok(json!({ "winutil": self.winutil, "pass": pass, "ids": ids, "tweaks": tweaks }))
     }
 }

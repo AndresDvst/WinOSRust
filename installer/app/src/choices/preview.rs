@@ -82,6 +82,7 @@ impl Choices {
         let (kind, item, name) = match &step.action {
             StepAction::RestorePoint => ("restore", "", String::new()),
             StepAction::Tweaks(_) => ("tweaks", "", String::new()),
+            StepAction::TweaksUser(_) => ("tweaks-user", "", String::new()),
             StepAction::AppxRemove(names) => ("appx", "", names.len().to_string()),
             StepAction::Drivers(ids) => {
                 let names: Vec<String> = fake::updates()
