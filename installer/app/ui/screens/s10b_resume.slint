@@ -153,6 +153,12 @@ export component Resume inherits Rectangle {
                             color: Theme.text2;
                             wrap: word-wrap;
                         }
+                        if root.failed && Wizard.note != "": Text {
+                            text: Wizard.note;
+                            font-size: 14px;
+                            color: Theme.text;
+                            wrap: word-wrap;
+                        }
                         if !root.failed: Text {
                             text: @tr("Llevamos {} de {} pasos. Quedan {}.", Wizard.done, root.total, root.left);
                             font-size: 15px;
@@ -199,6 +205,13 @@ export component Resume inherits Rectangle {
                                     } else {
                                         Wizard.resume-now();
                                     }
+                                }
+                            }
+                            if root.failed: Button {
+                                text: @tr("Empezar de nuevo");
+                                size: ButtonSize.big;
+                                clicked => {
+                                    Wizard.start-over();
                                 }
                             }
                             Button {

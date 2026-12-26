@@ -72,6 +72,7 @@ struct Run {
     executor: Option<Executor>,
     host: Option<Arc<dyn Host>>,
     live: Option<Live>,
+    taken: bool,
     ticker: Timer,
     clock: Timer,
 }
@@ -118,11 +119,19 @@ pub fn build_with(
 
     let choices = Rc::new(RefCell::new(Choices::new(&app)));
     wire(&app, &choices);
-    let pending = host
-        .as_ref()
-        .is_some_and(|h| live::resumable(&**h).is_some());
+    let taken = matches!(host.as_deref().map(live::claim), Some(live::Claim::Taken));
+    if taken {
+        note(&app, live::TAKEN);
+    }
+    let pending = !taken
+        && host.as_ref().is_some_and(|h| {
+            let picks = choices.borrow();
+            live::resumable(&**h, &|sel| picks.resolve(sel)).is_some()
+        });
+    let explicit = options.resume || options.startup;
     let run: Shared = Rc::new(RefCell::new(Run {
         host,
+        taken,
         ..Run::default()
     }));
     wire_run(&app, &choices, &run, &appx);
@@ -199,7 +208,7 @@ pub fn build_with(
                 return;
             }
             if resume {
-                prepare_resume(&app, &picks, &later, &packages);
+                prepare_resume(&app, &picks, &later, &packages, explicit);
             } else {
                 wizard.set_screen(1);
             }
@@ -207,11 +216,11 @@ pub fn build_with(
     });
 
     let weak = app.as_weak();
-    let closing = run.clone();
+    let closing = Rc::downgrade(&run);
     app.window()
-        .on_close_requested(move || match weak.upgrade() {
-            Some(app) => live_run::close(&app, &closing),
-            None => slint::CloseRequestResponse::HideWindow,
+        .on_close_requested(move || match (weak.upgrade(), closing.upgrade()) {
+            (Some(app), Some(run)) => live_run::close(&app, &run),
+            _ => slint::CloseRequestResponse::HideWindow,
         });
 
     Ok(app)
@@ -333,6 +342,7 @@ fn go(app: &AppWindow, choices: &Choices, run: &Shared, appx: &VecModel<Appx>, t
     if target == PREVIEW {
         preview(app, choices, run, appx);
     }
+    wizard.set_note(SharedString::new());
     wizard.set_scroll(0.0);
     wizard.set_screen(target);
 }
@@ -381,15 +391,21 @@ fn prepare_resume(
     choices: &Rc<RefCell<Choices>>,
     run: &Shared,
     appx: &VecModel<Appx>,
+    explicit: bool,
 ) {
     let wizard = app.global::<Wizard>();
     if run.borrow().host.is_some() {
-        wizard.set_screen(RESUME);
         if let Err(text) = live_run::resume(app, choices, run) {
             note(app, &text);
-            wizard.set_resume_failed(true);
+            if explicit {
+                wizard.set_resume_failed(true);
+                wizard.set_screen(RESUME);
+            } else {
+                wizard.set_screen(1);
+            }
             return;
         }
+        wizard.set_screen(RESUME);
         wizard.set_countdown(RESUME_WAIT);
         start_countdown(app, &Rc::downgrade(run));
     } else {
@@ -490,6 +506,18 @@ fn wire_run(
     wizard.on_live_tick(move || {
         if let Some(app) = weak.upgrade() {
             live_run::pump(&app, &shared);
+        }
+    });
+
+    let weak = app.as_weak();
+    let shared = run.clone();
+    wizard.on_start_over(move || {
+        if let Some(app) = weak.upgrade() {
+            shared.borrow().clock.stop();
+            let wizard = app.global::<Wizard>();
+            wizard.set_resume_failed(false);
+            wizard.set_scroll(0.0);
+            wizard.set_screen(1);
         }
     });
 

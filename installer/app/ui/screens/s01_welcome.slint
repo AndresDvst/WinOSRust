@@ -336,7 +336,7 @@ export component Welcome inherits Rectangle {
             }
             Foot {
                 note-icon: Icons.info;
-                note: @tr("WinOSRust no es un proyecto de Microsoft ni está afiliado a Microsoft.");
+                note: Wizard.note != "" ? Wizard.note : @tr("WinOSRust no es un proyecto de Microsoft ni está afiliado a Microsoft.");
                 Button {
                     text: @tr("Acerca de y licencias");
                     kind: ButtonKind.subtle;

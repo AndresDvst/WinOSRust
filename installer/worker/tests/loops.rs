@@ -149,6 +149,7 @@ fn user_side(
         let cfg = UserConfig {
             run_dir: &run_dir,
             worker_events: Some(&worker_events),
+            stop: &|| false,
             plan: &plan,
             boot: &boot,
             poll: POLL,
@@ -412,6 +413,91 @@ fn a_new_boot_with_nothing_left_clears_the_pending_reboot() {
 }
 
 #[test]
+fn another_run_on_a_new_boot_settles_a_finished_pending_run() {
+    let d = dirs("pending-two-done");
+    let first = gui::write_selection(&d.user, "r1", &selection(&["argus"])).expect("r1");
+    let reboot = Fake::new().on("install:argus", Outcome::new(StepStatus::RebootNeeded));
+    let (report, _, exit, _) = both(&d, "r1", &first, "b1", reboot, Fake::new());
+    assert_eq!((report.exit, exit), (Exit::Done, UserExit::Done));
+    assert!(state(&d).pending.is_some_and(|p| p.run == "r1"));
+    let second = gui::write_selection(&d.user, "r2", &selection(&["zed"])).expect("r2");
+    let (report, _) = worker_env(
+        &d,
+        &second,
+        "b2",
+        Fake::new(),
+        &Env::default(),
+        Duration::from_millis(300),
+    );
+    assert_eq!(report.expect("r2").exit, Exit::UserGone);
+    assert_eq!(state(&d).pending, None);
+}
+
+#[test]
+fn another_run_keeps_the_pending_reboot_of_an_unfinished_run() {
+    let d = dirs("pending-two-open");
+    let first = gui::write_selection(&d.user, "r1", &selection(&REBOOTING)).expect("r1");
+    let reboot = Fake::new().on("install:argus", Outcome::new(StepStatus::RebootNeeded));
+    let (report, _, exit, _) = both(&d, "r1", &first, "b1", reboot, Fake::new());
+    assert_eq!(
+        (report.exit, exit),
+        (Exit::NeedReboot, UserExit::NeedReboot)
+    );
+    let second = gui::write_selection(&d.user, "r2", &selection(&["zed"])).expect("r2");
+    let (report, _) = worker_env(
+        &d,
+        &second,
+        "b2",
+        Fake::new(),
+        &Env::default(),
+        Duration::from_millis(300),
+    );
+    assert_eq!(report.expect("r2").exit, Exit::UserGone);
+    let pending = state(&d).pending.expect("r1 is still pending");
+    assert_eq!((pending.run.as_str(), pending.boot.as_str()), ("r1", "b1"));
+    assert!(pending.reboot);
+}
+
+#[test]
+fn a_stopped_user_loop_writes_nothing() {
+    let d = dirs("stopped");
+    let s = selection(&APPS);
+    let plan = plan_of(&s);
+    gui::write_selection(&d.user, "r1", &s).expect("selection");
+    let run_dir = user_run(&d.user, "r1");
+    let (tx, rx) = mpsc::channel();
+    let (dir, steps) = (run_dir.clone(), plan.clone());
+    thread::spawn(move || {
+        let alive = || true;
+        let cfg = UserConfig {
+            run_dir: &dir,
+            worker_events: None,
+            plan: &steps,
+            boot: "b1",
+            poll: POLL,
+            stop: &|| true,
+        };
+        let mut fake = Fake::new();
+        let mut seen = Vec::new();
+        let exit = gui::run(&cfg, &mut fake, Peer::Running(&alive), &mut |e: &Event| {
+            seen.push(e.clone())
+        });
+        let _ = tx.send((exit.expect("user loop"), fake, seen));
+    });
+    let (exit, fake, seen) = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the stopped user loop kept running");
+    assert_eq!(exit, UserExit::Stopped);
+    assert!(fake.calls().is_empty());
+    assert!(!run_dir.join(USER_EVENTS).exists());
+    for id in ids(&plan, Process::Worker) {
+        let failed = seen.iter().find(|e| e.step == id).expect(&id);
+        assert_eq!(failed.status, StepStatus::Failed);
+        assert_eq!(failed.tail, [gui::STOPPED]);
+    }
+}
+
+#[test]
 fn the_worker_waits_for_slow_user_steps_before_stopping_for_a_reboot() {
     let d = dirs("slow-user");
     let s = selection(&REBOOTING);
@@ -534,6 +620,7 @@ fn resuming_after_a_used_retry_does_not_retry_again() {
     let cfg = UserConfig {
         run_dir: &run_dir,
         worker_events: Some(&worker_events),
+        stop: &|| false,
         plan: &plan,
         boot: "b1",
         poll: POLL,
@@ -693,6 +780,7 @@ fn retry_reruns_the_failed_item_in_both_processes() {
     let cfg = UserConfig {
         run_dir: &run_dir,
         worker_events: Some(&worker_events),
+        stop: &|| false,
         plan: &plan,
         boot: "b1",
         poll: POLL,

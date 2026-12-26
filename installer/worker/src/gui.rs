@@ -18,6 +18,7 @@ use crate::worker::load_plan;
 
 pub const DENIED: &str = "Sin permiso de administrador";
 pub const GONE: &str = "El proceso de administrador se cerró antes de acabar.";
+pub const STOPPED: &str = "Se dejó de esperar al proceso de administrador.";
 
 #[derive(Clone, Copy)]
 pub enum Peer<'a> {
@@ -31,12 +32,14 @@ pub struct UserConfig<'a> {
     pub plan: &'a Plan,
     pub boot: &'a str,
     pub poll: Duration,
+    pub stop: &'a dyn Fn() -> bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserExit {
     Done,
     NeedReboot,
+    Stopped,
 }
 
 pub fn write_selection(
@@ -131,6 +134,9 @@ pub fn run(
     let run = run_name(cfg);
     let mut missing: Vec<Event> = Vec::new();
     let record = |e: Event, on_event: &mut dyn FnMut(&Event)| -> Result<(), WorkerError> {
+        if (cfg.stop)() {
+            return Ok(());
+        }
         append_line(&file, &e)?;
         on_event(&e);
         Ok(())
@@ -140,6 +146,12 @@ pub fn run(
         let mut worker = worker_log(cfg)?;
         worker.extend(missing.iter().cloned());
         let log = Log::from_files(cfg.plan, &user, &worker);
+        if (cfg.stop)() {
+            for e in absent(cfg, &log, STOPPED) {
+                on_event(&e);
+            }
+            return Ok(UserExit::Stopped);
+        }
         match next_action(cfg.plan, &log, Process::User, cfg.boot) {
             Next::Run(id) => {
                 let Some(step) = cfg.plan.steps.iter().find(|s| s.id == id) else {
@@ -149,6 +161,9 @@ pub fn run(
                     event(&id, cfg.boot, Outcome::new(StepStatus::Started), 0),
                     on_event,
                 )?;
+                if (cfg.stop)() {
+                    continue;
+                }
                 let start = Instant::now();
                 let attempt = Attempt::new(cfg.run_dir.join(ATTEMPTS), &id);
                 let outcome = exec.run(&run, step, &attempt);

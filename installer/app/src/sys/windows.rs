@@ -8,7 +8,7 @@ use winosrust_core::args::{SystemRoot, WinPath, reboot};
 use winosrust_core::catalog::Catalog;
 use winosrust_worker::exec::Executor;
 use winosrust_worker::process::ProcessRunner;
-use winosrust_worker::system::{INSTALL_TIMEOUT, System, TAIL};
+use winosrust_worker::system::{INSTALL_TIMEOUT, LIST_TIMEOUT, System, TAIL};
 use winosrust_worker::windows::{
     LaunchError, boot_id, documents, launch_worker, local_app_data, machine_trusted, program_data,
     program_files, system_root, winget_path,
@@ -17,7 +17,8 @@ use winosrust_worker::windows::{
 use crate::live::{Host, Launched};
 
 const NO_WINDOW: u32 = 0x0800_0000;
-const QUIET: Duration = Duration::from_secs(INSTALL_TIMEOUT.as_secs() + 5 * 60);
+const QUIET: Duration =
+    Duration::from_secs(2 * LIST_TIMEOUT.as_secs() + INSTALL_TIMEOUT.as_secs() + 5 * 60);
 
 pub struct WindowsHost {
     machine: PathBuf,

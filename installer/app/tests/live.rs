@@ -8,20 +8,21 @@ use std::sync::{Arc, Mutex};
 
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Model};
-use winosrust_app::live::Host;
+use winosrust_app::live::{self, Host};
 use winosrust_app::ui::{self, Options};
 use winosrust_app::{StepState, Wizard};
-use winosrust_core::plan::Process;
 use winosrust_core::rules::Selection;
 use winosrust_core::state::{Pending, State};
 use winosrust_worker::exec::Outcome;
 use winosrust_worker::files::{
-    PLAN, SELECTION, USER_EVENTS, WORKER_EVENTS, machine_run, state_path, user_run,
+    SELECTION, USER_EVENTS, WORKER_EVENTS, machine_run, state_path, user_run,
 };
 use winosrust_worker::worker;
 
 use common::*;
 use live_host::*;
+
+const START_OVER: (f32, f32) = (539.0, 421.0);
 
 #[test]
 fn install_runs_the_real_worker_and_user_loops_into_the_summary() {
@@ -300,19 +301,8 @@ fn an_untrusted_machine_folder_is_treated_as_absent() {
 fn a_worker_plan_whose_user_steps_differ_from_the_selection_is_refused() {
     let h = harness();
     let (host, run, plan) = rebooted(&h, "tampered");
-    let held = plan
-        .steps
-        .iter()
-        .find(|s| s.process == Process::User && (7..=8).contains(&s.phase))
-        .expect("a held user step");
-    let file = machine_run(&host.machine(), &run).join(PLAN);
-    let text = fs::read_to_string(&file).expect("plan.json");
-    let quoted = format!("\"{}\"", held.id);
-    assert!(text.contains(&quoted));
-    fs::write(&file, text.replace(&quoted, "\"post:forged\"")).expect("tamper");
-    let events = user_run(&host.user_root(), &run).join(USER_EVENTS);
-    let before = fs::read(&events).ok();
-
+    tamper(&host, &run, &plan);
+    let before = user_events(&host, &run);
     let app = open(
         &h,
         &host,
@@ -322,14 +312,102 @@ fn a_worker_plan_whose_user_steps_differ_from_the_selection_is_refused() {
         },
     );
     let wizard = app.global::<Wizard>();
+    assert_eq!(wizard.get_screen(), ui::RESUME);
     assert!(wizard.get_resume_failed());
     assert!(
         wizard.get_note().contains("no coincide"),
         "{}",
         wizard.get_note()
     );
+    assert!(drawn(&h, &wizard), "the reason is not on the resume screen");
     assert_eq!(host.launched(), 1);
-    assert_eq!(fs::read(&events).ok(), before);
+    assert_eq!(user_events(&host, &run), before);
+    h.click(START_OVER.0, START_OVER.1);
+    assert_eq!(wizard.get_screen(), 1);
+    assert!(!wizard.get_resume_failed());
+    assert!(wizard.get_note().contains("no coincide"));
+    assert!(
+        drawn(&h, &wizard),
+        "the reason is not on the welcome screen"
+    );
+    assert_eq!(host.launched(), 1);
+}
+
+#[test]
+fn a_failed_resume_opened_by_hand_goes_to_the_wizard_with_the_reason() {
+    let h = harness();
+    let (host, run, plan) = rebooted(&h, "hand-failed");
+    tamper(&host, &run, &plan);
+    let app = open(&h, &host, quiet());
+    let wizard = app.global::<Wizard>();
+    assert_eq!(wizard.get_screen(), 1);
+    assert!(
+        wizard.get_note().contains("no coincide"),
+        "{}",
+        wizard.get_note()
+    );
+    assert!(
+        drawn(&h, &wizard),
+        "the reason is not on the welcome screen"
+    );
+    assert_eq!(host.launched(), 1);
+    wizard.invoke_next();
+    assert_eq!(wizard.get_note(), "");
+}
+
+#[test]
+fn resume_is_not_offered_without_the_saved_selection() {
+    let h = harness();
+    let (host, run, _) = rebooted(&h, "no-selection");
+    fs::remove_file(user_run(&host.user_root(), &run).join(SELECTION)).expect("remove selection");
+    let app = open(&h, &host, quiet());
+    let wizard = app.global::<Wizard>();
+    assert_eq!(wizard.get_screen(), 1);
+    assert_eq!(wizard.get_note(), "");
+    assert_eq!(host.launched(), 1);
+}
+
+#[test]
+fn a_second_window_does_not_start_a_second_install() {
+    let h = harness();
+    let host = Arc::new(TestHost::new("second", vec![]));
+    fs::create_dir_all(host.user_root()).expect("user root");
+    let held = fs::File::create(host.user_root().join("gui.lock")).expect("lock file");
+    held.try_lock().expect("hold the lock");
+    let app = open(&h, &host, quiet());
+    let wizard = app.global::<Wizard>();
+    assert_eq!(wizard.get_screen(), 1);
+    assert!(
+        wizard.get_note().contains("ya está abierto"),
+        "{}",
+        wizard.get_note()
+    );
+    assert!(drawn(&h, &wizard));
+    wizard.invoke_go_to(ui::PREVIEW);
+    wizard.invoke_install();
+    assert_eq!(wizard.get_screen(), ui::PREVIEW);
+    assert!(wizard.get_note().contains("ya está abierto"));
+    assert_eq!(host.launched(), 0);
+    assert!(host.runs().is_empty());
+}
+
+#[test]
+fn slow_steps_shorter_than_quiet_do_not_trip_the_watchdog() {
+    let h = harness();
+    let slow = Fake::new()
+        .slow("tweaks", ms(700))
+        .slow("drivers", ms(700))
+        .slow("install:git", ms(700));
+    let host = Arc::new(TestHost {
+        quiet: ms(1500),
+        ..TestHost::new("slow", vec![slow])
+    });
+    let app = install(&h, &host);
+    let wizard = app.global::<Wizard>();
+    finish(&h, &wizard);
+    assert_eq!(wizard.get_fail_count(), 0, "{:?}", notes(&wizard));
+    assert_eq!(wizard.get_done(), wizard.get_steps().row_count() as i32);
+    assert!(notes(&wizard).is_empty(), "{:?}", notes(&wizard));
 }
 
 #[test]
@@ -373,26 +451,34 @@ fn a_worker_that_does_not_respond_is_given_up() {
         "{:?}",
         notes(&wizard)
     );
+    live::wait_all();
+    let written = user_events(&host, &host.runs()[0]);
+    assert!(!written.contains("skipped"), "{written}");
+    assert!(!written.contains("\"step\":\"summary\""), "{written}");
 }
 
 #[test]
-fn cancel_wait_detaches_and_shows_the_summary() {
+fn cancel_wait_detaches_and_writes_nothing_more() {
     let h = harness();
+    let gate = Gate::new();
     let host = Arc::new(TestHost {
-        hang: true,
-        user: Mutex::new(Some(Fake::new().slow("summary", ms(2000)))),
+        gate: Some(gate.clone()),
         ..TestHost::new("cancel", vec![])
     });
     let app = install(&h, &host);
     let wizard = app.global::<Wizard>();
     assert!(wizard.get_can_cancel());
+    wait_for("no user step started", || gate.entered());
+    let run = host.runs()[0].clone();
+    let before = user_events(&host, &run);
+    assert!(before.contains("post:hyperbox"), "{before}");
     wizard.invoke_cancel_wait();
     assert_eq!(wizard.get_screen(), ui::SUMMARY);
     assert!(!wizard.get_can_cancel());
     assert!(
         notes(&wizard)
             .iter()
-            .any(|n| n.contains("Dejaste de esperar")),
+            .any(|n| n.contains("Dejaste de esperar") && n.contains("segundo plano")),
         "{:?}",
         notes(&wizard)
     );
@@ -403,14 +489,24 @@ fn cancel_wait_detaches_and_shows_the_summary() {
         "{}",
         wizard.get_note()
     );
-    let run = &host.runs()[0];
-    let selection = fs::read(user_run(&host.user_root(), run).join(SELECTION)).expect("selection");
+    let selection = fs::read(user_run(&host.user_root(), &run).join(SELECTION)).expect("selection");
     assert!(
         Selection::from_bytes(&selection)
             .expect("parse")
             .retry
             .is_empty()
     );
+    wizard.set_note(Default::default());
+    h.dispatch(WindowEvent::CloseRequested);
+    assert!(app.window().is_visible());
+    assert!(
+        wizard.get_note().contains("segundo plano"),
+        "{}",
+        wizard.get_note()
+    );
+    gate.open();
+    live::wait_all();
+    assert_eq!(user_events(&host, &run), before);
 }
 
 #[test]

@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::fs;
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -28,6 +28,8 @@ pub const ABSENT: &str = "No hay ninguna instalación a medias.";
 pub const UNTRUSTED: &str =
     "la carpeta del proceso de administrador no existe o no es de confianza";
 pub const MISMATCH: &str = "El plan del proceso de administrador no coincide con tu selección, así que esta ventana no ejecuta ningún paso.";
+pub const LOCK: &str = "gui.lock";
+pub const TAKEN: &str = "WinOSRust ya está abierto en otra ventana o sigue instalando en segundo plano. Espera a que termine antes de empezar otra instalación.";
 pub const CRASHED: &str = "La instalación se detuvo por un fallo interno. Revisa el registro.";
 
 pub enum Launched {
@@ -158,7 +160,10 @@ fn session(job: &Job, tx: &Sender<Msg>, wake: &dyn Fn()) -> Result<UserExit, Str
     };
     let launched: Box<dyn Fn() -> bool + Send> = match host.launch(&user.join(SELECTION)) {
         Launched::Running(alive) => alive,
-        Launched::Denied => return run_user(job, &job.expected, Peer::Denied, tx, wake),
+        Launched::Denied => {
+            let stop = || job.cancel.load(Ordering::SeqCst);
+            return run_user(job, &job.expected, Peer::Denied, &stop, tx, wake);
+        }
         Launched::Failed(text) => {
             note(format!(
                 "No se pudo abrir el proceso de administrador: {text}"
@@ -174,6 +179,7 @@ fn session(job: &Job, tx: &Sender<Msg>, wake: &dyn Fn()) -> Result<UserExit, Str
         gone: Cell::new(false),
     };
     let alive = || !job.cancel.load(Ordering::SeqCst) && launched() && watch.alive(&note);
+    let stop = || job.cancel.load(Ordering::SeqCst) || watch.gone.get();
     if let Some(before) = &job.ready
         && wait(job, &alive, |dir| {
             gui::ready_token(dir).filter(|t| before.as_deref() != Some(t.as_str()))
@@ -191,7 +197,7 @@ fn session(job: &Job, tx: &Sender<Msg>, wake: &dyn Fn()) -> Result<UserExit, Str
         }
         None => job.expected.clone(),
     };
-    let exit = run_user(job, &plan, Peer::Running(&alive), tx, wake);
+    let exit = run_user(job, &plan, Peer::Running(&alive), &stop, tx, wake);
     let deadline = Instant::now() + LINGER;
     while alive() && Instant::now() < deadline {
         thread::sleep(poll);
@@ -218,6 +224,7 @@ fn run_user(
     job: &Job,
     plan: &Plan,
     peer: Peer,
+    stop: &dyn Fn() -> bool,
     tx: &Sender<Msg>,
     wake: &dyn Fn(),
 ) -> Result<UserExit, String> {
@@ -230,6 +237,7 @@ fn run_user(
         plan,
         boot: &job.boot,
         poll: host.poll(),
+        stop,
     };
     let mut exec = host.executor();
     gui::run(&cfg, &mut *exec, peer, &mut |e: &Event| {
@@ -317,11 +325,12 @@ pub fn pending_run(host: &dyn Host) -> Result<String, String> {
     pending(host).map(|p| p.run)
 }
 
-pub fn resumable(host: &dyn Host) -> Option<String> {
+pub fn resumable(host: &dyn Host, resolve: &dyn Fn(&Selection) -> Option<Plan>) -> Option<String> {
     let p = pending(host).ok()?;
     if host.boot().ok()? == p.boot {
         return None;
     }
+    resolve(&selection(host, &p.run).ok()?)?;
     let plan = worker_plan(host, &p.run).ok()?;
     let log = Log::from_files(
         &plan,
@@ -368,4 +377,41 @@ pub fn export(host: &dyn Host, run: &str) -> Result<PathBuf, String> {
         .join(format!("WinOSRust-registro-{run}.txt"));
     write_atomic(&target, &text).map_err(|err| err.to_string())?;
     Ok(target)
+}
+
+pub enum Claim {
+    Held,
+    Taken,
+    Failed(String),
+}
+
+static LOCKS: Mutex<Vec<(PathBuf, File)>> = Mutex::new(Vec::new());
+
+pub fn claim(host: &dyn Host) -> Claim {
+    let root = host.user_root();
+    let path = root.join(LOCK);
+    let mut locks = LOCKS.lock().unwrap_or_else(PoisonError::into_inner);
+    if locks.iter().any(|(held, _)| *held == path) {
+        return Claim::Held;
+    }
+    let open = fs::create_dir_all(&root).and_then(|()| {
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+    });
+    let file = match open {
+        Ok(file) => file,
+        Err(err) => return Claim::Failed(err.to_string()),
+    };
+    match file.try_lock() {
+        Ok(()) => {
+            locks.push((path, file));
+            Claim::Held
+        }
+        Err(TryLockError::WouldBlock) => Claim::Taken,
+        Err(TryLockError::Error(err)) => Claim::Failed(err.to_string()),
+    }
 }

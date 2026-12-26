@@ -12,14 +12,14 @@ use winosrust_worker::gui::{self, UserConfig, UserExit};
 
 use super::{Run, SUMMARY, Shared, note, show, start_ticking, strings};
 use crate::choices::Choices;
-use crate::live::{self, CRASHED, Host, Job, MISMATCH, Msg, UNTRUSTED};
+use crate::live::{self, CRASHED, Host, Job, MISMATCH, Msg, TAKEN, UNTRUSTED};
 use crate::progress::Board;
 use crate::{AppWindow, Wizard};
 
 pub const BUSY: &str =
     "Un paso sigue en marcha en segundo plano. Espera a que termine y vuelve a intentarlo.";
 pub const CLOSING: &str = "La instalación sigue en marcha. Si cierras otra vez, la ventana se oculta y la instalación sigue en segundo plano hasta terminar.";
-pub const DETACHED: &str = "Dejaste de esperar al proceso de administrador. Puede que siga trabajando en segundo plano: revisa el registro.";
+pub const DETACHED: &str = "Dejaste de esperar. El proceso de administrador puede seguir con los pasos que quedan en segundo plano: revisa el registro antes de reintentar.";
 const UNREADABLE: &str = "No se pudo leer el registro";
 
 pub struct Live {
@@ -161,6 +161,9 @@ pub fn install(
 ) -> Result<(), String> {
     let (host, plan, selection) = {
         let run = shared.borrow();
+        if run.taken {
+            return Err(TAKEN.into());
+        }
         let host = run.host.clone().ok_or(live::ABSENT)?;
         let plan = run.plan.clone().ok_or("No hay plan que instalar.")?;
         let selection = run
@@ -212,6 +215,7 @@ pub fn retry(app: &AppWindow, shared: &Shared, item: &str) -> Result<(), String>
         plan: &plan,
         boot: &boot,
         poll: host.poll(),
+        stop: &|| false,
     };
     gui::retry(&cfg, &items).map_err(|err| err.to_string())?;
     begin(app, shared, Some(before))
@@ -222,6 +226,9 @@ pub fn resume(
     choices: &Rc<RefCell<Choices>>,
     shared: &Shared,
 ) -> Result<(), String> {
+    if shared.borrow().taken {
+        return Err(TAKEN.into());
+    }
     let host = shared.borrow().host.clone().ok_or(live::ABSENT)?;
     let id = live::pending_run(&*host)?;
     let plan = live::worker_plan(&*host, &id)?;
@@ -335,7 +342,11 @@ pub fn cancel(app: &AppWindow, shared: &Shared) {
 
 pub fn close(app: &AppWindow, shared: &Shared) -> CloseRequestResponse {
     let mut run = shared.borrow_mut();
-    match run.live.as_mut().filter(|l| l.running()) {
+    match run
+        .live
+        .as_mut()
+        .filter(|l| l.running() || l.busy.load(Ordering::SeqCst))
+    {
         Some(live) if !live.asked => {
             live.asked = true;
             note(app, CLOSING);

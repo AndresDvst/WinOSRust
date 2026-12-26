@@ -9,7 +9,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,11 +19,11 @@ use winosrust_app::sys::fake;
 use winosrust_app::ui::{self, Options};
 use winosrust_app::{AppWindow, StepState, Wizard};
 use winosrust_core::catalog::Catalog;
-use winosrust_core::plan::Plan;
+use winosrust_core::plan::{Plan, Step};
 use winosrust_core::rules::Env;
 use winosrust_core::run::StepStatus;
-use winosrust_worker::exec::{Executor, Outcome};
-use winosrust_worker::files::{ERROR, machine_run};
+use winosrust_worker::exec::{Attempt, Executor, Outcome};
+use winosrust_worker::files::{ERROR, PLAN, machine_run};
 use winosrust_worker::worker::{self, Config};
 
 use crate::common::{Harness, ms, quiet};
@@ -37,6 +37,48 @@ impl Drop for Finished {
     }
 }
 
+#[derive(Default)]
+pub struct Gate {
+    entered: AtomicBool,
+    open: Mutex<bool>,
+    opened: Condvar,
+}
+
+impl Gate {
+    pub fn new() -> Arc<Gate> {
+        Arc::new(Gate::default())
+    }
+
+    pub fn entered(&self) -> bool {
+        self.entered.load(Ordering::SeqCst)
+    }
+
+    pub fn open(&self) {
+        *self.open.lock().expect("gate") = true;
+        self.opened.notify_all();
+    }
+
+    fn pass(&self) {
+        self.entered.store(true, Ordering::SeqCst);
+        let mut open = self.open.lock().expect("gate");
+        while !*open {
+            open = self.opened.wait(open).expect("gate");
+        }
+    }
+}
+
+struct Gated {
+    fake: Fake,
+    gate: Arc<Gate>,
+}
+
+impl Executor for Gated {
+    fn run(&mut self, run: &str, step: &Step, attempt: &Attempt) -> Outcome {
+        self.gate.pass();
+        self.fake.run(run, step, attempt)
+    }
+}
+
 pub struct TestHost {
     pub root: PathBuf,
     pub boot: Mutex<String>,
@@ -46,6 +88,7 @@ pub struct TestHost {
     pub quiet: Duration,
     pub workers: Mutex<VecDeque<Fake>>,
     pub user: Mutex<Option<Fake>>,
+    pub gate: Option<Arc<Gate>>,
     pub error_line: Mutex<Option<String>>,
     pub launches: AtomicUsize,
     pub opened: Mutex<Vec<PathBuf>>,
@@ -68,6 +111,7 @@ impl TestHost {
             quiet: Duration::from_secs(20),
             workers: Mutex::new(workers.into()),
             user: Mutex::new(None),
+            gate: None,
             error_line: Mutex::new(None),
             launches: AtomicUsize::new(0),
             opened: Mutex::new(Vec::new()),
@@ -174,7 +218,14 @@ impl Host for TestHost {
     }
 
     fn executor(&self) -> Box<dyn Executor + Send> {
-        Box::new(self.user.lock().expect("user").take().unwrap_or_default())
+        let fake = self.user.lock().expect("user").take().unwrap_or_default();
+        match &self.gate {
+            Some(gate) => Box::new(Gated {
+                fake,
+                gate: gate.clone(),
+            }),
+            None => Box::new(fake),
+        }
     }
 
     fn open_folder(&self, dir: &Path) -> Result<(), String> {
@@ -272,4 +323,35 @@ pub fn wait_for(what: &str, done: impl Fn() -> bool) {
         assert!(start.elapsed() < Duration::from_secs(30), "{what}");
         thread::sleep(ms(10));
     }
+}
+
+pub fn tamper(host: &TestHost, run: &str, plan: &Plan) {
+    let held = plan
+        .steps
+        .iter()
+        .find(|s| s.process == winosrust_core::plan::Process::User && (7..=8).contains(&s.phase))
+        .expect("a held user step");
+    let file = machine_run(&host.machine(), run).join(PLAN);
+    let text = fs::read_to_string(&file).expect("plan.json");
+    let quoted = format!("\"{}\"", held.id);
+    assert!(text.contains(&quoted));
+    fs::write(&file, text.replace(&quoted, "\"post:forged\"")).expect("tamper");
+}
+
+pub fn drawn(h: &Harness, wizard: &Wizard) -> bool {
+    let note = wizard.get_note();
+    let (_, with) = h.render();
+    wizard.set_note(Default::default());
+    let (_, without) = h.render();
+    wizard.set_note(note);
+    h.render();
+    with != without
+}
+
+pub fn user_events(host: &TestHost, run: &str) -> String {
+    fs::read_to_string(
+        winosrust_worker::files::user_run(&host.user_root(), run)
+            .join(winosrust_worker::files::USER_EVENTS),
+    )
+    .unwrap_or_default()
 }
