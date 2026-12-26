@@ -36,6 +36,16 @@ function Restart-WinOSRustExplorer {
     }
 }
 
+$ExecutionContext.InvokeCommand.CommandNotFoundAction = {
+    param($Name, $Lookup)
+    if ($Name -like '*-Mp*') {
+        $Lookup.CommandScriptBlock = {
+            Write-WinUtilLog -Level 'WARN' -Component 'Script' -Message 'Microsoft Defender is not on this PC; its part of the tweak does not apply.'
+        }
+        $Lookup.StopSearch = $true
+    }
+}
+
 $sync = [hashtable]::Synchronized(@{
     configs = @{ tweaks = $work.tweaks }
     winutildir = $Logs

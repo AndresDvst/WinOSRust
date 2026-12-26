@@ -16,6 +16,8 @@ const IGNORED: [u32; 3] = [22, 24, 45];
 const MISSING: [u32; 3] = [1, 18, 28];
 pub const FIRMWARE: &str =
     "Firmware: instálalo solo si lo necesitas; si falla, el equipo puede no arrancar.";
+pub const BY_HAND: &str = "Hay que instalarlo a mano desde Windows Update.";
+pub const LICENSE: &str = "Hay que aceptar su licencia en Windows Update.";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -28,6 +30,7 @@ pub struct DriverUpdate {
     pub model: String,
     pub date: String,
     pub problem: i32,
+    pub manual: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -202,9 +205,23 @@ pub fn parse_search(code: Option<i32>, bytes: &[u8], tail: &[String]) -> Search 
                 String::new()
             },
             problem: u.problem,
+            manual: match u.manual.trim() {
+                "input" => "input".to_owned(),
+                "eula" => "eula".to_owned(),
+                _ => String::new(),
+            },
         });
     }
     Search::Found(list)
+}
+
+pub fn why_failed(why: &str) -> String {
+    match why {
+        "input" => "necesita que lo instales a mano desde Windows Update".to_owned(),
+        "eula" => "hay que aceptar su licencia".to_owned(),
+        "download" => "no se pudo descargar".to_owned(),
+        other => other.to_owned(),
+    }
 }
 
 pub fn parse_install(text: &str, chosen: Option<&[String]>) -> Installed {
@@ -426,6 +443,11 @@ pub fn entries(found: Option<&[DriverUpdate]>, pnp: &[PnpDevice]) -> Vec<Entry> 
             covered.extend(hits.iter().copied());
             let device = hits.iter().map(|&i| &pnp[i]).min_by_key(|d| rank(d));
             let firmware = firmware(u, pnp);
+            let by_hand = match u.manual.as_str() {
+                "input" => Some(BY_HAND),
+                "eula" => Some(LICENSE),
+                _ => None,
+            };
             let lost = u32::try_from(u.problem).is_ok_and(|code| MISSING.contains(&code));
             let flag = match device {
                 Some(d) if missing(d) => Some("Sin driver"),
@@ -437,13 +459,13 @@ pub fn entries(found: Option<&[DriverUpdate]>, pnp: &[PnpDevice]) -> Vec<Entry> 
                 id: u.id.clone(),
                 group: device.map_or(Group::Other, |d| group(&d.class)),
                 name: device.map_or_else(|| card_name(u), device_name),
-                detail: if firmware {
-                    FIRMWARE.to_owned()
-                } else {
-                    card_detail(u)
+                detail: match by_hand {
+                    Some(text) => text.to_owned(),
+                    None if firmware => FIRMWARE.to_owned(),
+                    None => card_detail(u),
                 },
                 maker: u.manufacturer.clone(),
-                info: false,
+                info: by_hand.is_some(),
                 firmware,
                 flag,
             }

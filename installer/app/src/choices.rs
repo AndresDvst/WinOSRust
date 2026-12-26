@@ -383,13 +383,17 @@ impl Choices {
         let (scan, error) = match search {
             Search::Found(list) => {
                 let list = offered(list, &self.pnp);
-                let ids: Vec<String> = list.iter().map(|u| u.id.clone()).collect();
+                let ids: Vec<String> = list
+                    .iter()
+                    .filter(|u| u.manual.is_empty())
+                    .map(|u| u.id.clone())
+                    .collect();
                 let kept: Vec<String> = self.drivers.iter().cloned().collect();
                 let mut drivers: BTreeSet<String> = chosen_found(&kept, &ids).into_iter().collect();
                 drivers.extend(
                     list.iter()
                         .filter(|u| !self.found.iter().any(|f| f.id == u.id))
-                        .filter(|u| !firmware(u, &self.pnp))
+                        .filter(|u| u.manual.is_empty() && !firmware(u, &self.pnp))
                         .map(|u| u.id.clone()),
                 );
                 self.drivers = drivers;
@@ -1170,7 +1174,7 @@ impl Choices {
     pub fn toggle_driver(&mut self, id: &str) {
         if id == ALL_DRIVERS {
             self.all_drivers = !self.all_drivers;
-        } else if !self.found.iter().any(|u| u.id == id) {
+        } else if !self.found.iter().any(|u| u.id == id && u.manual.is_empty()) {
             return;
         } else if !self.drivers.remove(id) {
             self.drivers.insert(id.to_owned());

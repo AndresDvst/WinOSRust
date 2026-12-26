@@ -155,6 +155,22 @@ fn failed_and_vanished_drivers_are_reported() {
 }
 
 #[test]
+fn failed_drivers_are_named_by_title_with_a_reason_a_person_reads() {
+    let text = format!(
+        "found {NV}\r\ntitle {NV} TP-LINK - Android Bootloader Interface\r\nfound {RT}\r\ntitle {RT} MediaTek - Ports\r\nfailed {NV} input\r\nfailed {RT} eula\r\n"
+    );
+    let (mut s, dir) = system(shell(0, &text));
+    let out = s.run("r1", &drivers(&[NV, RT]), &attempt(&dir));
+    assert_eq!(out.status, StepStatus::Failed);
+    assert_eq!(
+        out.tail.last().map(String::as_str),
+        Some(
+            "No se instaló 2 de 2 drivers: TP-LINK - Android Bootloader Interface (necesita que lo instales a mano desde Windows Update), MediaTek - Ports (hay que aceptar su licencia)."
+        )
+    );
+}
+
+#[test]
 fn a_script_that_breaks_fails_the_step_with_its_reason() {
     let (mut s, dir) = system(shell(1, ""));
     let out = s.run("r1", &drivers(&[NV]), &attempt(&dir));

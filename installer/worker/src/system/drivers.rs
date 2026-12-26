@@ -6,6 +6,7 @@ use winosrust_core::args::{SystemRoot, powershell};
 use winosrust_core::atomic::write_atomic;
 use winosrust_core::drivers::{
     INSTALL_SCRIPT, Installed, SEARCH_SCRIPT, Search, parse_install, parse_search, update_id,
+    why_failed,
 };
 use winosrust_core::run::StepStatus;
 
@@ -52,17 +53,15 @@ pub fn search_drivers<R: Runner>(runner: &mut R, root: &SystemRoot, dir: &Path) 
     }
 }
 
-fn installed_line(done: &Installed) -> Option<String> {
-    let names: Vec<String> = done
-        .ok
+fn title(done: &Installed, id: &str) -> String {
+    done.titles
         .iter()
-        .map(|id| {
-            done.titles
-                .iter()
-                .find(|(t, _)| t == id)
-                .map_or_else(|| id.clone(), |(_, title)| title.clone())
-        })
-        .collect();
+        .find(|(t, _)| t == id)
+        .map_or_else(|| id.to_owned(), |(_, title)| title.clone())
+}
+
+fn installed_line(done: &Installed) -> Option<String> {
+    let names: Vec<String> = done.ok.iter().map(|id| title(done, id)).collect();
     (!names.is_empty()).then(|| format!("Instalados: {}.", names.join(", ")))
 }
 
@@ -177,9 +176,9 @@ impl<R: Runner> System<R> {
                 .iter()
                 .map(|(id, why)| {
                     if why.is_empty() {
-                        id.clone()
+                        title(&done, id)
                     } else {
-                        format!("{id} ({why})")
+                        format!("{} ({})", title(&done, id), why_failed(why))
                     }
                 })
                 .collect();

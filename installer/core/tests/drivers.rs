@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use winosrust_core::catalog::Hardware;
 use winosrust_core::drivers::{
     DriverUpdate, INSTALL_SCRIPT, Installed, SEARCH_SCRIPT, Search, card_detail, card_name,
-    chosen_found, mono, parse_install, parse_search, update_id,
+    chosen_found, mono, parse_install, parse_search, update_id, why_failed,
 };
 use winosrust_core::hw::{Device, DeviceKind, devices, vendors_of};
 
@@ -215,6 +215,19 @@ fn the_scripts_reset_modules_and_never_evaluate_text() {
     ] {
         assert!(INSTALL_SCRIPT.contains(rule), "{rule}");
     }
+}
+
+#[test]
+fn the_search_marks_what_windows_update_cannot_install_quietly() {
+    assert!(SEARCH_SCRIPT.contains(
+        "manual = if (-not $u.EulaAccepted) { 'eula' } elseif ($u.InstallationBehavior.CanRequestUserInput) { 'input' } else { '' }"
+    ));
+    assert_eq!(
+        why_failed("input"),
+        "necesita que lo instales a mano desde Windows Update"
+    );
+    assert_eq!(why_failed("eula"), "hay que aceptar su licencia");
+    assert_eq!(why_failed("0x80240022"), "0x80240022");
 }
 
 #[test]

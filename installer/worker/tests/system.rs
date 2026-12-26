@@ -126,6 +126,49 @@ fn winget_exit_codes_become_step_statuses() {
 }
 
 #[test]
+fn a_user_scope_refusal_from_the_admin_side_retries_once_for_the_whole_machine() {
+    let missing = code_of("APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND");
+    let refused = code_of("APPINSTALLER_CLI_ERROR_ADMIN_CONTEXT_ACTION_PROHIBITED");
+    assert_eq!(refused, 0x8A15007D_u32 as i32);
+    let scopes = |s: &System<Script>| -> Vec<bool> {
+        s.runner
+            .seen
+            .iter()
+            .filter(|(c, _)| c.args[0] == "install")
+            .map(|(c, _)| {
+                c.args
+                    .ends_with(&["--scope".to_owned(), "machine".to_owned()])
+            })
+            .collect()
+    };
+    let mut s = system(vec![
+        Ok(done(0)),
+        Ok(done(missing)),
+        Ok(done(refused)),
+        Ok(done(0)),
+    ]);
+    let out = s.run("r1", &install("argus"), &fresh());
+    assert_eq!((out.status, out.code), (StepStatus::Ok, Some(0)));
+    assert_eq!(scopes(&s), [false, true]);
+
+    let mut s = system(vec![
+        Ok(done(0)),
+        Ok(done(missing)),
+        Ok(done(refused)),
+        Ok(done(refused)),
+    ]);
+    let out = s.run("r1", &install("argus"), &fresh());
+    assert_eq!(out.status, StepStatus::Failed);
+    assert_eq!(scopes(&s), [false, true]);
+
+    let hash = code_of("APPINSTALLER_CLI_ERROR_INSTALLER_HASH_MISMATCH");
+    let mut s = system(vec![Ok(done(0)), Ok(done(missing)), Ok(done(hash))]);
+    let out = s.run("r1", &install("argus"), &fresh());
+    assert_eq!(out.status, StepStatus::Failed);
+    assert_eq!(scopes(&s), [false]);
+}
+
+#[test]
 fn sources_are_refreshed_once_and_installs_get_a_long_timeout() {
     let missing = code_of("APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND");
     let mut s = system(vec![

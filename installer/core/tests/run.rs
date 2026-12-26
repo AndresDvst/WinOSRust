@@ -1,4 +1,5 @@
 use winosrust_core::plan::{Plan, Process, Step, StepAction};
+use winosrust_core::rules::TweakLevel;
 use winosrust_core::run::{Event, Log, Next, StepStatus, next_action, owned};
 
 use Process::{User, Worker};
@@ -108,6 +109,56 @@ fn dependents_of_a_failed_step_are_skipped() {
         Next::Skip {
             step: "install:kopuz".into(),
             because: "scoop".into()
+        }
+    );
+}
+
+#[test]
+fn the_user_tweaks_run_after_a_partial_machine_pass_but_not_after_a_skipped_one() {
+    let at = |id: &str, process: Process, action: StepAction, deps: &[&str]| Step {
+        id: id.into(),
+        phase: 2,
+        process,
+        action,
+        deps: deps.iter().map(|d| d.to_string()).collect(),
+    };
+    let p = Plan {
+        steps: vec![
+            step("restore", 1, Worker, &[]),
+            at(
+                "tweaks",
+                Worker,
+                StepAction::Tweaks(TweakLevel::Extremo),
+                &["restore"],
+            ),
+            at(
+                "tweaks-user",
+                User,
+                StepAction::TweaksUser(TweakLevel::Extremo),
+                &["tweaks"],
+            ),
+            at("other", User, StepAction::RestorePoint, &["tweaks"]),
+        ],
+        ..Plan::default()
+    };
+    let l = log(&[("restore", Ok), ("tweaks", Started)]);
+    assert_eq!(next_action(&p, &l, User, "b1"), Next::Wait);
+    let l = log(&[("restore", Ok), ("tweaks", Failed)]);
+    assert_eq!(next_action(&p, &l, User, "b1"), run("tweaks-user"));
+    let l = log(&[("restore", Ok), ("tweaks", Failed), ("tweaks-user", Ok)]);
+    assert_eq!(
+        next_action(&p, &l, User, "b1"),
+        Next::Skip {
+            step: "other".into(),
+            because: "tweaks".into()
+        }
+    );
+    let l = log(&[("restore", Failed), ("tweaks", Skipped)]);
+    assert_eq!(
+        next_action(&p, &l, User, "b1"),
+        Next::Skip {
+            step: "tweaks-user".into(),
+            because: "tweaks".into()
         }
     );
 }

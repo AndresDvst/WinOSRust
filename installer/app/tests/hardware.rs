@@ -9,7 +9,7 @@ use winosrust_app::choices::{ALL_DRIVERS, SEARCH_CRASHED};
 use winosrust_app::live::ELEVATED;
 use winosrust_app::{CardState, DriverScan, Wizard, ui};
 use winosrust_core::catalog::Hardware;
-use winosrust_core::drivers::{DriverUpdate, FIRMWARE, Search};
+use winosrust_core::drivers::{BY_HAND, DriverUpdate, FIRMWARE, Search};
 use winosrust_core::hw::{Device, DeviceKind, PnpDevice};
 use winosrust_core::run::StepStatus;
 use winosrust_worker::exec::Outcome;
@@ -84,6 +84,49 @@ fn the_drivers_screen_shows_the_hardware_and_updates_the_host_found() {
     assert_eq!(audio.mono, "Re");
     assert_eq!(ids(wizard.get_vendor_apps()), ["amd-software"]);
     assert_eq!(host.searches.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_driver_windows_update_installs_only_by_hand_is_shown_and_never_ticked() {
+    let h = harness();
+    let host = TestHost::new("hw-manual", vec![]);
+    *host.search.lock().expect("search") = Search::Found(vec![
+        update(RT, "Realtek - MEDIA - 6.0.9600.1", "MEDIA"),
+        DriverUpdate {
+            manual: "input".into(),
+            ..update(NV, "TP-LINK - Android Bootloader Interface - 1.0", "")
+        },
+    ]);
+    let host = Arc::new(host);
+    let app = open(&h, &host, quiet());
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_go_to(4);
+    h.render();
+    assert_eq!(ids(wizard.get_updates()), [RT]);
+    let cards = wizard
+        .get_driver_groups()
+        .iter()
+        .flat_map(|g| g.cards.iter().collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    let manual = cards
+        .iter()
+        .find(|c| c.id == NV)
+        .expect("the by-hand driver is listed");
+    assert_eq!(manual.reason, BY_HAND);
+    assert_eq!(manual.state, CardState::Off);
+    assert!(!manual.checked);
+    wizard.invoke_driver_toggled(NV.into());
+    let still = wizard
+        .get_driver_groups()
+        .iter()
+        .flat_map(|g| g.cards.iter().collect::<Vec<_>>())
+        .find(|c| c.id == NV)
+        .expect("still listed");
+    assert!(!still.checked);
+    assert_eq!(
+        wizard.get_driver_status(),
+        "Búsqueda hecha: 1 driver disponible"
+    );
 }
 
 #[test]

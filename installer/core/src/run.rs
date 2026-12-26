@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::plan::{Plan, Process, Step};
+use crate::plan::{Plan, Process, Step, StepAction};
 use crate::rules::ItemId;
 use crate::state::UndoEntry;
 
@@ -270,8 +270,13 @@ pub fn next_action(plan: &Plan, log: &Log, me: Process, boot_id: &str) -> Next {
             .collect();
         if s.phase < 9
             && let Some(bad) = deps.iter().find(|d| {
-                log.status(&d.id)
-                    .is_some_and(|st| st.finished() && !st.succeeded())
+                let ran_is_enough = matches!(
+                    (&s.action, &d.action),
+                    (StepAction::TweaksUser(_), StepAction::Tweaks(_))
+                );
+                log.status(&d.id).is_some_and(|st| {
+                    st.finished() && !st.succeeded() && !(ran_is_enough && st == StepStatus::Failed)
+                })
             })
         {
             return Next::Skip {

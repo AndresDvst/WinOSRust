@@ -102,6 +102,12 @@ pub fn winget_install(winget: &WinPath, src: &Source) -> Option<Cmd> {
     })
 }
 
+pub fn winget_install_machine(winget: &WinPath, src: &Source) -> Option<Cmd> {
+    let mut cmd = winget_install(winget, src)?;
+    cmd.args.extend(strings(&["--scope", "machine"]));
+    Some(cmd)
+}
+
 pub fn winget_list(winget: &WinPath, src: &Source) -> Option<Cmd> {
     let (id, source) = winget_target(src)?;
     Some(Cmd {

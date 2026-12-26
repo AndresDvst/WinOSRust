@@ -1,4 +1,4 @@
-use winosrust_core::winget_codes::{WingetClass, classify, codes};
+use winosrust_core::winget_codes::{WingetClass, classify, codes, user_scope_refused};
 
 #[test]
 fn success_and_reboot_codes() {
@@ -63,4 +63,11 @@ fn the_table_is_complete_and_unique() {
         assert!(c.symbol.is_some_and(|s| !s.is_empty()));
         assert!(c.text.is_some_and(|t| !t.is_empty()));
     }
+}
+
+#[test]
+fn only_the_admin_context_refusal_asks_for_a_machine_retry() {
+    assert!(user_scope_refused(0x8A15007D_u32 as i32));
+    assert!(!user_scope_refused(0));
+    assert!(!user_scope_refused(0x8A150019_u32 as i32));
 }

@@ -4,7 +4,7 @@ use std::time::Duration;
 use winosrust_core::args::{
     ArgError, Cmd, DOWNLOAD_CAPS, ICON_CAPS, MAX_DOWNLOAD, SystemRoot, WinPath, curl,
     curl_response, msiexec, plugin_launcher, powershell, reboot, tar_extract, winget_install,
-    winget_list, winget_source_update,
+    winget_install_machine, winget_list, winget_source_update,
 };
 use winosrust_core::catalog::{Catalog, Format, Scope, Source, WinrustComponent};
 
@@ -20,6 +20,21 @@ fn root() -> SystemRoot {
 
 fn winget_exe() -> WinPath {
     WinPath::new(WINGET).expect("winget")
+}
+
+#[test]
+fn the_machine_retry_is_the_same_install_for_the_whole_machine() {
+    let winget = Source::Winget {
+        id: "Fastfetch-cli.Fastfetch".into(),
+    };
+    let plain = winget_install(&winget_exe(), &winget).expect("install");
+    let machine = winget_install_machine(&winget_exe(), &winget).expect("machine");
+    assert_eq!(machine.program, plain.program);
+    assert_eq!(machine.args[..plain.args.len()], plain.args[..]);
+    assert_eq!(
+        machine.args[plain.args.len()..],
+        strings(&["--scope", "machine"])[..]
+    );
 }
 
 #[test]

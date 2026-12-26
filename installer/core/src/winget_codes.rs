@@ -59,6 +59,10 @@ pub fn codes() -> Vec<WingetCode> {
         .collect()
 }
 
+pub fn user_scope_refused(code: i32) -> bool {
+    classify(code).symbol == Some("APPINSTALLER_CLI_ERROR_ADMIN_CONTEXT_ACTION_PROHIBITED")
+}
+
 pub fn classify(code: i32) -> WingetCode {
     if code == 0 {
         return WingetCode {

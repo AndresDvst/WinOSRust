@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use winosrust_core::catalog::Hardware;
 use winosrust_core::drivers::{
-    DriverUpdate, Entry, FIRMWARE, Group, Search, entries, firmware, group, matched, newer,
-    offered, parse_search,
+    BY_HAND, DriverUpdate, Entry, FIRMWARE, Group, LICENSE, Search, entries, firmware, group,
+    matched, newer, offered, parse_search,
 };
 use winosrust_core::hw::{
     Device, DeviceKind, PnpDevice, adapters, devices, filetime_date, multi_sz, vendors_of,
@@ -198,6 +198,33 @@ fn twin_devices_are_all_matched_and_covered() {
     let got = entries(Some(&[fix]), &list);
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].flag, None);
+}
+
+#[test]
+fn updates_windows_installs_only_by_hand_are_shown_but_cannot_be_ticked() {
+    let json = format!(
+        "[{{\"id\":\"{NV}\",\"title\":\"TP-LINK - Android Bootloader Interface\",\"manual\":\"input\"}},\
+         {{\"id\":\"{RT}\",\"title\":\"MediaTek - Ports - 3.0.1\",\"manual\":\"eula\"}},\
+         {{\"id\":\"{FW}\",\"title\":\"Intel - System - 1.0\",\"manual\":\"$(boom)\"}}]"
+    );
+    let Search::Found(list) = parse_search(Some(0), json.as_bytes(), &[]) else {
+        panic!("search")
+    };
+    let manual: Vec<&str> = list.iter().map(|u| u.manual.as_str()).collect();
+    assert_eq!(manual, ["input", "eula", ""]);
+    let got = entries(Some(&list), &[]);
+    let shown: Vec<(&str, bool, &str)> = got
+        .iter()
+        .map(|e| (e.id.as_str(), e.info, e.detail.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (NV, true, BY_HAND),
+            (RT, true, LICENSE),
+            (FW, false, "Nuevo: 1.0")
+        ]
+    );
 }
 
 #[test]

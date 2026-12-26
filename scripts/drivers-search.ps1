@@ -32,6 +32,7 @@ $list = @(foreach ($u in $found.Updates) {
         model = [string]$u.DriverModel
         date = if ($u.DriverVerDate -and $u.DriverVerDate.Year -gt 1980) { $u.DriverVerDate.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) } else { '' }
         problem = [int]$u.DeviceProblemNumber
+        manual = if (-not $u.EulaAccepted) { 'eula' } elseif ($u.InstallationBehavior.CanRequestUserInput) { 'input' } else { '' }
     }
 })
 $json = ConvertTo-Json -InputObject $list -Compress -Depth 2

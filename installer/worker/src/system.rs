@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 use winosrust_core::args::{
-    Cmd, SystemRoot, WinPath, msiexec, powershell, winget_install, winget_list,
-    winget_source_update,
+    Cmd, SystemRoot, WinPath, msiexec, powershell, winget_install, winget_install_machine,
+    winget_list, winget_source_update,
 };
 use winosrust_core::atomic::write_atomic;
 use winosrust_core::catalog::{Catalog, Scope, Source};
@@ -17,7 +17,7 @@ use winosrust_core::tweaks::{
     Pass, RESTORE_SCRIPT, TWEAKS_SCRIPT, TweakLevels, Undo, WINUTIL_FUNCTIONS, WINUTIL_TWEAKS,
     definitions,
 };
-use winosrust_core::winget_codes::{WingetClass, classify};
+use winosrust_core::winget_codes::{WingetClass, classify, user_scope_refused};
 
 use crate::config::{Settings, UserDirs};
 use crate::exec::{Attempt, Executor, Outcome};
@@ -375,13 +375,13 @@ impl<R: Runner> System<R> {
         outcome.tail.extend(unread);
         if !missed.is_empty() {
             outcome.status = StepStatus::Failed;
-            outcome
-                .tail
-                .push(format!("No se aplicaron: {}.", missed.join(", ")));
             outcome.tail.push(format!(
                 "El registro de WinUtil está en {}.",
                 run_dir.join("logs").display()
             ));
+            outcome
+                .tail
+                .push(format!("No se aplicaron: {}.", missed.join(", ")));
         }
         outcome.undo = undo;
         outcome
@@ -450,11 +450,20 @@ impl<R: Runner> System<R> {
                 "No se pudo apuntar el intento de instalación: {err}"
             ));
         }
-        let result = match self.runner.run(&install, INSTALL_TIMEOUT) {
+        let mut result = match self.runner.run(&install, INSTALL_TIMEOUT) {
             Err(err) => return launch_failed(&install, &err),
             Ok(result) if result.timed_out => return timed_out(result, INSTALL_TIMEOUT),
             Ok(result) => result,
         };
+        if let Some(machine) = winget_install_machine(&winget, src)
+            && result.code.is_some_and(user_scope_refused)
+        {
+            result = match self.runner.run(&machine, INSTALL_TIMEOUT) {
+                Err(err) => return launch_failed(&machine, &err),
+                Ok(result) if result.timed_out => return timed_out(result, INSTALL_TIMEOUT),
+                Ok(result) => result,
+            };
+        }
         let Some(code) = result.code else {
             return Outcome {
                 tail: result.tail,

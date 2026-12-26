@@ -200,6 +200,22 @@ fn both_scripts_first_reset_the_module_path_to_the_system_one() {
 }
 
 #[test]
+fn a_missing_defender_cmdlet_is_a_warning_and_not_a_failed_tweak() {
+    let hook = TWEAKS_SCRIPT
+        .split("$ExecutionContext.InvokeCommand.CommandNotFoundAction = {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n$sync").next())
+        .expect("the script answers commands that are not found");
+    assert!(hook.contains("$Name -like '*-Mp*'"));
+    assert!(hook.contains("$Lookup.CommandScriptBlock"));
+    assert!(hook.contains("Write-WinUtilLog -Level 'WARN'"));
+    assert!(!hook.contains("'ERROR'"));
+    let loop_at = TWEAKS_SCRIPT.find("foreach ($id in $ids)").expect("loop");
+    let hook_at = TWEAKS_SCRIPT.find("CommandNotFoundAction").expect("hook");
+    assert!(hook_at < loop_at);
+}
+
+#[test]
 fn the_restore_point_runs_the_embedded_script_from_the_run_folder() {
     let (mut s, dir) = system(ok_shell());
     let out = run(&mut s, &dir, &restore());
