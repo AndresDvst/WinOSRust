@@ -224,7 +224,6 @@ impl UndoEntry {
     pub fn undoable(&self) -> bool {
         match self {
             UndoEntry::Tweaks { undoable, .. } | UndoEntry::Appx { undoable, .. } => *undoable,
-            UndoEntry::App { .. } | UndoEntry::Scoop { .. } | UndoEntry::Uninstall { .. } => false,
             _ => true,
         }
     }
@@ -257,6 +256,8 @@ pub struct UndoRecord {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Recorded {
     pub from: Process,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sid: Option<String>,
     #[serde(flatten)]
     pub entry: UndoEntry,
 }
@@ -293,7 +294,19 @@ impl UndoRecord {
 
     pub fn push(&mut self, from: Process, entry: UndoEntry) {
         if !self.entries.iter().any(|r| r.entry == entry) {
-            self.entries.push(Recorded { from, entry });
+            self.entries.push(Recorded {
+                from,
+                sid: None,
+                entry,
+            });
+        }
+    }
+
+    pub fn sign(&mut self, start: usize, sid: &str) {
+        for recorded in self.entries.iter_mut().skip(start) {
+            if recorded.from == Process::User && recorded.sid.is_none() {
+                recorded.sid = Some(sid.to_owned());
+            }
         }
     }
 }

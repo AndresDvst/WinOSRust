@@ -159,6 +159,10 @@ impl Settings for Reg {
     }
 
     fn env_changed(&mut self) {}
+
+    fn delete(&mut self, _: Hive, _: &str, _: &str) -> io::Result<()> {
+        Err(io::Error::other("not used"))
+    }
 }
 
 struct Case {

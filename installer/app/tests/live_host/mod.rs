@@ -200,6 +200,8 @@ pub struct TestHost {
     pub undo_fails: AtomicBool,
 }
 
+pub const SID: &str = "S-1-5-21-1000";
+
 pub struct Reverter {
     pass: Process,
     fail: bool,
@@ -207,19 +209,16 @@ pub struct Reverter {
 }
 
 impl Revert for Reverter {
-    fn revert(&mut self, entries: &[UndoEntry]) -> Vec<UndoResult> {
+    fn revert(&mut self, entries: &[Recorded]) -> Vec<UndoResult> {
         entries
             .iter()
-            .map(|entry| {
+            .map(|recorded| {
                 self.seen
                     .lock()
                     .expect("reverted")
-                    .push((self.pass, entry.clone()));
+                    .push((self.pass, recorded.entry.clone()));
                 UndoResult {
-                    entry: Recorded {
-                        from: self.pass,
-                        entry: entry.clone(),
-                    },
+                    entry: recorded.clone(),
                     ok: !self.fail,
                     tail: if self.fail {
                         vec!["no se pudo".into()]
@@ -430,6 +429,7 @@ impl Host for TestHost {
             };
             let cfg = Config {
                 resume: false,
+                sid: SID,
                 machine: &machine,
                 user_root: &user_root,
                 selection: &selection,
@@ -518,6 +518,10 @@ impl Host for TestHost {
         })
     }
 
+    fn user_sid(&self) -> Result<String, String> {
+        Ok(SID.to_owned())
+    }
+
     fn launch_undo(&self) -> Launched {
         self.undo_launches.fetch_add(1, Ordering::SeqCst);
         if self.denied.load(Ordering::SeqCst) {
@@ -533,7 +537,7 @@ impl Host for TestHost {
         };
         thread::spawn(move || {
             let _finished = finished;
-            let _ = undo_machine(&machine, &user_root, &mut worker);
+            let _ = undo_machine(&machine, &user_root, &mut worker, Some(SID));
         });
         Launched::Running(Box::new(move || !done.load(Ordering::SeqCst)))
     }

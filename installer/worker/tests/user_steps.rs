@@ -91,6 +91,10 @@ impl Settings for Reg {
     fn env_changed(&mut self) {
         self.broadcasts.fetch_add(1, Ordering::Relaxed);
     }
+
+    fn delete(&mut self, _: Hive, _: &str, _: &str) -> io::Result<()> {
+        Err(io::Error::other("not used"))
+    }
 }
 
 const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";

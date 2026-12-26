@@ -35,6 +35,7 @@ pub trait Settings {
     ) -> io::Result<()>;
     fn subkeys(&self, hive: Hive, key: &str) -> io::Result<Vec<String>>;
     fn env_changed(&mut self);
+    fn delete(&mut self, hive: Hive, key: &str, name: &str) -> io::Result<()>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

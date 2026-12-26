@@ -9,6 +9,7 @@ use winosrust_core::state::{
     Installed, Mode, Pending, SCHEMA, SourceKind, State, StateError, UndoEntry, UndoRecord,
     VALUE_CAP, apply_event, check_schema, reconcile, undo_plan,
 };
+use winosrust_core::undo::FOREIGN;
 
 fn sel(ids: &[&str]) -> Selection {
     Selection {
@@ -247,16 +248,13 @@ fn undo_runs_in_reverse_and_lists_what_cannot_be_undone() {
         product: None,
     };
     record.push(Process::Worker, app.clone());
-    let undo = undo_plan(&record);
-    assert_eq!(undo.steps, vec![assoc, claim, piece, tweaks]);
-    assert_eq!(
-        undo.cannot,
-        vec![app.clone(), appx.clone(), widgets.clone()]
-    );
-    for entry in [&app, &appx, &widgets] {
+    let undo = undo_plan(&record, Some("S-1-5-21-1000"));
+    assert_eq!(undo.steps, vec![app.clone(), assoc, claim, piece, tweaks]);
+    let cannot: Vec<UndoEntry> = undo.cannot.iter().map(|(e, _)| e.clone()).collect();
+    assert_eq!(cannot, vec![appx.clone(), widgets.clone()]);
+    for entry in [&appx, &widgets] {
         assert!(!entry.why_not().is_empty(), "{entry:?}");
     }
-    assert!(app.why_not().contains("Aplicaciones"));
     let back = UndoRecord::from_bytes(&record.to_bytes().expect("bytes")).expect("parse");
     assert!(back.entries().contains(&app));
 }
@@ -981,7 +979,11 @@ fn undo_keeps_settings_aimed_at_a_winrust_piece() {
     for e in [&native, &own_setting] {
         record.push(Process::User, e.clone());
     }
-    assert_eq!(undo_plan(&record).steps, vec![native, piece]);
+    record.sign(1, "S-1-5-21-1000");
+    assert_eq!(
+        undo_plan(&record, Some("S-1-5-21-1000")).steps,
+        vec![native, piece]
+    );
 }
 
 #[test]
@@ -1187,7 +1189,7 @@ fn the_installed_copy_is_recorded_but_undo_leaves_it_for_uninstall_self() {
         String::from_utf8_lossy(&bytes)
     );
     assert_eq!(UndoRecord::from_bytes(&bytes).expect("read"), record);
-    let undo = undo_plan(&record);
+    let undo = undo_plan(&record, Some("S-1-5-21-1000"));
     assert!(undo.steps.is_empty() && undo.cannot.is_empty(), "{undo:?}");
 }
 
@@ -1298,14 +1300,16 @@ fn user_steps_may_record_their_env_values_and_scoop_apps() {
 }
 
 #[test]
-fn scoop_apps_stay_when_undoing() {
+fn scoop_apps_are_undone_only_for_the_account_that_installed_them() {
     let mut record = UndoRecord::new();
     let entry = scoop_entry("install:ouch");
     record.push(Process::User, entry.clone());
-    let undo = undo_plan(&record);
-    assert!(undo.steps.is_empty());
-    assert_eq!(undo.cannot, vec![entry.clone()]);
-    assert!(entry.why_not().contains("scoop uninstall"));
+    record.sign(0, "S-1-5-21-1000");
+    let undo = undo_plan(&record, Some("S-1-5-21-1000"));
+    assert_eq!(undo.steps, vec![entry.clone()]);
+    let other = undo_plan(&record, Some("S-1-5-21-2000"));
+    assert!(other.steps.is_empty());
+    assert_eq!(other.cannot, vec![(entry.clone(), FOREIGN)]);
     let back = UndoRecord::from_bytes(&record.to_bytes().expect("bytes")).expect("parse");
     assert_eq!(back.entries(), vec![entry]);
 }
@@ -1365,10 +1369,14 @@ fn per_user_installs_record_their_uninstall_entry_from_the_user_only() {
     let mut only = UndoRecord::new();
     let entry = uninstall_entry("install:rustyrar");
     only.push(Process::User, entry.clone());
-    let undo = undo_plan(&only);
+    let undo = undo_plan(&only, Some("S-1-5-21-1000"));
     assert!(undo.steps.is_empty());
-    assert_eq!(undo.cannot, vec![entry.clone()]);
-    assert!(!entry.why_not().is_empty());
+    assert_eq!(undo.cannot, vec![(entry.clone(), FOREIGN)]);
+    only.sign(0, "S-1-5-21-1000");
+    assert_eq!(
+        undo_plan(&only, Some("S-1-5-21-1000")).steps,
+        vec![entry.clone()]
+    );
     let back = UndoRecord::from_bytes(&only.to_bytes().expect("bytes")).expect("parse");
     assert_eq!(back.entries(), vec![entry]);
 }

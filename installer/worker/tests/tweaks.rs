@@ -362,7 +362,8 @@ fn applied_tweaks_leave_undo_entries_and_the_definitions_of_both_passes() {
     assert_eq!(state.tweaks.len(), 10);
     let from: Vec<Process> = record.recorded().iter().map(|r| r.from).collect();
     assert_eq!(from, [Process::Worker, Process::User, Process::User]);
-    let undo = undo_plan(&record);
+    record.sign(0, "S-1-5-21-1000");
+    let undo = undo_plan(&record, Some("S-1-5-21-1000"));
     assert_eq!((undo.steps.len(), undo.cannot.len()), (2, 1));
 }
 

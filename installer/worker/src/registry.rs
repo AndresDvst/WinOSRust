@@ -4,8 +4,8 @@ use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_DWORD, REG_EXPAND_SZ, REG_SZ,
-    REG_VALUE_TYPE, RRF_NOEXPAND, RRF_RT_ANY, RegCloseKey, RegEnumKeyExW, RegGetValueW,
-    RegOpenKeyExW, RegSetKeyValueW,
+    REG_VALUE_TYPE, RRF_NOEXPAND, RRF_RT_ANY, RegCloseKey, RegDeleteKeyValueW, RegEnumKeyExW,
+    RegGetValueW, RegOpenKeyExW, RegSetKeyValueW,
 };
 use windows_sys::Win32::UI::Shell::{
     FOLDERID_Documents, FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_RoamingAppData,
@@ -149,6 +149,13 @@ impl Settings for WinSettings {
         };
         unsafe { RegCloseKey(handle) };
         result
+    }
+
+    fn delete(&mut self, hive: Hive, key: &str, name: &str) -> io::Result<()> {
+        match unsafe { RegDeleteKeyValueW(root(hive), wide(key).as_ptr(), wide(name).as_ptr()) } {
+            ERROR_SUCCESS | ERROR_FILE_NOT_FOUND => Ok(()),
+            rc => Err(os_error(rc)),
+        }
     }
 
     fn env_changed(&mut self) {

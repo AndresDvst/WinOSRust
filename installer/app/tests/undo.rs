@@ -41,6 +41,7 @@ fn recorded(name: &str) -> Arc<TestHost> {
             undoable: false,
         },
     );
+    record.sign(0, SID);
     let path = record_path(&host.machine());
     fs::create_dir_all(path.parent().expect("undo dir")).expect("undo dir");
     fs::write(&path, record.to_bytes().expect("record")).expect("record");
@@ -157,6 +158,34 @@ fn a_second_admin_pass_that_fails_the_same_way_is_still_reported() {
         );
     }
     assert_eq!(host.undo_launches.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn what_another_account_did_is_listed_and_never_replayed() {
+    let h = harness();
+    let host = recorded("undo-foreign");
+    let path = record_path(&host.machine());
+    let mut record = UndoRecord::from_bytes(&fs::read(&path).expect("record")).expect("record");
+    let start = record.recorded().len();
+    let theirs = tweaks("tweaks:user", "WPFTweaksTheirs");
+    record.push(Process::User, theirs.clone());
+    record.sign(start, "S-1-5-21-2000");
+    fs::write(&path, record.to_bytes().expect("record")).expect("record");
+    let app = undo_mode(&h, &host);
+    let wizard = app.global::<Wizard>();
+    let cannot = texts(wizard.get_undo_cannot());
+    assert!(
+        cannot
+            .iter()
+            .any(|l| l.contains("WPFTweaksTheirs") && l.contains("otra cuenta")),
+        "{cannot:?}"
+    );
+    wizard.invoke_undo();
+    settle(&h, &wizard);
+    let seen = host.reverted.lock().expect("reverted").clone();
+    assert!(seen.iter().all(|(_, e)| *e != theirs), "{seen:?}");
+    let left = UndoRecord::from_bytes(&fs::read(&path).expect("kept")).expect("record");
+    assert!(left.entries().contains(&theirs));
 }
 
 #[test]

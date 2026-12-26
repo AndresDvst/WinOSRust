@@ -8,22 +8,31 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use winosrust_core::args::{Cmd, SystemRoot};
 use winosrust_core::catalog::{Hive, RegType, WinrustComponent};
+use winosrust_core::config::Roots;
+use winosrust_core::fetch::{Sha256, hex};
 use winosrust_core::plan::Process;
 use winosrust_core::rules::{Selection, TweakLevel};
-use winosrust_core::state::{Mode, State, UndoEntry, UndoRecord};
-use winosrust_core::undo::{ASSOC_POLICY_KEY, ASSOC_POLICY_VALUE, UndoResult};
+use winosrust_core::state::{Mode, Recorded, State, UndoEntry, UndoRecord, backup_name};
+use winosrust_core::undo::{ASSOC_POLICY_KEY, ASSOC_POLICY_VALUE, FOREIGN, UndoResult};
 use winosrust_worker::WorkerError;
+use winosrust_worker::config::{Settings, UserDirs};
 use winosrust_worker::files::{record_path, state_path};
+use winosrust_worker::installers::Dirs;
 use winosrust_worker::lock::Lock;
 use winosrust_worker::process::{CmdResult, Runner};
 use winosrust_worker::undo::{
-    LAUNCHER, UNDO_RESULT, USER_RESULT, Undoer, Values, undo_machine, undo_user,
+    LAUNCHER, Revert, UNDO_RESULT, USER_RESULT, Undoer, planned, undo_machine, undo_user,
 };
 
 const WINUTIL: &str = "26.12.13";
 const IFEO: &str =
     r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe";
+const FONTS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts";
+const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 const RT: &str = "rtaskmgr-win32";
+const ME: &str = "S-1-5-21-1000";
+const OTHER: &str = "S-1-5-21-2000";
+const PRODUCT: &str = "{12345678-ABCD-1234-ABCD-1234567890AB}";
 
 #[derive(Default)]
 struct Shell {
@@ -76,6 +85,7 @@ type Key = (String, String, String);
 struct Hives {
     values: BTreeMap<Key, String>,
     writes: Vec<(Key, Option<String>)>,
+    env: usize,
 }
 
 fn key(hive: Hive, key: &str, name: &str) -> Key {
@@ -86,7 +96,7 @@ fn key(hive: Hive, key: &str, name: &str) -> Key {
     )
 }
 
-impl Values for Hives {
+impl Settings for Hives {
     fn read(&self, hive: Hive, k: &str, name: &str) -> io::Result<Option<String>> {
         Ok(self.values.get(&key(hive, k, name)).cloned())
     }
@@ -103,6 +113,14 @@ impl Values for Hives {
         self.writes
             .push((key(hive, k, name), Some(value.to_owned())));
         Ok(())
+    }
+
+    fn subkeys(&self, _: Hive, _: &str) -> io::Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    fn env_changed(&mut self) {
+        self.env += 1;
     }
 
     fn delete(&mut self, hive: Hive, k: &str, name: &str) -> io::Result<()> {
@@ -128,19 +146,41 @@ struct Machine {
     machine: PathBuf,
     user: PathBuf,
     appdata: PathBuf,
+    roots: Roots,
+    dirs: Dirs,
+}
+
+fn sha(bytes: &[u8]) -> String {
+    let mut sha = Sha256::default();
+    sha.update(bytes);
+    hex(&sha.finish())
 }
 
 fn machine(name: &str) -> Machine {
     let dir = folder(name);
+    let roots = Roots {
+        appdata: dir.join("Roaming"),
+        local_appdata: dir.join("Local"),
+        profile: dir.join("Profile"),
+        documents: dir.join("Documents"),
+    };
+    let dirs = Dirs {
+        apps: dir.join("PF").join("apps"),
+        programs: dir.join("Programs"),
+        startup: dir.join("Startup"),
+        fonts: dir.join("Fonts"),
+    };
     let m = Machine {
         machine: dir.join("ProgramData"),
-        user: dir.join("Local").join("WinOSRust"),
-        appdata: dir.join("Roaming"),
+        user: roots.local_appdata.join("WinOSRust"),
+        appdata: roots.appdata.clone(),
+        roots,
+        dirs,
     };
     let undo = m.machine.join("undo");
-    fs::create_dir_all(&undo).expect("undo");
-    fs::create_dir_all(&m.user).expect("user");
-    fs::create_dir_all(&m.appdata).expect("appdata");
+    for d in [&undo, &m.user, &m.appdata, &m.roots.profile] {
+        fs::create_dir_all(d).expect("dir");
+    }
     let def = |id: &str| json!({ "Content": id, "registry": [] });
     let used = json!({ WINUTIL: {
         "machine": { "WPFTweaksTele": def("tele"), "WPFTweaksLocation": def("loc") },
@@ -185,15 +225,25 @@ fn reg(hive: Hive, k: &str, before: Option<&str>) -> UndoEntry {
     }
 }
 
-fn file(path: &str, before: Option<&str>) -> UndoEntry {
+fn file(path: &str, before: Option<&[u8]>) -> UndoEntry {
+    let hash = before.map(sha);
     UndoEntry::File {
         run: "r1".into(),
         step: format!("post:{RT}"),
         path: path.into(),
-        before: before.map(str::to_owned),
+        before: hash.as_deref().map(backup_name),
+        sha256: hash,
         owner: RT.into(),
         target: None,
     }
+}
+
+fn backup(m: &Machine, bytes: &[u8]) -> PathBuf {
+    let dir = m.user.join("backups");
+    fs::create_dir_all(&dir).expect("backups");
+    let path = dir.join(format!("{}.bak", sha(bytes)));
+    fs::write(&path, bytes).expect("backup");
+    path
 }
 
 fn assoc() -> UndoEntry {
@@ -204,17 +254,52 @@ fn assoc() -> UndoEntry {
     }
 }
 
-fn save(m: &Machine, entries: &[(Process, UndoEntry)]) {
+fn app(paths: &[&PathBuf], product: Option<&str>) -> UndoEntry {
+    UndoEntry::App {
+        run: "r1".into(),
+        step: "install:argus".into(),
+        paths: paths
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect(),
+        product: product.map(str::to_owned),
+    }
+}
+
+fn scoop(name: &str) -> UndoEntry {
+    UndoEntry::Scoop {
+        run: "r1".into(),
+        step: "install:ouch".into(),
+        app: name.into(),
+    }
+}
+
+fn uninstall(command: &str) -> UndoEntry {
+    UndoEntry::Uninstall {
+        run: "r1".into(),
+        step: "install:rustyrar".into(),
+        key: "RustyRAR_is1".into(),
+        command: command.into(),
+        quiet: true,
+    }
+}
+
+fn save_as(m: &Machine, entries: &[(Process, UndoEntry)], sid: &str) {
     let mut record = UndoRecord::new();
     for (from, entry) in entries {
         record.push(*from, entry.clone());
     }
+    record.sign(0, sid);
     fs::write(record_path(&m.machine), record.to_bytes().expect("record")).expect("write");
     let mut state = State::new(Mode::Installed, "0.1.0", Selection::default());
     state.tweaks = vec!["WPFTweaksTele".into(), "WPFTweaksEndTaskOnTaskbar".into()];
     state.applied.tweak_level = Some(TweakLevel::Basico);
     state.winrust = [RT.to_owned()].into();
     fs::write(state_path(&m.machine), state.to_bytes().expect("state")).expect("write");
+}
+
+fn save(m: &Machine, entries: &[(Process, UndoEntry)]) {
+    save_as(m, entries, ME);
 }
 
 fn root() -> SystemRoot {
@@ -228,13 +313,18 @@ fn undoer(m: &Machine, pass: Process, shell: Shell, hives: Hives) -> Undoer<Shel
     };
     Undoer {
         runner: shell,
-        values: hives,
+        settings: hives,
         root: root(),
         winget: None,
         machine: m.machine.clone(),
         work,
         pass,
-        roots: vec![("%APPDATA%\\", m.appdata.clone())],
+        user: Some(UserDirs {
+            roots: m.roots.clone(),
+            elevated: false,
+        }),
+        dirs: Some(m.dirs.clone()),
+        launcher: Some(sha(b"MZ")),
     }
 }
 
@@ -253,6 +343,10 @@ fn oks(results: &[UndoResult]) -> Vec<(&str, bool)> {
         .iter()
         .map(|r| (r.entry.entry.step(), r.ok))
         .collect()
+}
+
+fn said(result: &UndoResult, text: &str) -> bool {
+    result.tail.iter().any(|l| l.contains(text))
 }
 
 #[test]
@@ -276,7 +370,7 @@ fn the_elevated_pass_goes_in_reverse_and_keeps_going_after_a_failure() {
         ..Shell::default()
     };
     let mut u = undoer(&m, Process::Worker, shell, hives);
-    let results = undo_machine(&m.machine, &m.user, &mut u).expect("undo");
+    let results = undo_machine(&m.machine, &m.user, &mut u, Some(ME)).expect("undo");
     assert_eq!(
         oks(&results),
         [
@@ -288,7 +382,7 @@ fn the_elevated_pass_goes_in_reverse_and_keeps_going_after_a_failure() {
     );
     let xml = m.machine.join("undo").join("assoc-before.xml");
     assert_eq!(
-        u.values.writes,
+        u.settings.writes,
         [
             (
                 key(Hive::Hklm, ASSOC_POLICY_KEY, ASSOC_POLICY_VALUE),
@@ -333,7 +427,7 @@ fn the_elevated_pass_only_takes_ids_kept_for_its_own_pass() {
         )],
     );
     let mut u = undoer(&m, Process::Worker, Shell::default(), Hives::default());
-    let results = undo_machine(&m.machine, &m.user, &mut u).expect("undo");
+    let results = undo_machine(&m.machine, &m.user, &mut u, Some(ME)).expect("undo");
     assert_eq!(oks(&results), [("tweaks", false)]);
     assert!(u.runner.seen.is_empty());
     assert_eq!(record(&m).len(), 1);
@@ -354,9 +448,9 @@ fn a_value_changed_since_is_left_alone_and_undoing_twice_changes_nothing() {
         .values
         .insert(key(Hive::Hklm, IFEO, "Debugger"), "someone-else.exe".into());
     let mut u = undoer(&m, Process::Worker, Shell::default(), hives);
-    let results = undo_machine(&m.machine, &m.user, &mut u).expect("undo");
+    let results = undo_machine(&m.machine, &m.user, &mut u, Some(ME)).expect("undo");
     assert!(results.iter().all(|r| r.ok), "{results:?}");
-    assert!(u.values.writes.is_empty());
+    assert!(u.settings.writes.is_empty());
     assert!(
         results[0]
             .tail
@@ -371,9 +465,13 @@ fn a_value_changed_since_is_left_alone_and_undoing_twice_changes_nothing() {
         .insert(key(Hive::Hklm, IFEO, "Debugger"), "old.exe".into());
     let mut again = undoer(&m, Process::Worker, Shell::default(), hives);
     let entry = reg(Hive::Hklm, IFEO, Some("old.exe"));
-    let results = winosrust_worker::undo::Revert::revert(&mut again, &[entry]);
+    let results = again.revert(&[Recorded {
+        from: Process::Worker,
+        sid: None,
+        entry,
+    }]);
     assert!(results[0].ok);
-    assert!(again.values.writes.is_empty());
+    assert!(again.settings.writes.is_empty());
 }
 
 #[test]
@@ -384,7 +482,7 @@ fn everything_undone_clears_the_record_folder() {
         &[(Process::Worker, tweaks("tweaks", &["WPFTweaksTele"]))],
     );
     let mut u = undoer(&m, Process::Worker, Shell::default(), Hives::default());
-    let results = undo_machine(&m.machine, &m.user, &mut u).expect("undo");
+    let results = undo_machine(&m.machine, &m.user, &mut u, Some(ME)).expect("undo");
     assert!(results.iter().all(|r| r.ok));
     assert!(!m.machine.join("undo").exists());
     assert!(m.machine.join(UNDO_RESULT).exists());
@@ -399,6 +497,7 @@ fn the_user_pass_restores_its_own_entries_and_the_worker_drops_them_after() {
     fs::create_dir_all(settings.parent().expect("parent")).expect("dir");
     fs::write(&settings, "new").expect("settings");
     fs::write(&made, "ours").expect("made");
+    backup(&m, b"old");
     let hkcu = reg(Hive::Hkcu, r"Software\rtaskmgr", Some("old.exe"));
     let entries = [
         (Process::Worker, piece()),
@@ -409,7 +508,7 @@ fn the_user_pass_restores_its_own_entries_and_the_worker_drops_them_after() {
         (Process::User, hkcu.clone()),
         (
             Process::User,
-            file(r"%APPDATA%\WinRust\settings.json", Some("old")),
+            file(r"%APPDATA%\WinRust\settings.json", Some(b"old")),
         ),
         (Process::User, file(r"%APPDATA%\WinRust\made.txt", None)),
     ];
@@ -420,13 +519,13 @@ fn the_user_pass_restores_its_own_entries_and_the_worker_drops_them_after() {
         "rtaskmgr.exe".into(),
     );
     let mut u = undoer(&m, Process::User, Shell::default(), hives);
-    let results = undo_user(&m.machine, &m.user, &mut u).expect("user");
+    let results = undo_user(&m.machine, &m.user, &mut u, ME).expect("user");
     assert!(results.iter().all(|r| r.ok), "{results:?}");
     assert_eq!(results.len(), 4);
     assert_eq!(fs::read_to_string(&settings).expect("settings"), "old");
     assert!(!made.exists());
     assert_eq!(
-        u.values.values[&key(Hive::Hkcu, r"Software\rtaskmgr", "Debugger")],
+        u.settings.values[&key(Hive::Hkcu, r"Software\rtaskmgr", "Debugger")],
         "old.exe"
     );
     let [script] = u.runner.seen.as_slice() else {
@@ -439,7 +538,7 @@ fn the_user_pass_restores_its_own_entries_and_the_worker_drops_them_after() {
     assert!(m.user.join("undo").join(USER_RESULT).exists());
     assert_eq!(record(&m).len(), 5);
     let mut w = undoer(&m, Process::Worker, Shell::default(), Hives::default());
-    let worker = undo_machine(&m.machine, &m.user, &mut w).expect("worker");
+    let worker = undo_machine(&m.machine, &m.user, &mut w, Some(ME)).expect("worker");
     assert_eq!(oks(&worker), [("winrust:rtaskmgr-win32", true)]);
     assert!(!m.machine.join("undo").exists());
 }
@@ -456,9 +555,9 @@ fn the_user_pass_never_touches_what_the_worker_recorded() {
         ],
     );
     let mut u = undoer(&m, Process::User, Shell::default(), Hives::default());
-    let results = undo_user(&m.machine, &m.user, &mut u).expect("user");
+    let results = undo_user(&m.machine, &m.user, &mut u, ME).expect("user");
     assert!(results.is_empty());
-    assert!(u.runner.seen.is_empty() && u.values.writes.is_empty());
+    assert!(u.runner.seen.is_empty() && u.settings.writes.is_empty());
 }
 
 #[test]
@@ -469,8 +568,9 @@ fn a_forged_user_result_cannot_drop_worker_entries() {
         &[(Process::Worker, tweaks("tweaks", &["WPFTweaksTele"]))],
     );
     let forged = vec![UndoResult {
-        entry: winosrust_core::state::Recorded {
+        entry: Recorded {
             from: Process::Worker,
+            sid: None,
             entry: tweaks("tweaks", &["WPFTweaksTele"]),
         },
         ok: true,
@@ -487,7 +587,7 @@ fn a_forged_user_result_cannot_drop_worker_entries() {
         ..Shell::default()
     };
     let mut u = undoer(&m, Process::Worker, shell, Hives::default());
-    let results = undo_machine(&m.machine, &m.user, &mut u).expect("undo");
+    let results = undo_machine(&m.machine, &m.user, &mut u, Some(ME)).expect("undo");
     assert_eq!(oks(&results), [("tweaks", false)]);
     assert_eq!(record(&m).len(), 1);
 }
@@ -506,12 +606,12 @@ fn a_link_inside_a_user_path_is_not_followed() {
             (Process::Worker, piece()),
             (
                 Process::User,
-                file(r"%APPDATA%\WinRust\settings.json", Some("old")),
+                file(r"%APPDATA%\WinRust\settings.json", Some(b"old")),
             ),
         ],
     );
     let mut u = undoer(&m, Process::User, Shell::default(), Hives::default());
-    let results = undo_user(&m.machine, &m.user, &mut u).expect("user");
+    let results = undo_user(&m.machine, &m.user, &mut u, ME).expect("user");
     assert_eq!(oks(&results), [("post:rtaskmgr-win32", false)]);
     assert_eq!(
         fs::read_to_string(outside.join("settings.json")).expect("kept"),
@@ -529,7 +629,7 @@ fn a_running_worker_blocks_the_undo() {
     let _held = Lock::acquire(&m.machine.join("lock")).expect("lock");
     let mut u = undoer(&m, Process::Worker, Shell::default(), Hives::default());
     assert!(matches!(
-        undo_machine(&m.machine, &m.user, &mut u),
+        undo_machine(&m.machine, &m.user, &mut u, Some(ME)),
         Err(WorkerError::Locked)
     ));
     assert!(u.runner.seen.is_empty());
@@ -539,5 +639,346 @@ fn a_running_worker_blocks_the_undo() {
 fn nothing_recorded_means_nothing_to_do() {
     let m = machine("empty");
     let mut u = undoer(&m, Process::Worker, Shell::default(), Hives::default());
-    assert_eq!(undo_machine(&m.machine, &m.user, &mut u).expect("undo"), []);
+    assert_eq!(
+        undo_machine(&m.machine, &m.user, &mut u, Some(ME)).expect("undo"),
+        []
+    );
+}
+
+#[test]
+fn a_forged_empty_before_from_another_account_never_deletes_the_file() {
+    let m = machine("foreign");
+    let startup = m.appdata.join("WinRust").join("kept.txt");
+    fs::create_dir_all(startup.parent().expect("parent")).expect("dir");
+    fs::write(&startup, "theirs").expect("file");
+    let forged = file(r"%APPDATA%\WinRust\kept.txt", None);
+    save_as(
+        &m,
+        &[(Process::Worker, piece()), (Process::User, forged.clone())],
+        OTHER,
+    );
+    let plan = planned(&m.machine, Some(ME)).expect("plan");
+    assert!(plan.user.is_empty());
+    assert_eq!(plan.cannot, [(forged.clone(), FOREIGN)]);
+    let mut u = undoer(&m, Process::User, Shell::default(), Hives::default());
+    let results = undo_user(&m.machine, &m.user, &mut u, ME).expect("user");
+    assert!(results.is_empty(), "{results:?}");
+    assert_eq!(fs::read_to_string(&startup).expect("kept"), "theirs");
+    let claim = vec![UndoResult {
+        entry: Recorded {
+            from: Process::User,
+            sid: Some(ME.into()),
+            entry: forged.clone(),
+        },
+        ok: true,
+        tail: vec![],
+    }];
+    fs::write(
+        m.user.join("undo").join(USER_RESULT),
+        serde_json::to_vec(&claim).expect("json"),
+    )
+    .expect("claim");
+    let mut w = undoer(&m, Process::Worker, Shell::default(), Hives::default());
+    undo_machine(&m.machine, &m.user, &mut w, Some(ME)).expect("worker");
+    assert_eq!(record(&m), [forged]);
+}
+
+#[test]
+fn a_backup_is_restored_only_when_its_hash_matches() {
+    let m = machine("backup");
+    let dir = m.appdata.join("WinRust");
+    fs::create_dir_all(&dir).expect("dir");
+    let utf16: Vec<u8> = [0xFF, 0xFE]
+        .into_iter()
+        .chain("viejo".encode_utf16().flat_map(u16::to_le_bytes))
+        .collect();
+    let good = dir.join("good.ini");
+    let tampered = dir.join("tampered.ini");
+    let missing = dir.join("missing.ini");
+    for f in [&good, &tampered, &missing] {
+        fs::write(f, "nuevo").expect("current");
+    }
+    backup(&m, &utf16);
+    let changed = backup(&m, b"original");
+    fs::write(&changed, b"evil").expect("tamper");
+    save(
+        &m,
+        &[
+            (Process::Worker, piece()),
+            (
+                Process::User,
+                file(r"%APPDATA%\WinRust\good.ini", Some(&utf16)),
+            ),
+            (
+                Process::User,
+                file(r"%APPDATA%\WinRust\tampered.ini", Some(b"original")),
+            ),
+            (
+                Process::User,
+                file(r"%APPDATA%\WinRust\missing.ini", Some(b"never saved")),
+            ),
+        ],
+    );
+    let mut u = undoer(&m, Process::User, Shell::default(), Hives::default());
+    let results = undo_user(&m.machine, &m.user, &mut u, ME).expect("user");
+    let by_path: Vec<bool> = results.iter().map(|r| r.ok).collect();
+    assert_eq!(by_path, [false, false, true], "{results:?}");
+    assert!(said(&results[0], "no está"), "{:?}", results[0].tail);
+    assert!(said(&results[1], "sha256"), "{:?}", results[1].tail);
+    assert_eq!(fs::read(&good).expect("good"), utf16);
+    assert_eq!(fs::read_to_string(&tampered).expect("t"), "nuevo");
+    assert_eq!(fs::read_to_string(&missing).expect("m"), "nuevo");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_backup_that_is_a_link_is_refused() {
+    let m = machine("backup-link");
+    let dir = m.appdata.join("WinRust");
+    fs::create_dir_all(&dir).expect("dir");
+    let target = dir.join("settings.ini");
+    fs::write(&target, "nuevo").expect("current");
+    let elsewhere = m.machine.join("secret.txt");
+    fs::write(&elsewhere, b"original").expect("secret");
+    let link = m
+        .user
+        .join("backups")
+        .join(format!("{}.bak", sha(b"original")));
+    fs::create_dir_all(link.parent().expect("parent")).expect("dir");
+    std::os::unix::fs::symlink(&elsewhere, &link).expect("link");
+    save(
+        &m,
+        &[
+            (Process::Worker, piece()),
+            (
+                Process::User,
+                file(r"%APPDATA%\WinRust\settings.ini", Some(b"original")),
+            ),
+        ],
+    );
+    let mut u = undoer(&m, Process::User, Shell::default(), Hives::default());
+    let results = undo_user(&m.machine, &m.user, &mut u, ME).expect("user");
+    assert_eq!(oks(&results), [("post:rtaskmgr-win32", false)]);
+    assert_eq!(fs::read_to_string(&target).expect("kept"), "nuevo");
+}
+
+fn uninstall_hives(command: Option<&str>) -> Hives {
+    let mut hives = Hives::default();
+    if let Some(command) = command {
+        hives.values.insert(
+            key(
+                Hive::Hkcu,
+                &format!(r"{UNINSTALL}\RustyRAR_is1"),
+                "QuietUninstallString",
+            ),
+            command.into(),
+        );
+    }
+    hives
+}
+
+#[test]
+fn an_uninstall_command_runs_only_while_hkcu_still_says_the_same() {
+    let recorded = r#""C:\Users\a\AppData\Local\RustyRAR\unins000.exe" /VERYSILENT /NORESTART"#;
+    for (now, runs) in [
+        (Some(recorded), true),
+        (Some(r#""C:\Users\a\evil.exe" /S"#), false),
+        (None, false),
+    ] {
+        let m = machine("uninstall");
+        save(&m, &[(Process::User, uninstall(recorded))]);
+        let mut u = undoer(&m, Process::User, Shell::default(), uninstall_hives(now));
+        let results = undo_user(&m.machine, &m.user, &mut u, ME).expect("user");
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].ok, runs, "{now:?}: {results:?}");
+        if runs {
+            let [cmd] = u.runner.seen.as_slice() else {
+                panic!("{:?}", u.runner.seen);
+            };
+            assert_eq!(
+                cmd.program,
+                r"C:\Users\a\AppData\Local\RustyRAR\unins000.exe"
+            );
+            assert_eq!(cmd.args, ["/VERYSILENT", "/NORESTART"]);
+        } else {
+            assert!(u.runner.seen.is_empty(), "{:?}", u.runner.seen);
+            assert!(!results[0].tail.is_empty());
+        }
+    }
+}
+
+#[test]
+fn the_elevated_pass_never_runs_user_installers_or_scoop() {
+    let m = machine("no-user-code");
+    let command = r#""C:\Users\a\unins000.exe" /S"#;
+    save(
+        &m,
+        &[
+            (Process::User, uninstall(command)),
+            (Process::User, scoop("ouch")),
+        ],
+    );
+    let mut w = undoer(
+        &m,
+        Process::Worker,
+        Shell::default(),
+        uninstall_hives(Some(command)),
+    );
+    let results = undo_machine(&m.machine, &m.user, &mut w, Some(ME)).expect("worker");
+    assert!(results.is_empty(), "{results:?}");
+    assert!(w.runner.seen.is_empty());
+    let forced = w.revert(&[Recorded {
+        from: Process::User,
+        sid: Some(ME.into()),
+        entry: uninstall(command),
+    }]);
+    assert_eq!(oks(&forced), [("install:rustyrar", false)]);
+    assert!(w.runner.seen.is_empty());
+}
+
+#[test]
+fn scoop_apps_are_removed_by_the_user_pass() {
+    let m = machine("scoop");
+    let shim = m
+        .roots
+        .profile
+        .join("scoop")
+        .join("shims")
+        .join("scoop.ps1");
+    fs::create_dir_all(shim.parent().expect("parent")).expect("dir");
+    fs::write(&shim, "").expect("shim");
+    save(&m, &[(Process::User, scoop("ouch"))]);
+    let mut u = undoer(&m, Process::User, Shell::default(), Hives::default());
+    let results = undo_user(&m.machine, &m.user, &mut u, ME).expect("user");
+    assert_eq!(oks(&results), [("install:ouch", true)]);
+    let [cmd] = u.runner.seen.as_slice() else {
+        panic!("{:?}", u.runner.seen);
+    };
+    assert_eq!(arg(cmd, "-Scoop"), Some(shim.to_string_lossy().as_ref()));
+    assert!(
+        cmd.args
+            .ends_with(&["uninstall".to_owned(), "ouch".to_owned()]),
+        "{cmd:?}"
+    );
+}
+
+#[test]
+fn an_elevated_user_pass_applies_nothing() {
+    let m = machine("elevated-user");
+    let made = m.appdata.join("WinRust").join("made.txt");
+    fs::create_dir_all(made.parent().expect("parent")).expect("dir");
+    fs::write(&made, "ours").expect("made");
+    save(
+        &m,
+        &[
+            (Process::Worker, piece()),
+            (Process::User, file(r"%APPDATA%\WinRust\made.txt", None)),
+            (Process::User, scoop("ouch")),
+        ],
+    );
+    let mut u = undoer(&m, Process::User, Shell::default(), Hives::default());
+    if let Some(user) = &mut u.user {
+        user.elevated = true;
+    }
+    let results = undo_user(&m.machine, &m.user, &mut u, ME).expect("user");
+    assert!(results.iter().all(|r| !r.ok), "{results:?}");
+    assert!(made.exists());
+    assert!(u.runner.seen.is_empty());
+}
+
+#[test]
+fn apps_are_removed_only_inside_the_winosrust_folders() {
+    let m = machine("apps");
+    let home = m.dirs.apps.join("argus");
+    let link = m.dirs.programs.join("Argus.lnk");
+    let font = m.dirs.fonts.join("JetBrainsMono.ttf");
+    let outside = m.machine.join("keep.txt");
+    fs::create_dir_all(home.join("bin")).expect("home");
+    fs::write(home.join("bin").join("argus.exe"), "MZ").expect("exe");
+    for (path, text) in [(&link, "lnk"), (&font, "ttf"), (&outside, "keep")] {
+        fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+        fs::write(path, text).expect("file");
+    }
+    let font_value = UndoEntry::Registry {
+        run: "r1".into(),
+        step: "install:argus".into(),
+        hive: Hive::Hklm,
+        key: FONTS.into(),
+        name: "JetBrains Mono (TrueType)".into(),
+        value_type: RegType::Sz,
+        before: None,
+        after: Some("JetBrainsMono.ttf".into()),
+        owner: "argus".into(),
+        target: None,
+    };
+    save(
+        &m,
+        &[
+            (
+                Process::Worker,
+                app(&[&home, &link, &font, &outside], Some(PRODUCT)),
+            ),
+            (Process::Worker, font_value),
+        ],
+    );
+    let mut hives = Hives::default();
+    hives.values.insert(
+        key(Hive::Hklm, FONTS, "JetBrains Mono (TrueType)"),
+        "JetBrainsMono.ttf".into(),
+    );
+    let mut w = undoer(&m, Process::Worker, Shell::default(), hives);
+    let results = undo_machine(&m.machine, &m.user, &mut w, Some(ME)).expect("worker");
+    assert_eq!(
+        oks(&results),
+        [("install:argus", true), ("install:argus", false)]
+    );
+    assert_eq!(
+        w.settings.writes,
+        [(key(Hive::Hklm, FONTS, "JetBrains Mono (TrueType)"), None)]
+    );
+    assert!(!home.exists() && !link.exists() && !font.exists());
+    assert_eq!(fs::read_to_string(&outside).expect("kept"), "keep");
+    assert!(said(&results[1], "keep.txt"), "{:?}", results[1].tail);
+    let [msi] = w.runner.seen.as_slice() else {
+        panic!("{:?}", w.runner.seen);
+    };
+    assert_eq!(msi.program, r"C:\Windows\System32\msiexec.exe");
+    assert_eq!(msi.args[..2], ["/x".to_owned(), PRODUCT.to_owned()]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_app_folder_is_not_followed() {
+    let m = machine("app-link");
+    let elsewhere = m.machine.join("precious");
+    fs::create_dir_all(&elsewhere).expect("dir");
+    fs::write(elsewhere.join("data"), "keep").expect("data");
+    fs::create_dir_all(&m.dirs.apps).expect("apps");
+    let home = m.dirs.apps.join("argus");
+    std::os::unix::fs::symlink(&elsewhere, &home).expect("link");
+    save(&m, &[(Process::Worker, app(&[&home], None))]);
+    let mut w = undoer(&m, Process::Worker, Shell::default(), Hives::default());
+    let results = undo_machine(&m.machine, &m.user, &mut w, Some(ME)).expect("worker");
+    assert_eq!(oks(&results), [("install:argus", false)]);
+    assert!(elsewhere.join("data").exists());
+}
+
+#[test]
+fn the_winrust_launcher_runs_only_when_it_matches_its_pin() {
+    for (pin, runs) in [
+        (Some(sha(b"MZ")), true),
+        (Some(sha(b"other")), false),
+        (None, false),
+    ] {
+        let m = machine("launcher");
+        save(&m, &[(Process::Worker, piece())]);
+        let mut w = undoer(&m, Process::Worker, Shell::default(), Hives::default());
+        w.launcher = pin.clone();
+        let results = undo_machine(&m.machine, &m.user, &mut w, Some(ME)).expect("worker");
+        assert_eq!(oks(&results), [("winrust:rtaskmgr-win32", runs)], "{pin:?}");
+        assert_eq!(w.runner.seen.len(), usize::from(runs));
+        if !runs {
+            assert!(!results[0].tail.is_empty());
+        }
+    }
 }

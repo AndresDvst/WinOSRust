@@ -87,7 +87,7 @@ export component UndoDialog inherits Rectangle {
                 }
             }
             Text {
-                text: @tr("Se revierten los ajustes, WinRust y las asociaciones de archivos. Las apps instaladas se quedan, y el punto de restauración también.");
+                text: @tr("Se revierten los ajustes, WinRust, las asociaciones de archivos y las apps que WinOSRust instaló por su cuenta. Las de winget y la Microsoft Store se quedan, y el punto de restauración también.");
                 color: Theme.text;
                 wrap: word-wrap;
             }
@@ -124,7 +124,7 @@ export component UndoDialog inherits Rectangle {
                 wrap: word-wrap;
             }
             Text {
-                text: @tr("Para quitar una app, desinstálala desde Configuración de Windows.");
+                text: @tr("Para quitar una app de winget o de la Store, desinstálala desde Configuración de Windows.");
                 font-size: 13px;
                 color: Theme.text2;
                 wrap: word-wrap;

@@ -73,6 +73,7 @@ pub trait Host: Send + Sync {
     fn session_ended(&self) {}
     fn undoer(&self) -> Box<dyn Revert + Send>;
     fn launch_undo(&self) -> Launched;
+    fn user_sid(&self) -> Result<String, String>;
 }
 
 pub fn machine_root(host: &dyn Host) -> Option<PathBuf> {

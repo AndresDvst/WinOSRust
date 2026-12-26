@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use winosrust_core::catalog::Hive;
 use winosrust_core::state::UndoEntry;
-use winosrust_core::undo::{UndoPlan, UndoResult, why};
+use winosrust_core::undo::{UndoPlan, UndoResult};
 use winosrust_worker::undo::{UNDO_RESULT, planned, undo_user, worker_results};
 
 use crate::live::{Host, Launched, machine_root};
@@ -17,9 +17,12 @@ pub const DENIED: &str =
 pub const NO_RESULT: &str =
     "El proceso de administrador no dejó el resultado de Deshacer. Revisa el registro.";
 
+pub const NO_SID: &str =
+    "No se pudo saber qué cuenta de Windows eres, así que lo de tu cuenta no se deshace";
+
 pub fn preview(host: &dyn Host) -> Result<UndoPlan, String> {
     let machine = machine_root(host).ok_or(NONE)?;
-    planned(&machine).map_err(|err| err.to_string())
+    planned(&machine, host.user_sid().ok().as_deref()).map_err(|err| err.to_string())
 }
 
 pub fn describe(entry: &UndoEntry) -> String {
@@ -41,11 +44,19 @@ pub fn describe(entry: &UndoEntry) -> String {
         UndoEntry::Appx { names, .. } => {
             format!("Apps preinstaladas quitadas: {}", names.join(", "))
         }
+        UndoEntry::App { step, .. } | UndoEntry::Uninstall { step, .. } => {
+            format!("App instalada por WinOSRust: {}", app_id(step))
+        }
+        UndoEntry::Scoop { app, .. } => format!("App de scoop: {app}"),
     }
 }
 
-pub fn cannot(entry: &UndoEntry) -> String {
-    format!("{}. {}", describe(entry), why(entry))
+fn app_id(step: &str) -> &str {
+    step.split_once(':').map_or(step, |(_, id)| id)
+}
+
+pub fn cannot((entry, why): &(UndoEntry, &str)) -> String {
+    format!("{}. {why}", describe(entry))
 }
 
 fn report(results: &[UndoResult], lines: &mut Vec<String>) {
@@ -74,10 +85,16 @@ pub fn run(host: &dyn Host) -> Vec<String> {
     }
     let machine = host.machine();
     let mut lines = Vec::new();
-    let mut results = match undo_user(&machine, &host.user_root(), &mut *host.undoer()) {
-        Ok(results) => results,
+    let mut results = match host.user_sid() {
+        Ok(sid) => match undo_user(&machine, &host.user_root(), &mut *host.undoer(), &sid) {
+            Ok(results) => results,
+            Err(err) => {
+                lines.push(err.to_string());
+                Vec::new()
+            }
+        },
         Err(err) => {
-            lines.push(err.to_string());
+            lines.push(format!("{NO_SID} ({err})."));
             Vec::new()
         }
     };

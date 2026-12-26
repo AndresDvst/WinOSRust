@@ -113,6 +113,7 @@ fn worker_mode(
         poll: POLL,
         idle,
         resume,
+        sid: SID,
     };
     let mut fake = fake;
     let report = worker::run(&cfg, &mut fake);
@@ -251,6 +252,7 @@ fn error_text(dir: &Path) -> String {
 }
 
 const APPS: [&str; 3] = ["argus", "kopuz", "zed"];
+const SID: &str = "S-1-5-21-1000";
 const REBOOTING: [&str; 3] = ["argus", "kopuz", "rtaskmgr-win32"];
 
 fn tweaks_entry(run: &str) -> UndoEntry {
@@ -958,6 +960,62 @@ fn a_crash_mid_step_runs_the_step_again_without_calling_it_preexisting() {
 }
 
 #[test]
+fn user_entries_are_tied_to_the_account_of_the_worker_and_worker_entries_are_not() {
+    let d = dirs("signed");
+    let mut s = selection(&["ouch"]);
+    s.tweak_level = Some(TweakLevel::Medio);
+    let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
+    let mut old = UndoRecord::new();
+    let unsigned = UndoEntry::Scoop {
+        run: "r0".into(),
+        step: "install:ouch".into(),
+        app: "ouch".into(),
+    };
+    old.push(Process::User, unsigned.clone());
+    fs::create_dir_all(record_path(&d.machine).parent().expect("undo")).expect("undo");
+    fs::write(record_path(&d.machine), old.to_bytes().expect("bytes")).expect("old record");
+    let scoop = UndoEntry::Scoop {
+        run: "r1".into(),
+        step: "install:ouch".into(),
+        app: "ouch".into(),
+    };
+    let user = Fake::new().on(
+        "install:ouch",
+        Outcome {
+            undo: vec![scoop.clone()],
+            ..Outcome::new(StepStatus::Ok)
+        },
+    );
+    let worker = Fake::new().on(
+        "tweaks",
+        Outcome {
+            undo: vec![tweaks_entry("r1")],
+            ..Outcome::new(StepStatus::Ok)
+        },
+    );
+    let (report, _, exit, _) = both(&d, "r1", &path, "b1", worker, user);
+    assert_eq!((report.exit, exit), (Exit::Done, UserExit::Done));
+    let record = record(&d);
+    let signed: Vec<(Process, Option<&str>, &UndoEntry)> = record
+        .recorded()
+        .iter()
+        .map(|r| (r.from, r.sid.as_deref(), &r.entry))
+        .collect();
+    assert!(
+        signed.contains(&(Process::User, None, &unsigned)),
+        "{signed:?}"
+    );
+    assert!(
+        signed.contains(&(Process::User, Some(SID), &scoop)),
+        "{signed:?}"
+    );
+    assert!(
+        signed.contains(&(Process::Worker, None, &tweaks_entry("r1"))),
+        "{signed:?}"
+    );
+}
+
+#[test]
 fn forged_user_events_never_reach_the_state_and_are_reported() {
     let d = dirs("forged");
     let s = selection(&APPS);
@@ -1227,6 +1285,7 @@ fn the_finishing_hook_runs_while_the_lock_is_held_even_on_errors() {
         poll: POLL,
         idle: Duration::from_millis(150),
         resume: true,
+        sid: SID,
     };
     let mut seen = Vec::new();
     let lock = d.machine.join("lock");

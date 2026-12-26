@@ -133,6 +133,13 @@ pub fn msiexec(system_root: &SystemRoot, msi: &str, log: &str) -> Cmd {
     }
 }
 
+pub fn msiexec_uninstall(system_root: &SystemRoot, product: &str) -> Cmd {
+    Cmd {
+        program: format!(r"{}\System32\msiexec.exe", system_root.base()),
+        args: strings(&["/x", product, "/qn", "/norestart"]),
+    }
+}
+
 pub const MAX_DOWNLOAD: u64 = 2 << 30;
 
 pub fn curl(

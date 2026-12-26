@@ -415,7 +415,14 @@ fn the_readme_promises_only_what_is_built_and_names_the_release_gate() {
     );
     assert!(README.matches("powershell -File run.ps1 -From").count() >= 2);
     assert!(!README.contains("solo con `-File`") && !README.contains("only with `-File`"));
-    for gone in ["llega en M8", "coming in M8", "código 2", "code 2"] {
+    for gone in [
+        "llega en M8",
+        "coming in M8",
+        "código 2",
+        "code 2",
+        "las apps y el punto de restauración se quedan",
+        "apps and the restore point stay",
+    ] {
         assert!(!README.contains(gone), "README still says {gone:?}");
     }
     for promise in [
@@ -423,6 +430,10 @@ fn the_readme_promises_only_what_is_built_and_names_the_release_gate() {
         "coming in M5",
         "no toca nada hasta que confirmas",
         "changes nothing until you confirm",
+        "nunca se ejecuta como administrador",
+        "never runs as administrator",
+        "otra cuenta de Windows",
+        "another Windows account",
         "versiones inmutables",
         "immutable releases",
     ] {

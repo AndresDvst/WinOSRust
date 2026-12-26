@@ -21,11 +21,10 @@ use winosrust_worker::registry::{WinSettings, user_roots};
 use winosrust_worker::system::drivers::{DRIVERS_TIMEOUT, search_drivers};
 use winosrust_worker::system::{INSTALL_TIMEOUT, LIST_TIMEOUT, System, TAIL};
 use winosrust_worker::undo::{Revert, Undoer};
-use winosrust_worker::values::WinValues;
 use winosrust_worker::windows::{
     LaunchError, boot_id, detect, documents, elevated, install_dir, installed_exe, launch_undo,
-    launch_worker, local_app_data, machine_trusted, program_data, program_files, roaming_app_data,
-    set_resume_at_logon, system_root, winget_path, worker_alive,
+    launch_worker, local_app_data, machine_trusted, program_data, program_files,
+    set_resume_at_logon, system_root, user_sid, winget_path, worker_alive,
 };
 
 use crate::live::{Host, Launched};
@@ -137,23 +136,25 @@ impl Host for WindowsHost {
     }
 
     fn undoer(&self) -> Box<dyn Revert + Send> {
-        let mut roots = Vec::new();
-        if let Ok(dir) = roaming_app_data() {
-            roots.push(("%APPDATA%\\", dir));
-        }
-        if let Ok(dir) = local_app_data() {
-            roots.push(("%LOCALAPPDATA%\\", dir));
-        }
         Box::new(Undoer {
             runner: self.runner(false),
-            values: WinValues,
+            settings: WinSettings,
             root: self.root.clone(),
             winget: program_files().ok().and_then(|pf| winget_path(&pf)),
             machine: self.machine.clone(),
             work: self.user_root.join("undo"),
             pass: Process::User,
-            roots,
+            user: user_roots().ok().map(|roots| UserDirs {
+                roots,
+                elevated: elevated().unwrap_or(true),
+            }),
+            dirs: None,
+            launcher: None,
         })
+    }
+
+    fn user_sid(&self) -> Result<String, String> {
+        user_sid().map_err(|err| err.to_string())
     }
 
     fn launch_undo(&self) -> Launched {

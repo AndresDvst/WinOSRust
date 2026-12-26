@@ -19,16 +19,14 @@ pub mod lock;
 pub mod process;
 pub mod resume;
 pub mod system;
-mod user;
 pub mod undo;
+mod user;
 pub mod verify;
 mod winrust;
 pub mod worker;
 
 #[cfg(windows)]
 pub mod registry;
-#[cfg(windows)]
-pub mod values;
 #[cfg(windows)]
 pub mod windows;
 

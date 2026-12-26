@@ -33,6 +33,7 @@ pub struct Config<'a> {
     pub poll: Duration,
     pub idle: Duration,
     pub resume: bool,
+    pub sid: &'a str,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -237,6 +238,7 @@ impl Run<'_> {
             ),
         ];
         let mut refused = Vec::new();
+        let start = record.recorded().len();
         for (from, events) in fresh {
             for e in owned(&self.plan, from, events) {
                 if let Err(err) = apply_event(
@@ -253,6 +255,7 @@ impl Run<'_> {
                 }
             }
         }
+        record.sign(start, self.cfg.sid);
         if let Some((owners, assoc)) = kept {
             state.owners.extend(owners);
             state.assoc.extend(assoc);

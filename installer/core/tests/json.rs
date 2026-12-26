@@ -9,6 +9,7 @@ use winosrust_core::run::{Event, Log, LogError, StepStatus, append_line};
 use winosrust_core::state::{
     Installed, Mode, SourceKind, State, StateError, UndoEntry, UndoRecord, undo_plan,
 };
+use winosrust_core::undo::FOREIGN;
 
 const STATE_V1: &str = include_str!("fixtures/state-v1.json");
 const RECORD_V1: &str = include_str!("fixtures/record-v1.json");
@@ -49,7 +50,7 @@ fn schema_one_record_still_loads_and_undoes() {
         UndoEntry::Registry { hive: Hive::Hklm, before: None, owner, .. } if owner == "rtaskmgr-win32"
     ));
     assert!(record.recorded().iter().all(|r| r.from == Process::Worker));
-    let undo = undo_plan(&record);
+    let undo = undo_plan(&record, Some("S-1-5-21-1000"));
     let steps: Vec<&str> = undo.steps.iter().map(UndoEntry::step).collect();
     assert_eq!(
         steps,
@@ -286,9 +287,17 @@ fn schema_one_files_with_the_newer_fields_load() {
         &record.entries()[1],
         UndoEntry::Registry { owner, target: Some(t), .. } if owner == "frame-rust" && t == "rust-explorer"
     ));
-    let undo = undo_plan(&record);
+    assert!(record.recorded().iter().all(|r| r.sid.is_none()));
+    let undo = undo_plan(&record, Some("S-1-5-21-1000"));
     let steps: Vec<&str> = undo.steps.iter().map(UndoEntry::step).collect();
-    assert_eq!(steps, ["post:frame-rust", "winrust:rust-explorer"]);
+    assert_eq!(steps, ["winrust:rust-explorer"]);
+    let foreign: Vec<&str> = undo
+        .cannot
+        .iter()
+        .filter(|(_, why)| *why == FOREIGN)
+        .map(|(e, _)| e.step())
+        .collect();
+    assert_eq!(foreign, ["post:frame-rust"]);
     let bytes = record.to_bytes().expect("bytes");
     assert_eq!(UndoRecord::from_bytes(&bytes), Ok(record));
 }

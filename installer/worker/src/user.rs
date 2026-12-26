@@ -14,11 +14,11 @@ use crate::installers::{folder, io_failed};
 use crate::process::Runner;
 use crate::system::{INSTALL_TIMEOUT, System};
 
-const SCOOP_RUN: &str = include_str!("../scripts/scoop.ps1");
+pub(crate) const SCOOP_RUN: &str = include_str!("../scripts/scoop.ps1");
 const ELEVATED: &str = "Omitido: scoop no se instala desde una ventana de administrador. Abre WinOSRust sin «Ejecutar como administrador» y usa «Reintentar».";
 const NO_SCOOP: &str = "scoop no está instalado: su paso falló o se omitió.";
 const ELEVATED_USER: &str = "Omitido: este instalador es solo para tu usuario y no se ejecuta como administrador. Abre WinOSRust sin «Ejecutar como administrador» y usa «Reintentar».";
-const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+pub(crate) const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 const NO_ENTRY: &str = "No se encontró su entrada de desinstalación en tu usuario: si quieres quitarla, hazlo desde Configuración › Aplicaciones.";
 
 fn skipped(text: &str) -> Outcome {
@@ -28,11 +28,11 @@ fn skipped(text: &str) -> Outcome {
     }
 }
 
-fn scoop_root(user: &UserDirs) -> PathBuf {
+pub(crate) fn scoop_root(user: &UserDirs) -> PathBuf {
     user.roots.profile.join("scoop")
 }
 
-fn shim(root: &Path) -> PathBuf {
+pub(crate) fn shim(root: &Path) -> PathBuf {
     root.join("shims").join("scoop.ps1")
 }
 

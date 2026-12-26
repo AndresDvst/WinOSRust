@@ -91,7 +91,6 @@ use crate::registry::WinSettings;
 use crate::resume::{Target, after_run, remove_task};
 use crate::system::{FAMILY, System, TAIL, pick_winget};
 use crate::undo::{Undoer, undo_machine};
-use crate::values::WinValues;
 use crate::worker::{self, Config};
 
 const MACHINE_SDDL: &str = "O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)";
@@ -150,10 +149,6 @@ pub fn program_data() -> io::Result<PathBuf> {
 
 pub fn program_files() -> io::Result<PathBuf> {
     known_folder(&FOLDERID_ProgramFiles)
-}
-
-pub fn roaming_app_data() -> io::Result<PathBuf> {
-    known_folder(&FOLDERID_RoamingAppData)
 }
 
 pub fn local_app_data() -> io::Result<PathBuf> {
@@ -839,7 +834,7 @@ fn hold(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-fn user_sid() -> io::Result<String> {
+pub fn user_sid() -> io::Result<String> {
     let buf = token_info(TokenUser)?;
     let user = unsafe { &*buf.as_ptr().cast::<TOKEN_USER>() };
     let mut out: PWSTR = null_mut();
@@ -1034,6 +1029,7 @@ fn apply(selection: &Path, held: bool, resume: bool) -> Result<worker::Report, W
     let winget = program_files().ok().and_then(|pf| winget_path(&pf));
     let catalog = Catalog::embedded();
     let env = detect_env(&catalog);
+    let sid = user_sid()?;
     let cfg = Config {
         machine: &machine,
         user_root: &user_root,
@@ -1044,6 +1040,7 @@ fn apply(selection: &Path, held: bool, resume: bool) -> Result<worker::Report, W
         poll: Duration::from_millis(500),
         idle: Duration::from_secs(2 * 60 * 60),
         resume,
+        sid: &sid,
     };
     let runner = ProcessRunner {
         tail: TAIL,
@@ -1074,15 +1071,7 @@ fn apply(selection: &Path, held: bool, resume: bool) -> Result<worker::Report, W
         }
     };
     exec.settings = Some(Box::new(WinSettings));
-    exec.dirs = (|| {
-        Ok::<_, io::Error>(Dirs {
-            apps: program_files()?.join("WinOSRust").join("apps"),
-            programs: known_folder(&FOLDERID_CommonPrograms)?,
-            startup: known_folder(&FOLDERID_CommonStartup)?,
-            fonts: known_folder(&FOLDERID_Fonts)?,
-        })
-    })()
-    .ok();
+    exec.dirs = machine_dirs();
     let report = worker::run_then(&cfg, &mut exec, &mut |report| {
         let Some(run) = &run else {
             return;
@@ -1108,27 +1097,36 @@ fn apply(selection: &Path, held: bool, resume: bool) -> Result<worker::Report, W
     report
 }
 
+fn machine_dirs() -> Option<Dirs> {
+    (|| {
+        Ok::<_, io::Error>(Dirs {
+            apps: program_files()?.join("WinOSRust").join("apps"),
+            programs: known_folder(&FOLDERID_CommonPrograms)?,
+            startup: known_folder(&FOLDERID_CommonStartup)?,
+            fonts: known_folder(&FOLDERID_Fonts)?,
+        })
+    })()
+    .ok()
+}
+
 fn undo() -> Result<bool, WorkerError> {
     let machine = machine_dir()?;
     let root = system_root()?;
-    let clean = worker_env(&root, &machine)?;
+    let sid = user_sid()?;
     let mut undoer = Undoer {
-        runner: ProcessRunner {
-            tail: TAIL,
-            dir: Some(PathBuf::from(root.as_str()).join("System32")),
-            env: Some(clean),
-            kill_on_close: false,
-        },
-        values: WinValues,
+        runner: plain_runner(&root, &machine)?,
+        settings: WinSettings,
         winget: program_files().ok().and_then(|pf| winget_path(&pf)),
         root,
         machine: machine.clone(),
         work: machine.join(UNDO_WORK),
         pass: Process::Worker,
-        roots: Vec::new(),
+        user: None,
+        dirs: machine_dirs(),
+        launcher: Some(Catalog::embedded().winrust.launcher.sha256.clone()),
     };
     let user_root = local_app_data()?.join("WinOSRust");
-    let results = undo_machine(&machine, &user_root, &mut undoer)?;
+    let results = undo_machine(&machine, &user_root, &mut undoer, Some(&sid))?;
     for failed in results.iter().filter(|r| !r.ok) {
         let _ = note_error(
             &machine,

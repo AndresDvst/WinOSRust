@@ -4,18 +4,25 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::{Hive, RegType};
 use crate::plan::Process;
-use crate::state::{Recorded, State, UndoEntry, UndoRecord};
+use crate::state::{Recorded, State, UndoEntry, UndoRecord, VALUE_CAP, backup_name};
 
-pub const USER_ROOTS: &[&str] = &["%APPDATA%\\", "%LOCALAPPDATA%\\"];
+pub const USER_ROOTS: &[&str] = &[
+    "%APPDATA%\\",
+    "%LOCALAPPDATA%\\",
+    "%USERPROFILE%\\",
+    "%DOCUMENTS%\\",
+];
 pub const ASSOC_POLICY_KEY: &str = r"SOFTWARE\Policies\Microsoft\Windows\System";
 pub const ASSOC_POLICY_VALUE: &str = "DefaultAssociationsConfiguration";
+pub const FOREIGN: &str =
+    "Lo ha hecho otra cuenta de Windows (hecho por otra cuenta): solo se deshace desde esa cuenta.";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UndoPlan {
     pub steps: Vec<UndoEntry>,
-    pub worker: Vec<UndoEntry>,
-    pub user: Vec<UndoEntry>,
-    pub cannot: Vec<UndoEntry>,
+    pub worker: Vec<Recorded>,
+    pub user: Vec<Recorded>,
+    pub cannot: Vec<(UndoEntry, &'static str)>,
     pub invalid: Vec<UndoEntry>,
 }
 
@@ -60,6 +67,40 @@ fn value_ok(value_type: RegType, value: Option<&str>) -> bool {
     }
 }
 
+pub fn sha256_hex(hash: &str) -> bool {
+    hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+pub fn product_code(code: &str) -> bool {
+    let Some(inner) = code.strip_prefix('{').and_then(|c| c.strip_suffix('}')) else {
+        return false;
+    };
+    let groups: Vec<&str> = inner.split('-').collect();
+    groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12])
+        && groups
+            .iter()
+            .all(|g| g.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+pub fn scoop_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(['-', '.'])
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+fn absolute(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    let drive =
+        bytes.len() > 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\';
+    (drive || std::path::Path::new(path).is_absolute()) && short(path)
+}
+
+fn short(text: &str) -> bool {
+    !text.trim().is_empty() && text.len() <= VALUE_CAP && !text.chars().any(char::is_control)
+}
+
 pub fn valid(from: Process, entry: &UndoEntry) -> bool {
     match entry {
         UndoEntry::Tweaks { ids, .. } => !ids.is_empty() && ids.iter().all(|id| clean_part(id)),
@@ -67,7 +108,29 @@ pub fn valid(from: Process, entry: &UndoEntry) -> bool {
             from == Process::Worker
         }
         UndoEntry::Assoc { before, .. } => from == Process::Worker && assoc_file(before),
-        UndoEntry::File { path, .. } => from == Process::User && user_file(path).is_some(),
+        UndoEntry::File {
+            path,
+            before,
+            sha256,
+            ..
+        } => {
+            let saved = match (before, sha256) {
+                (None, None) => true,
+                (Some(name), Some(hash)) => sha256_hex(hash) && *name == backup_name(hash),
+                _ => false,
+            };
+            from == Process::User && saved && user_file(path).is_some()
+        }
+        UndoEntry::App { paths, product, .. } => {
+            from == Process::Worker
+                && (!paths.is_empty() || product.is_some())
+                && paths.iter().all(|p| absolute(p))
+                && product.as_deref().is_none_or(product_code)
+        }
+        UndoEntry::Scoop { app, .. } => from == Process::User && scoop_name(app),
+        UndoEntry::Uninstall { key, command, .. } => {
+            from == Process::User && clean_part(key) && key.len() <= VALUE_CAP && short(command)
+        }
         UndoEntry::Registry {
             hive,
             key,
@@ -97,17 +160,26 @@ pub fn why(entry: &UndoEntry) -> &'static str {
             "Las apps preinstaladas que se quitaron no vuelven con Deshacer. Se pueden volver a instalar desde la Microsoft Store."
         }
         UndoEntry::Tweaks { .. } => "WinUtil no trae cómo deshacer este ajuste del todo.",
+        UndoEntry::SelfInstall { .. } => {
+            "WinOSRust se quita con su desinstalador, desde Configuración › Aplicaciones."
+        }
         _ => "Este cambio no se puede deshacer.",
     }
+}
+
+fn owner_of(step: &str) -> Option<&str> {
+    step.split_once(':').map(|(_, id)| id)
 }
 
 fn pieces(record: &UndoRecord) -> BTreeSet<String> {
     record
         .recorded()
         .iter()
-        .filter(|r| r.from == Process::Worker)
-        .filter_map(|r| match &r.entry {
-            UndoEntry::Winrust { step, .. } => step.strip_prefix("winrust:").map(str::to_owned),
+        .filter_map(|r| match (&r.entry, r.from) {
+            (UndoEntry::Winrust { step, .. } | UndoEntry::App { step, .. }, Process::Worker)
+            | (UndoEntry::Scoop { step, .. } | UndoEntry::Uninstall { step, .. }, Process::User) => {
+                owner_of(step).map(str::to_owned)
+            }
             _ => None,
         })
         .collect()
@@ -123,39 +195,50 @@ fn ours(pieces: &BTreeSet<String>, entry: &UndoEntry) -> bool {
         UndoEntry::Tweaks { .. }
         | UndoEntry::Winrust { .. }
         | UndoEntry::Assoc { .. }
-        | UndoEntry::Appx { .. } => true,
+        | UndoEntry::Appx { .. }
+        | UndoEntry::App { .. }
+        | UndoEntry::Scoop { .. }
+        | UndoEntry::Uninstall { .. } => true,
         UndoEntry::SelfInstall { .. } => false,
     }
 }
 
-pub fn undo_plan(record: &UndoRecord) -> UndoPlan {
+fn foreign(recorded: &Recorded, me: Option<&str>) -> bool {
+    recorded.from == Process::User && (me.is_none() || recorded.sid.as_deref() != me)
+}
+
+pub fn undo_plan(record: &UndoRecord, me: Option<&str>) -> UndoPlan {
     let pieces = pieces(record);
     let mut plan = UndoPlan::default();
-    for Recorded { from, entry } in record.recorded().iter().rev() {
+    for recorded in record.recorded().iter().rev() {
+        let Recorded { from, entry, .. } = recorded;
         if !ours(&pieces, entry) {
             continue;
         }
         if !valid(*from, entry) {
             plan.invalid.push(entry.clone());
+        } else if foreign(recorded, me) {
+            plan.cannot.push((entry.clone(), FOREIGN));
         } else if !entry.undoable() {
-            plan.cannot.push(entry.clone());
+            plan.cannot.push((entry.clone(), why(entry)));
         } else {
             plan.steps.push(entry.clone());
             match from {
-                Process::Worker => plan.worker.push(entry.clone()),
-                Process::User => plan.user.push(entry.clone()),
+                Process::Worker => plan.worker.push(recorded.clone()),
+                Process::User => plan.user.push(recorded.clone()),
             }
         }
     }
     plan
 }
 
-pub fn accepted(record: &UndoRecord, results: &[UndoResult]) -> Vec<Recorded> {
+pub fn accepted(record: &UndoRecord, results: &[UndoResult], me: Option<&str>) -> Vec<Recorded> {
     let mut out: Vec<Recorded> = Vec::new();
     for result in results {
         let entry = &result.entry;
         if result.ok
             && entry.from == Process::User
+            && !foreign(entry, me)
             && record.recorded().contains(entry)
             && !out.contains(entry)
         {
@@ -165,19 +248,31 @@ pub fn accepted(record: &UndoRecord, results: &[UndoResult]) -> Vec<Recorded> {
     out
 }
 
-pub fn forget(state: &mut State, record: &mut UndoRecord, done: &[Recorded]) -> bool {
+fn drop_app(state: &mut State, id: &str) {
+    state.winrust.remove(id);
+    state.installed.remove(id);
+    state.owners.retain(|_, owner| owner != id);
+    state.assoc.retain(|_, owner| owner != id);
+}
+
+pub fn forget(
+    state: &mut State,
+    record: &mut UndoRecord,
+    done: &[Recorded],
+    me: Option<&str>,
+) -> bool {
     for Recorded { entry, .. } in done {
         match entry {
             UndoEntry::Tweaks { ids, .. } => {
                 state.tweaks.retain(|id| !ids.contains(id));
                 state.applied.tweak_level = None;
             }
-            UndoEntry::Winrust { step, .. } => {
-                if let Some(id) = step.strip_prefix("winrust:") {
-                    state.winrust.remove(id);
-                    state.installed.remove(id);
-                    state.owners.retain(|_, owner| owner != id);
-                    state.assoc.retain(|_, owner| owner != id);
+            UndoEntry::Winrust { step, .. }
+            | UndoEntry::App { step, .. }
+            | UndoEntry::Scoop { step, .. }
+            | UndoEntry::Uninstall { step, .. } => {
+                if let Some(id) = owner_of(step) {
+                    drop_app(state, id);
                 }
             }
             UndoEntry::Assoc { .. } => state.assoc.clear(),
@@ -188,6 +283,8 @@ pub fn forget(state: &mut State, record: &mut UndoRecord, done: &[Recorded]) -> 
         }
     }
     record.retain(|r| !done.contains(r));
-    let left = undo_plan(record);
-    left.steps.is_empty() && left.invalid.is_empty()
+    let left = undo_plan(record, me);
+    left.steps.is_empty()
+        && left.invalid.is_empty()
+        && !record.recorded().iter().any(|r| foreign(r, me))
 }
