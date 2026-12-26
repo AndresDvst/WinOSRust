@@ -331,3 +331,48 @@ fn a_saved_state_reads_back() {
         Ok(state)
     );
 }
+
+#[test]
+fn a_plan_survives_a_json_round_trip() {
+    let cat = Catalog::embedded();
+    let mut s = Selection {
+        picked: [
+            "argus",
+            "glint",
+            "kopuz",
+            "paperbat",
+            "zed",
+            "rtaskmgr-win32",
+            "frame-rust",
+            "topbar",
+            "rust-explorer",
+        ]
+        .iter()
+        .map(|id| id.to_string())
+        .collect(),
+        tweak_level: Some(TweakLevel::Medio),
+        drivers: vec!["wu-1".into()],
+        ..Selection::default()
+    };
+    s.appx_remove.insert("Microsoft.BingNews".into());
+    let plan = match resolve(&cat, &s, &Env::default()) {
+        Ok(Resolution::Plan(plan)) => plan,
+        Ok(Resolution::Questions(q)) => {
+            s.answers = q
+                .iter()
+                .map(|q| (q.role.clone(), q.default.clone()))
+                .collect();
+            match resolve(&cat, &s, &Env::default()) {
+                Ok(Resolution::Plan(plan)) => plan,
+                other => panic!("{other:?}"),
+            }
+        }
+        other => panic!("{other:?}"),
+    };
+    assert!(plan.steps.len() > 10);
+    let bytes = serde_json::to_vec(&plan).expect("json");
+    let back: winosrust_core::plan::Plan = serde_json::from_slice(&bytes).expect("plan");
+    assert_eq!(back, plan);
+    let text = String::from_utf8(bytes).expect("utf8");
+    assert!(text.contains("\"process\":\"user\""), "{text}");
+}

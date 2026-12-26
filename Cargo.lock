@@ -5310,6 +5310,7 @@ dependencies = [
  "slint",
  "slint-build",
  "winosrust-core",
+ "winosrust-worker",
  "winresource",
 ]
 
@@ -5320,6 +5321,15 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+]
+
+[[package]]
+name = "winosrust-worker"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "windows-sys 0.61.2",
+ "winosrust-core",
 ]
 
 [[package]]

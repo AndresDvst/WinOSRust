@@ -1,0 +1,77 @@
+use std::fmt;
+use std::io;
+use std::process::ExitCode;
+
+use winosrust_core::cli::WorkerTask;
+use winosrust_core::rules::RuleError;
+use winosrust_core::run::LogError;
+use winosrust_core::state::StateError;
+
+pub mod exec;
+pub mod files;
+pub mod gui;
+pub mod lock;
+pub mod process;
+pub mod system;
+pub mod worker;
+
+#[cfg(windows)]
+pub mod windows;
+
+#[derive(Debug)]
+pub enum WorkerError {
+    Locked,
+    BadRun(String),
+    Io(io::Error),
+    State(StateError),
+    Rules(Vec<RuleError>),
+    Incomplete,
+    Log(LogError),
+    Plan(String),
+}
+
+impl fmt::Display for WorkerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            WorkerError::Locked => write!(f, "another worker is already running"),
+            WorkerError::BadRun(path) => write!(f, "{path:?} is not inside a run folder"),
+            WorkerError::Io(err) => write!(f, "{err}"),
+            WorkerError::State(err) => write!(f, "{err}"),
+            WorkerError::Rules(errors) => write!(f, "the selection breaks {} rules", errors.len()),
+            WorkerError::Incomplete => write!(f, "the selection still has open questions"),
+            WorkerError::Log(err) => write!(f, "{err}"),
+            WorkerError::Plan(err) => write!(f, "plan.json: {err}"),
+        }
+    }
+}
+
+impl std::error::Error for WorkerError {}
+
+impl From<io::Error> for WorkerError {
+    fn from(err: io::Error) -> Self {
+        WorkerError::Io(err)
+    }
+}
+
+impl From<StateError> for WorkerError {
+    fn from(err: StateError) -> Self {
+        WorkerError::State(err)
+    }
+}
+
+impl From<LogError> for WorkerError {
+    fn from(err: LogError) -> Self {
+        WorkerError::Log(err)
+    }
+}
+
+#[cfg(windows)]
+pub fn run_cli(task: WorkerTask) -> ExitCode {
+    windows::worker_main(task)
+}
+
+#[cfg(not(windows))]
+pub fn run_cli(task: WorkerTask) -> ExitCode {
+    eprintln!("the worker only runs on Windows ({task:?})");
+    ExitCode::FAILURE
+}
