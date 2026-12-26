@@ -87,13 +87,8 @@ fn install_runs_the_real_worker_and_user_loops_into_the_summary() {
     wizard.invoke_undo();
     assert!(wizard.get_undo_busy());
     assert!(wizard.get_note().starts_with("Deshaciendo"));
-    for _ in 0..2000 {
-        if !wizard.get_undo_busy() {
-            break;
-        }
-        h.advance(ui::TICK);
-        thread::sleep(ms(5));
-    }
+    host.wait_sessions();
+    h.advance(ui::TICK);
     assert!(!wizard.get_undo_busy());
     assert_eq!(host.undo_launches.load(Ordering::SeqCst), 0);
     assert!(

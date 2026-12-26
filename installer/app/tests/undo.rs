@@ -63,15 +63,10 @@ fn undo_mode(h: &Harness, host: &Arc<TestHost>) -> AppWindow {
     )
 }
 
-fn settle(h: &Harness, wizard: &Wizard) {
-    for _ in 0..2000 {
-        h.advance(ui::TICK);
-        if !wizard.get_undo_busy() {
-            return;
-        }
-        std::thread::sleep(ms(5));
-    }
-    panic!("undo never finished");
+fn settle(h: &Harness, host: &TestHost, wizard: &Wizard) {
+    host.wait_sessions();
+    h.advance(ui::TICK);
+    assert!(!wizard.get_undo_busy(), "undo never finished");
 }
 
 #[test]
@@ -99,7 +94,7 @@ fn confirming_runs_the_user_pass_then_the_admin_pass_and_clears_the_record() {
     let app = undo_mode(&h, &host);
     let wizard = app.global::<Wizard>();
     wizard.invoke_undo();
-    settle(&h, &wizard);
+    settle(&h, &host, &wizard);
     let seen = host.reverted.lock().expect("reverted").clone();
     assert_eq!(
         seen,
@@ -125,7 +120,7 @@ fn a_denied_prompt_keeps_the_admin_part_for_later() {
     let app = undo_mode(&h, &host);
     let wizard = app.global::<Wizard>();
     wizard.invoke_undo();
-    settle(&h, &wizard);
+    settle(&h, &host, &wizard);
     let notes = texts(wizard.get_worker_notes());
     assert!(notes.iter().any(|n| n == undo::DENIED), "{notes:?}");
     let plan = undo::preview(&*host).expect("plan");
@@ -144,7 +139,7 @@ fn a_second_admin_pass_that_fails_the_same_way_is_still_reported() {
     let wizard = app.global::<Wizard>();
     for round in 1..=2 {
         wizard.invoke_undo();
-        settle(&h, &wizard);
+        settle(&h, &host, &wizard);
         let notes = texts(wizard.get_worker_notes());
         assert!(
             notes.iter().all(|n| n != undo::NO_RESULT),
@@ -181,7 +176,7 @@ fn what_another_account_did_is_listed_and_never_replayed() {
         "{cannot:?}"
     );
     wizard.invoke_undo();
-    settle(&h, &wizard);
+    settle(&h, &host, &wizard);
     let seen = host.reverted.lock().expect("reverted").clone();
     assert!(seen.iter().all(|(_, e)| *e != theirs), "{seen:?}");
     let left = UndoRecord::from_bytes(&fs::read(&path).expect("kept")).expect("record");

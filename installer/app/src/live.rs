@@ -110,7 +110,7 @@ impl Drop for Busy {
     }
 }
 
-struct Ended(Arc<dyn Host>);
+pub(crate) struct Ended(pub(crate) Arc<dyn Host>);
 
 impl Drop for Ended {
     fn drop(&mut self) {

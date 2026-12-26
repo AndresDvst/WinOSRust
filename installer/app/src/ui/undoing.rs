@@ -5,6 +5,7 @@ use std::thread;
 use slint::{ComponentHandle, TimerMode};
 
 use super::{LATER, Shared, TICK, note, strings};
+use crate::live::Ended;
 use crate::undo;
 use crate::{AppWindow, Wizard};
 
@@ -50,7 +51,10 @@ pub fn start(app: &AppWindow, shared: &Shared) {
     note(app, UNDOING);
     let done: Arc<Mutex<Option<Vec<String>>>> = Arc::default();
     let out = done.clone();
+    host.session_started();
+    let ended = Ended(host.clone());
     thread::spawn(move || {
+        let _ended = ended;
         let lines = undo::run(&*host);
         *out.lock().unwrap_or_else(PoisonError::into_inner) = Some(lines);
     });
