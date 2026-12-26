@@ -96,6 +96,7 @@ impl Job<'_> {
             step: self.step.to_owned(),
             paths,
             product,
+            sha256: None,
         }
     }
 }
@@ -588,13 +589,18 @@ impl<R: Runner> System<R> {
                 )));
             }
         } else {
+            let hash = sha256_file(found).map_err(copy_failed)?;
             let part = job.dirs.fonts.join(format!("{name}.part"));
             let copied = fs::copy(found, &part).and_then(|_| fs::rename(&part, &target));
             if let Err(err) = copied {
                 let _ = fs::remove_file(&part);
                 return Err(copy_failed(err));
             }
-            undo.push(job.undo(vec![text(&target)], None));
+            let mut entry = job.undo(vec![text(&target)], None);
+            if let UndoEntry::App { sha256, .. } = &mut entry {
+                *sha256 = Some(hash);
+            }
+            undo.push(entry);
         }
         let settings = self
             .settings

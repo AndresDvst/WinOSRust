@@ -49,6 +49,7 @@ fn file(path: &str, owner: &str) -> UndoEntry {
         path: path.into(),
         before: None,
         sha256: None,
+        written: Some(SHA.into()),
         owner: owner.into(),
         target: None,
     }
@@ -63,6 +64,7 @@ fn saved(path: &str, owner: &str) -> UndoEntry {
         path: path.into(),
         before: Some(format!(r"backups\{SHA}.bak")),
         sha256: Some(SHA.into()),
+        written: Some(SHA.into()),
         owner: owner.into(),
         target: None,
     }
@@ -74,6 +76,7 @@ fn app(id: &str, paths: &[&str], product: Option<&str>) -> UndoEntry {
         step: format!("install:{id}"),
         paths: paths.iter().map(|p| (*p).to_owned()).collect(),
         product: product.map(str::to_owned),
+        sha256: None,
     }
 }
 
@@ -249,6 +252,20 @@ fn entries_from_the_wrong_side_or_with_bad_targets_are_never_replayed() {
                 *sha256 = None;
             }
             f
+        }),
+        (U, {
+            let mut f = saved(r"%APPDATA%\WinRust\shortcuts.txt", RT);
+            if let UndoEntry::File { written, .. } = &mut f {
+                *written = Some("not-a-hash".into());
+            }
+            f
+        }),
+        (W, {
+            let mut a = app("argus", &[r"C:\Windows\Fonts\a.ttf"], None);
+            if let UndoEntry::App { sha256, .. } = &mut a {
+                *sha256 = Some("ABC".into());
+            }
+            a
         }),
         (U, {
             let mut f = saved(r"%APPDATA%\WinRust\shortcuts.txt", RT);
@@ -460,7 +477,7 @@ fn another_accounts_entries_keep_the_record_and_removed_apps_leave_the_state() {
         done(U, Some(ME), &bucket),
     ];
     assert!(!forget(&mut state, &mut r, &reverted, Some(ME)));
-    assert_eq!(r.entries(), [theirs]);
+    assert_eq!(r.entries(), [rt, theirs]);
     assert_eq!(state.installed.keys().collect::<Vec<_>>(), ["glint"]);
 }
 
@@ -498,4 +515,48 @@ fn only_successful_user_results_for_user_entries_in_the_record_count() {
     let bytes = serde_json::to_vec(&claims).expect("json");
     let back: Vec<UndoResult> = serde_json::from_slice(&bytes).expect("back");
     assert_eq!(back, claims);
+}
+
+#[test]
+fn a_piece_that_was_undone_stays_while_one_of_its_settings_failed() {
+    let rt = piece(WinrustComponent::RtaskmgrWin32);
+    let setting = file(r"%APPDATA%\WinRust\shortcuts.txt", RT);
+    let mut r = signed(&[(W, &rt), (U, &setting)], ME);
+    let mut state = State::new(Mode::Installed, "0.1.0", Selection::default());
+    state.winrust = [RT.to_owned()].into();
+    assert!(!forget(&mut state, &mut r, &[done(W, None, &rt)], Some(ME)));
+    assert_eq!(r.entries(), [rt.clone(), setting.clone()]);
+    let plan = undo_plan(&r, Some(ME));
+    assert_eq!(of(&plan.user), std::slice::from_ref(&setting));
+    assert!(!forget(&mut state, &mut r, &[done(W, None, &rt)], Some(ME)));
+    assert!(forget(
+        &mut state,
+        &mut r,
+        &[done(W, None, &rt), done(U, Some(ME), &setting)],
+        Some(ME)
+    ));
+    assert!(r.entries().is_empty());
+    assert!(state.winrust.is_empty());
+}
+
+#[test]
+fn the_same_change_is_kept_once_per_account() {
+    let setting = file(r"%APPDATA%\WinRust\shortcuts.txt", RT);
+    let machine = tweaks("tweaks", &["WPFTweaksTele"], true);
+    let mut r = UndoRecord::new();
+    for sid in [ME, ME, OTHER] {
+        let start = r.recorded().len();
+        r.push(W, machine.clone());
+        r.push(U, setting.clone());
+        r.push(U, setting.clone());
+        r.sign(start, sid);
+    }
+    assert_eq!(
+        r.recorded(),
+        [
+            done(W, None, &machine),
+            done(U, Some(ME), &setting),
+            done(U, Some(OTHER), &setting),
+        ]
+    );
 }

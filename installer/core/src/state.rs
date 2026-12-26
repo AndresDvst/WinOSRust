@@ -9,6 +9,7 @@ use crate::plan::{Plan, Process, Step, StepAction};
 use crate::rules::{ItemId, Selection, TweakLevel};
 use crate::run::{Event, Log, StepStatus};
 use crate::tweaks::TweakLevels;
+use crate::undo::sha256_hex;
 pub use crate::undo::{UndoPlan, undo_plan};
 
 pub const SCHEMA: u32 = 1;
@@ -132,6 +133,8 @@ pub enum UndoEntry {
         before: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sha256: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        written: Option<String>,
         owner: ItemId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<ItemId>,
@@ -160,6 +163,8 @@ pub enum UndoEntry {
         #[serde(default)]
         paths: Vec<String>,
         product: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sha256: Option<String>,
     },
     Scoop {
         run: String,
@@ -293,7 +298,11 @@ impl UndoRecord {
     }
 
     pub fn push(&mut self, from: Process, entry: UndoEntry) {
-        if !self.entries.iter().any(|r| r.entry == entry) {
+        if !self
+            .entries
+            .iter()
+            .any(|r| r.sid.is_none() && r.entry == entry)
+        {
             self.entries.push(Recorded {
                 from,
                 sid: None,
@@ -306,6 +315,18 @@ impl UndoRecord {
         for recorded in self.entries.iter_mut().skip(start) {
             if recorded.from == Process::User && recorded.sid.is_none() {
                 recorded.sid = Some(sid.to_owned());
+            }
+        }
+        let mut at = start;
+        while at < self.entries.len() {
+            let (seen, rest) = self.entries.split_at(at);
+            if seen
+                .iter()
+                .any(|r| r.sid == rest[0].sid && r.entry == rest[0].entry)
+            {
+                self.entries.remove(at);
+            } else {
+                at += 1;
             }
         }
     }
@@ -492,18 +513,16 @@ fn checked<'p>(plan: &'p Plan, from: Process, event: &Event) -> Result<&'p Step,
                 path,
                 before,
                 sha256,
+                written,
                 ..
             } => {
                 let saved = match (before, sha256) {
                     (None, None) => true,
-                    (Some(name), Some(hash)) => {
-                        hash.len() == 64
-                            && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-                            && *name == backup_name(hash)
-                    }
+                    (Some(name), Some(hash)) => sha256_hex(hash) && *name == backup_name(hash),
                     _ => false,
                 };
                 saved
+                    && written.as_deref().is_some_and(sha256_hex)
                     && actions
                         .iter()
                         .any(|a| matches!(a, Action::File { path: p, .. } if p == path))

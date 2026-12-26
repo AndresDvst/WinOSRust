@@ -14,6 +14,10 @@ pub const NONE: &str = "No hay un registro de deshacer de confianza en este equi
 pub const NOTHING: &str = "No queda nada que deshacer.";
 pub const DENIED: &str =
     "Sin permiso de administrador no se deshace lo del equipo; lo de tu cuenta ya se deshizo.";
+pub const INSTALLING: &str = "Espera a que termine la instalación antes de deshacer.";
+pub const UNDOING_NOW: &str = "Espera a que termine Deshacer antes de seguir con la instalación.";
+pub const CRASHED: &str =
+    "Deshacer se detuvo por un fallo inesperado. Revisa el registro y vuelve a intentarlo.";
 pub const NO_RESULT: &str =
     "El proceso de administrador no dejó el resultado de Deshacer. Revisa el registro.";
 

@@ -225,7 +225,7 @@ fn reg(hive: Hive, k: &str, before: Option<&str>) -> UndoEntry {
     }
 }
 
-fn file(path: &str, before: Option<&[u8]>) -> UndoEntry {
+fn file(path: &str, before: Option<&[u8]>, now: &[u8]) -> UndoEntry {
     let hash = before.map(sha);
     UndoEntry::File {
         run: "r1".into(),
@@ -233,6 +233,7 @@ fn file(path: &str, before: Option<&[u8]>) -> UndoEntry {
         path: path.into(),
         before: hash.as_deref().map(backup_name),
         sha256: hash,
+        written: Some(sha(now)),
         owner: RT.into(),
         target: None,
     }
@@ -263,7 +264,16 @@ fn app(paths: &[&PathBuf], product: Option<&str>) -> UndoEntry {
             .map(|p| p.to_string_lossy().into_owned())
             .collect(),
         product: product.map(str::to_owned),
+        sha256: None,
     }
+}
+
+fn font(path: &PathBuf, bytes: &[u8]) -> UndoEntry {
+    let mut entry = app(&[path], None);
+    if let UndoEntry::App { sha256, .. } = &mut entry {
+        *sha256 = Some(sha(bytes));
+    }
+    entry
 }
 
 fn scoop(name: &str) -> UndoEntry {
@@ -380,7 +390,7 @@ fn the_elevated_pass_goes_in_reverse_and_keeps_going_after_a_failure() {
             ("tweaks", true),
         ]
     );
-    let xml = m.machine.join("undo").join("assoc-before.xml");
+    let xml = m.machine.join("assoc-restore.xml");
     assert_eq!(
         u.settings.writes,
         [
@@ -508,9 +518,12 @@ fn the_user_pass_restores_its_own_entries_and_the_worker_drops_them_after() {
         (Process::User, hkcu.clone()),
         (
             Process::User,
-            file(r"%APPDATA%\WinRust\settings.json", Some(b"old")),
+            file(r"%APPDATA%\WinRust\settings.json", Some(b"old"), b"new"),
         ),
-        (Process::User, file(r"%APPDATA%\WinRust\made.txt", None)),
+        (
+            Process::User,
+            file(r"%APPDATA%\WinRust\made.txt", None, b"ours"),
+        ),
     ];
     save(&m, &entries);
     let mut hives = Hives::default();
@@ -606,7 +619,7 @@ fn a_link_inside_a_user_path_is_not_followed() {
             (Process::Worker, piece()),
             (
                 Process::User,
-                file(r"%APPDATA%\WinRust\settings.json", Some(b"old")),
+                file(r"%APPDATA%\WinRust\settings.json", Some(b"old"), b"keep"),
             ),
         ],
     );
@@ -651,7 +664,7 @@ fn a_forged_empty_before_from_another_account_never_deletes_the_file() {
     let startup = m.appdata.join("WinRust").join("kept.txt");
     fs::create_dir_all(startup.parent().expect("parent")).expect("dir");
     fs::write(&startup, "theirs").expect("file");
-    let forged = file(r"%APPDATA%\WinRust\kept.txt", None);
+    let forged = file(r"%APPDATA%\WinRust\kept.txt", None, b"theirs");
     save_as(
         &m,
         &[(Process::Worker, piece()), (Process::User, forged.clone())],
@@ -680,7 +693,7 @@ fn a_forged_empty_before_from_another_account_never_deletes_the_file() {
     .expect("claim");
     let mut w = undoer(&m, Process::Worker, Shell::default(), Hives::default());
     undo_machine(&m.machine, &m.user, &mut w, Some(ME)).expect("worker");
-    assert_eq!(record(&m), [forged]);
+    assert_eq!(record(&m), [piece(), forged]);
 }
 
 #[test]
@@ -707,15 +720,23 @@ fn a_backup_is_restored_only_when_its_hash_matches() {
             (Process::Worker, piece()),
             (
                 Process::User,
-                file(r"%APPDATA%\WinRust\good.ini", Some(&utf16)),
+                file(r"%APPDATA%\WinRust\good.ini", Some(&utf16), b"nuevo"),
             ),
             (
                 Process::User,
-                file(r"%APPDATA%\WinRust\tampered.ini", Some(b"original")),
+                file(
+                    r"%APPDATA%\WinRust\tampered.ini",
+                    Some(b"original"),
+                    b"nuevo",
+                ),
             ),
             (
                 Process::User,
-                file(r"%APPDATA%\WinRust\missing.ini", Some(b"never saved")),
+                file(
+                    r"%APPDATA%\WinRust\missing.ini",
+                    Some(b"never saved"),
+                    b"nuevo",
+                ),
             ),
         ],
     );
@@ -752,7 +773,11 @@ fn a_backup_that_is_a_link_is_refused() {
             (Process::Worker, piece()),
             (
                 Process::User,
-                file(r"%APPDATA%\WinRust\settings.ini", Some(b"original")),
+                file(
+                    r"%APPDATA%\WinRust\settings.ini",
+                    Some(b"original"),
+                    b"nuevo",
+                ),
             ),
         ],
     );
@@ -780,17 +805,20 @@ fn uninstall_hives(command: Option<&str>) -> Hives {
 #[test]
 fn an_uninstall_command_runs_only_while_hkcu_still_says_the_same() {
     let recorded = r#""C:\Users\a\AppData\Local\RustyRAR\unins000.exe" /VERYSILENT /NORESTART"#;
-    for (now, runs) in [
-        (Some(recorded), true),
-        (Some(r#""C:\Users\a\evil.exe" /S"#), false),
-        (None, false),
+    for (now, runs, ok) in [
+        (Some(recorded), true, true),
+        (Some(r#""C:\Users\a\evil.exe" /S"#), false, false),
+        (None, false, true),
     ] {
         let m = machine("uninstall");
         save(&m, &[(Process::User, uninstall(recorded))]);
         let mut u = undoer(&m, Process::User, Shell::default(), uninstall_hives(now));
         let results = undo_user(&m.machine, &m.user, &mut u, ME).expect("user");
         assert_eq!(results.len(), 1);
-        assert_eq!(results[0].ok, runs, "{now:?}: {results:?}");
+        assert_eq!(results[0].ok, ok, "{now:?}: {results:?}");
+        if now.is_none() {
+            assert!(said(&results[0], "ya no estaba"), "{:?}", results[0].tail);
+        }
         if runs {
             let [cmd] = u.runner.seen.as_slice() else {
                 panic!("{:?}", u.runner.seen);
@@ -872,7 +900,10 @@ fn an_elevated_user_pass_applies_nothing() {
         &m,
         &[
             (Process::Worker, piece()),
-            (Process::User, file(r"%APPDATA%\WinRust\made.txt", None)),
+            (
+                Process::User,
+                file(r"%APPDATA%\WinRust\made.txt", None, b"ours"),
+            ),
             (Process::User, scoop("ouch")),
         ],
     );
@@ -891,11 +922,11 @@ fn apps_are_removed_only_inside_the_winosrust_folders() {
     let m = machine("apps");
     let home = m.dirs.apps.join("argus");
     let link = m.dirs.programs.join("Argus.lnk");
-    let font = m.dirs.fonts.join("JetBrainsMono.ttf");
+    let font_file = m.dirs.fonts.join("JetBrainsMono.ttf");
     let outside = m.machine.join("keep.txt");
     fs::create_dir_all(home.join("bin")).expect("home");
     fs::write(home.join("bin").join("argus.exe"), "MZ").expect("exe");
-    for (path, text) in [(&link, "lnk"), (&font, "ttf"), (&outside, "keep")] {
+    for (path, text) in [(&link, "lnk"), (&font_file, "ttf"), (&outside, "keep")] {
         fs::create_dir_all(path.parent().expect("parent")).expect("dir");
         fs::write(path, text).expect("file");
     }
@@ -916,8 +947,9 @@ fn apps_are_removed_only_inside_the_winosrust_folders() {
         &[
             (
                 Process::Worker,
-                app(&[&home, &link, &font, &outside], Some(PRODUCT)),
+                app(&[&home, &link, &outside], Some(PRODUCT)),
             ),
+            (Process::Worker, font(&font_file, b"ttf")),
             (Process::Worker, font_value),
         ],
     );
@@ -930,15 +962,19 @@ fn apps_are_removed_only_inside_the_winosrust_folders() {
     let results = undo_machine(&m.machine, &m.user, &mut w, Some(ME)).expect("worker");
     assert_eq!(
         oks(&results),
-        [("install:argus", true), ("install:argus", false)]
+        [
+            ("install:argus", true),
+            ("install:argus", true),
+            ("install:argus", false)
+        ]
     );
     assert_eq!(
         w.settings.writes,
         [(key(Hive::Hklm, FONTS, "JetBrains Mono (TrueType)"), None)]
     );
-    assert!(!home.exists() && !link.exists() && !font.exists());
+    assert!(!home.exists() && !link.exists() && !font_file.exists());
     assert_eq!(fs::read_to_string(&outside).expect("kept"), "keep");
-    assert!(said(&results[1], "keep.txt"), "{:?}", results[1].tail);
+    assert!(said(&results[2], "keep.txt"), "{:?}", results[2].tail);
     let [msi] = w.runner.seen.as_slice() else {
         panic!("{:?}", w.runner.seen);
     };
@@ -981,4 +1017,190 @@ fn the_winrust_launcher_runs_only_when_it_matches_its_pin() {
             assert!(!results[0].tail.is_empty());
         }
     }
+}
+
+#[test]
+fn the_associations_policy_still_points_at_a_file_after_a_full_undo() {
+    let m = machine("assoc-kept");
+    save(&m, &[(Process::Worker, assoc())]);
+    let mut w = undoer(&m, Process::Worker, Shell::default(), Hives::default());
+    let results = undo_machine(&m.machine, &m.user, &mut w, Some(ME)).expect("worker");
+    assert!(results.iter().all(|r| r.ok), "{results:?}");
+    assert!(!m.machine.join("undo").exists());
+    let policy = &w.settings.values[&key(Hive::Hklm, ASSOC_POLICY_KEY, ASSOC_POLICY_VALUE)];
+    assert_eq!(
+        fs::read_to_string(policy).expect("policy file"),
+        "<DefaultAssociations/>"
+    );
+}
+
+#[test]
+fn a_file_changed_after_the_install_is_left_alone() {
+    let m = machine("edited");
+    let dir = m.appdata.join("WinRust");
+    fs::create_dir_all(&dir).expect("dir");
+    let saved = dir.join("saved.ini");
+    let made = dir.join("made.ini");
+    let old = dir.join("old.ini");
+    let gone = dir.join("gone.ini");
+    for f in [&saved, &made, &old] {
+        fs::write(f, "edited by hand").expect("edited");
+    }
+    let copy = backup(&m, b"original");
+    let mut unknown = file(r"%APPDATA%\WinRust\old.ini", None, b"x");
+    if let UndoEntry::File { written, .. } = &mut unknown {
+        *written = None;
+    }
+    save(
+        &m,
+        &[
+            (Process::Worker, piece()),
+            (
+                Process::User,
+                file(r"%APPDATA%\WinRust\saved.ini", Some(b"original"), b"ours"),
+            ),
+            (
+                Process::User,
+                file(r"%APPDATA%\WinRust\made.ini", None, b"ours"),
+            ),
+            (Process::User, unknown),
+            (
+                Process::User,
+                file(r"%APPDATA%\WinRust\gone.ini", None, b"ours"),
+            ),
+        ],
+    );
+    let mut u = undoer(&m, Process::User, Shell::default(), Hives::default());
+    let results = undo_user(&m.machine, &m.user, &mut u, ME).expect("user");
+    assert_eq!(
+        results.iter().map(|r| r.ok).collect::<Vec<_>>(),
+        [true, false, false, false],
+        "{results:?}"
+    );
+    assert!(!gone.exists());
+    for f in [&saved, &made, &old] {
+        assert_eq!(fs::read_to_string(f).expect("kept"), "edited by hand");
+    }
+    for r in &results[1..] {
+        assert!(said(r, "cambió después"), "{:?}", r.tail);
+    }
+    assert!(
+        said(&results[3], &copy.to_string_lossy()),
+        "{:?}",
+        results[3].tail
+    );
+}
+
+#[test]
+fn a_scoop_that_is_gone_counts_as_done() {
+    let m = machine("scoop-gone");
+    save(&m, &[(Process::User, scoop("ouch"))]);
+    let mut u = undoer(&m, Process::User, Shell::default(), Hives::default());
+    let results = undo_user(&m.machine, &m.user, &mut u, ME).expect("user");
+    assert_eq!(oks(&results), [("install:ouch", true)]);
+    assert!(said(&results[0], "ya no estaba"), "{:?}", results[0].tail);
+    assert!(u.runner.seen.is_empty());
+}
+
+#[test]
+fn only_an_absolute_exe_is_run_as_an_uninstaller() {
+    for command in [
+        r#"unins000.exe /S"#,
+        r#""C:\Users\a\uninstall.bat" /S"#,
+        r#"C:\Users\a\My Apps\unins000.exe /S"#,
+        r#"cmd /c del C:\x"#,
+        r#""relative\unins000.exe""#,
+    ] {
+        let m = machine("uninstall-shape");
+        save(&m, &[(Process::User, uninstall(command))]);
+        let mut u = undoer(
+            &m,
+            Process::User,
+            Shell::default(),
+            uninstall_hives(Some(command)),
+        );
+        let results = undo_user(&m.machine, &m.user, &mut u, ME).expect("user");
+        assert_eq!(oks(&results), [("install:rustyrar", false)], "{command}");
+        assert!(u.runner.seen.is_empty(), "{command}: {:?}", u.runner.seen);
+    }
+    let plain = r"C:\Users\a\RustyRAR\unins000.exe /SILENT";
+    let m = machine("uninstall-plain");
+    save(&m, &[(Process::User, uninstall(plain))]);
+    let mut u = undoer(
+        &m,
+        Process::User,
+        Shell::default(),
+        uninstall_hives(Some(plain)),
+    );
+    let results = undo_user(&m.machine, &m.user, &mut u, ME).expect("user");
+    assert_eq!(oks(&results), [("install:rustyrar", true)], "{results:?}");
+    assert_eq!(
+        u.runner.seen[0].program,
+        r"C:\Users\a\RustyRAR\unins000.exe"
+    );
+}
+
+#[test]
+fn a_font_changed_since_is_left_alone() {
+    let m = machine("font-changed");
+    let ours = m.dirs.fonts.join("Ours.ttf");
+    let theirs = m.dirs.fonts.join("Theirs.ttf");
+    let old = m.dirs.fonts.join("Old.ttf");
+    fs::create_dir_all(&m.dirs.fonts).expect("fonts");
+    fs::write(&ours, "ttf").expect("ours");
+    fs::write(&theirs, "replaced").expect("theirs");
+    fs::write(&old, "ttf").expect("old");
+    save(
+        &m,
+        &[
+            (Process::Worker, font(&ours, b"ttf")),
+            (Process::Worker, font(&theirs, b"ttf")),
+            (Process::Worker, app(&[&old], None)),
+        ],
+    );
+    let mut w = undoer(&m, Process::Worker, Shell::default(), Hives::default());
+    let results = undo_machine(&m.machine, &m.user, &mut w, Some(ME)).expect("worker");
+    assert_eq!(
+        results.iter().map(|r| r.ok).collect::<Vec<_>>(),
+        [false, false, true],
+        "{results:?}"
+    );
+    assert!(!ours.exists());
+    assert!(theirs.exists() && old.exists());
+}
+
+#[test]
+fn undoing_drops_a_pending_resume() {
+    let m = machine("pending");
+    save(
+        &m,
+        &[(Process::Worker, tweaks("tweaks", &["WPFTweaksTele"]))],
+    );
+    let mut s = state(&m);
+    s.pending = Some(winosrust_core::state::Pending {
+        run: "r1".into(),
+        boot: "b1".into(),
+        reboot: true,
+        temp_exe: None,
+    });
+    fs::write(state_path(&m.machine), s.to_bytes().expect("state")).expect("state");
+    let shell = Shell {
+        fail: vec!["WPFTweaksTele".into()],
+        ..Shell::default()
+    };
+    let mut w = undoer(&m, Process::Worker, shell, Hives::default());
+    undo_machine(&m.machine, &m.user, &mut w, Some(ME)).expect("worker");
+    assert_eq!(state(&m).pending, None);
+}
+
+#[test]
+fn an_old_user_result_never_survives_a_new_user_pass() {
+    let m = machine("stale");
+    let stale = m.user.join("undo").join(USER_RESULT);
+    fs::create_dir_all(stale.parent().expect("parent")).expect("dir");
+    fs::write(&stale, "[]").expect("stale");
+    fs::write(record_path(&m.machine), b"not a record").expect("broken");
+    let mut u = undoer(&m, Process::User, Shell::default(), Hives::default());
+    assert!(undo_user(&m.machine, &m.user, &mut u, ME).is_err());
+    assert!(!stale.exists());
 }

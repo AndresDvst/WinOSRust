@@ -102,6 +102,8 @@ fn by_hand(path: &str, why: &str, mode: FileMode, json: &str, text: &str) -> Str
     }
 }
 
+type Wrote = (Option<(String, String)>, String);
+
 fn unreadable(mode: FileMode) -> &'static str {
     match mode {
         FileMode::JsonMerge => UNREADABLE_JSON,
@@ -160,7 +162,7 @@ impl<R: Runner> System<R> {
                     json,
                     text,
                 } => self.file(path, *mode, json, text, item).map(|b| {
-                    b.map(|saved| {
+                    b.map(|(saved, written)| {
                         let (before, sha256) = saved.unzip();
                         UndoEntry::File {
                             run: run.to_owned(),
@@ -168,6 +170,7 @@ impl<R: Runner> System<R> {
                             path: path.clone(),
                             before,
                             sha256,
+                            written: Some(written),
                             owner: item.to_owned(),
                             target: target.clone(),
                         }
@@ -251,7 +254,7 @@ impl<R: Runner> System<R> {
         json: &str,
         text: &str,
         item: &str,
-    ) -> Result<Option<Option<(String, String)>>, String> {
+    ) -> Result<Option<Wrote>, String> {
         let user = self.user.as_ref().ok_or(NO_USER)?;
         let full = expand(path, &user.roots)
             .ok_or_else(|| format!("La ruta {path} no es válida y no se ha tocado."))?;
@@ -301,13 +304,16 @@ impl<R: Runner> System<R> {
         if fs::symlink_metadata(&full).is_ok_and(|m| reparse(&m)) {
             return Err(manual(LINKED));
         }
+        let bytes = encode(&new, encoding);
         let written = match full.parent() {
             Some(dir) => fs::create_dir_all(dir),
             None => Ok(()),
         }
-        .and_then(|()| write_atomic(&full, &encode(&new, encoding)));
+        .and_then(|()| write_atomic(&full, &bytes));
         written.map_err(|err| format!("No se pudo escribir {path}: {err}"))?;
-        Ok(Some(saved))
+        let mut sha = Sha256::default();
+        sha.update(&bytes);
+        Ok(Some((saved, hex(&sha.finish()))))
     }
 
     fn backup(&self, bytes: &[u8]) -> io::Result<(String, String)> {

@@ -20,6 +20,7 @@ use winosrust_core::undo::{
 
 use crate::WorkerError;
 use crate::config::{NO_USER, Settings, UserDirs};
+use crate::download::sha256_file;
 use crate::files::{
     FILE_CAP, ensure_dir, lock_path, plain, read_capped, read_optional, record_path, reparse,
     state_path,
@@ -34,6 +35,7 @@ use crate::system::{
 use crate::user::{SCOOP_RUN, UNINSTALL, scoop_root, shim};
 
 pub const LAUNCHER: &str = "plugin-launcher.exe";
+pub const ASSOC_RESTORE: &str = "assoc-restore.xml";
 pub const UNDO_RESULT: &str = "undo-result.json";
 pub const USER_RESULT: &str = "result.json";
 const RESULT_CAP: u64 = 4 << 20;
@@ -74,13 +76,25 @@ fn sha256(bytes: &[u8]) -> String {
     hex(&sha.finish())
 }
 
+fn same_font(path: &Path, sha: Option<&str>) -> bool {
+    sha.is_some_and(|sha| sha256_file(path).is_ok_and(|now| now == sha))
+}
+
 fn command_line(line: &str) -> Option<Cmd> {
     let line = line.trim();
     let (program, rest) = match line.strip_prefix('"') {
         Some(quoted) => quoted.split_once('"')?,
-        None => line.split_once(' ').unwrap_or((line, "")),
+        None => line.split_at(line.find(' ').unwrap_or(line.len())),
     };
-    if program.is_empty() || rest.contains('"') || !(rest.is_empty() || rest.starts_with(' ')) {
+    let bytes = program.as_bytes();
+    let absolute =
+        bytes.len() > 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\';
+    if !absolute
+        || !program.to_ascii_lowercase().ends_with(".exe")
+        || program.contains(['/', '"'])
+        || rest.contains('"')
+        || !(rest.is_empty() || rest.starts_with(' '))
+    {
         return None;
     }
     Some(Cmd {
@@ -277,9 +291,41 @@ impl<R: Runner, S: Settings> Undoer<R, S> {
         Ok(full)
     }
 
-    fn file(&mut self, path: &str, before: Option<&str>, hash: Option<&str>) -> Done {
+    fn file(
+        &mut self,
+        path: &str,
+        before: Option<&str>,
+        hash: Option<&str>,
+        written: Option<&str>,
+    ) -> Done {
         let full = self.resolve(path)?;
-        let (Some(name), Some(hash)) = (before, hash) else {
+        let home = self.user_dirs()?.roots.local_appdata.join("WinOSRust");
+        let copy = before.map(|name| {
+            let mut saved = home.clone();
+            saved.extend(name.split('\\'));
+            saved
+        });
+        let left = |why: String| match &copy {
+            Some(copy) => format!("{why} La copia de antes está en {}.", copy.display()),
+            None => why,
+        };
+        let current = read_optional(&full, FILE_CAP)
+            .map_err(|err| io_text(&format!("No se pudo leer {path} sin seguir enlaces"), &err))?;
+        let Some(written) = written else {
+            return Err(left(format!(
+                "WinOSRust no guardó qué escribió en {path}; por si cambió después de instalar, se deja como está."
+            )));
+        };
+        match &current {
+            None if copy.is_none() => return Ok(vec![format!("{path} ya no estaba.")]),
+            Some(bytes) if sha256(bytes) == written => {}
+            _ => {
+                return Err(left(format!(
+                    "{path} cambió después de instalar, así que se deja como está."
+                )));
+            }
+        }
+        let (Some(saved), Some(hash)) = (copy, hash) else {
             return match fs::remove_file(&full) {
                 Ok(()) => Ok(vec![format!("{path} se borró.")]),
                 Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -288,9 +334,6 @@ impl<R: Runner, S: Settings> Undoer<R, S> {
                 Err(err) => Err(io_text(&format!("No se pudo borrar {path}"), &err)),
             };
         };
-        let home = self.user_dirs()?.roots.local_appdata.join("WinOSRust");
-        let mut saved = home.clone();
-        saved.extend(name.split('\\'));
         let bytes = match read_optional(&saved, BACKUP_CAP) {
             Ok(Some(bytes)) => bytes,
             Ok(None) => {
@@ -323,8 +366,12 @@ impl<R: Runner, S: Settings> Undoer<R, S> {
 
     fn assoc(&mut self, before: &str) -> Done {
         let xml = self.machine.join("undo").join(before);
-        plain(&xml).map_err(|err| io_text("No están guardadas las asociaciones de antes", &err))?;
-        let value = text_path(&xml).map_err(|err| io_text("Ruta no válida", &err))?;
+        let bytes = read_capped(&xml, FILE_CAP)
+            .map_err(|err| io_text("No están guardadas las asociaciones de antes", &err))?;
+        let kept = self.machine.join(ASSOC_RESTORE);
+        write_atomic(&kept, &bytes)
+            .map_err(|err| io_text("No se pudieron guardar las asociaciones de antes", &err))?;
+        let value = text_path(&kept).map_err(|err| io_text("Ruta no válida", &err))?;
         self.settings
             .write(
                 Hive::Hklm,
@@ -339,7 +386,7 @@ impl<R: Runner, S: Settings> Undoer<R, S> {
         ])
     }
 
-    fn app(&mut self, paths: &[String], product: Option<&str>) -> Done {
+    fn app(&mut self, paths: &[String], product: Option<&str>, font: Option<&str>) -> Done {
         let mut lines = Vec::new();
         let mut failed = Vec::new();
         if let Some(code) = product {
@@ -368,6 +415,12 @@ impl<R: Runner, S: Settings> Undoer<R, S> {
                     failed.push(format!("{shown} es un enlace: no se toca."));
                     continue;
                 }
+                Ok(_) if path.parent() == Some(dirs.fonts.as_path()) && !same_font(&path, font) => {
+                    failed.push(format!(
+                        "{shown} ya no es la fuente que instaló WinOSRust: no se toca."
+                    ));
+                    continue;
+                }
                 Ok(meta) if meta.is_dir() => fs::remove_dir_all(&path),
                 Ok(_) => fs::remove_file(&path),
             };
@@ -388,9 +441,9 @@ impl<R: Runner, S: Settings> Undoer<R, S> {
         let user = self.user_dirs()?.clone();
         let shim = shim(&scoop_root(&user));
         if !shim.is_file() {
-            return Err(format!(
-                "scoop ya no está instalado, así que {app} no se puede quitar desde aquí."
-            ));
+            return Ok(vec![format!(
+                "scoop ya no está instalado, así que {app} ya no estaba."
+            )]);
         }
         let dir = self.work.join(SCRIPTS);
         let script = (|| -> io::Result<String> {
@@ -416,9 +469,17 @@ impl<R: Runner, S: Settings> Undoer<R, S> {
             .settings
             .read(Hive::Hkcu, &at, value)
             .map_err(|err| io_text("No se pudo leer el registro de tu usuario", &err))?;
+        let listed = || {
+            self.settings
+                .subkeys(Hive::Hkcu, UNINSTALL)
+                .is_ok_and(|keys| keys.iter().any(|k| k.eq_ignore_ascii_case(key)))
+        };
         match now {
+            None if !listed() => Ok(vec![
+                "Su entrada de desinstalación ya no está en tu usuario: ya no estaba.".to_owned(),
+            ]),
             None => Err(
-                "Su entrada de desinstalación ya no está en tu usuario: se deja como está."
+                "Su entrada de desinstalación ya no tiene comando: se deja como está."
                     .to_owned(),
             ),
             Some(now) if now != command => Err(
@@ -457,12 +518,21 @@ impl<R: Runner, S: Settings> Revert for Undoer<R, S> {
                             path,
                             before,
                             sha256,
+                            written,
                             ..
-                        } => self.file(path, before.as_deref(), sha256.as_deref()),
+                        } => self.file(
+                            path,
+                            before.as_deref(),
+                            sha256.as_deref(),
+                            written.as_deref(),
+                        ),
                         UndoEntry::Assoc { before, .. } => self.assoc(before),
-                        UndoEntry::App { paths, product, .. } => {
-                            self.app(paths, product.as_deref())
-                        }
+                        UndoEntry::App {
+                            paths,
+                            product,
+                            sha256,
+                            ..
+                        } => self.app(paths, product.as_deref(), sha256.as_deref()),
                         UndoEntry::Scoop { app, .. } => self.scoop(app),
                         UndoEntry::Uninstall {
                             key,
@@ -529,9 +599,13 @@ pub fn undo_user(
     revert: &mut dyn Revert,
     me: &str,
 ) -> Result<Vec<UndoResult>, WorkerError> {
+    let dir = user_root.join("undo");
+    match fs::remove_file(dir.join(USER_RESULT)) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err.into()),
+        _ => {}
+    }
     let plan = planned(machine, Some(me))?;
     let results = revert.revert(&plan.user);
-    let dir = user_root.join("undo");
     ensure_dir(&dir)?;
     write_results(&dir.join(USER_RESULT), &results)?;
     Ok(results)
@@ -549,6 +623,9 @@ pub fn undo_machine(
         Some(bytes) => Some(State::from_bytes(&bytes)?),
         None => None,
     };
+    if let Some(state) = state.as_mut() {
+        state.pending = None;
+    }
     let plan = undo_plan(&record, me);
     let results = revert.revert(&plan.worker);
     let claims = read_results(&user_root.join("undo").join(USER_RESULT));
@@ -576,9 +653,9 @@ pub fn undo_machine(
         } else if undo_dir.exists() {
             write_atomic(&record_path(machine), &record.to_bytes()?)?;
         }
-        if let Some(state) = &state {
-            write_atomic(&state_path(machine), &state.to_bytes()?)?;
-        }
+    }
+    if let Some(state) = &state {
+        write_atomic(&state_path(machine), &state.to_bytes()?)?;
     }
     write_results(&machine.join(UNDO_RESULT), &results)?;
     Ok(results)

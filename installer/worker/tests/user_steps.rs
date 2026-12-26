@@ -421,6 +421,12 @@ fn json_merge_creates_or_merges_and_hands_back_what_it_cannot_read() {
         matches!(&out.undo[..], [UndoEntry::File { before: None, path, owner, .. }]
         if path == r"%APPDATA%\Zed\settings.json" && owner == "zed")
     );
+    let now = sha(&fs::read(&settings).expect("settings"));
+    assert!(
+        matches!(&out.undo[..], [UndoEntry::File { written: Some(w), .. }] if *w == now),
+        "{:?}",
+        out.undo
+    );
     assert_eq!(u.run(&step).status, StepStatus::AlreadyDone);
 
     let mine = "{\"theme\": \"One Dark\", \"telemetry\": {\"metrics\": true}}";

@@ -112,6 +112,7 @@ pub fn valid(from: Process, entry: &UndoEntry) -> bool {
             path,
             before,
             sha256,
+            written,
             ..
         } => {
             let saved = match (before, sha256) {
@@ -119,13 +120,22 @@ pub fn valid(from: Process, entry: &UndoEntry) -> bool {
                 (Some(name), Some(hash)) => sha256_hex(hash) && *name == backup_name(hash),
                 _ => false,
             };
-            from == Process::User && saved && user_file(path).is_some()
+            from == Process::User
+                && saved
+                && written.as_deref().is_none_or(sha256_hex)
+                && user_file(path).is_some()
         }
-        UndoEntry::App { paths, product, .. } => {
+        UndoEntry::App {
+            paths,
+            product,
+            sha256,
+            ..
+        } => {
             from == Process::Worker
                 && (!paths.is_empty() || product.is_some())
                 && paths.iter().all(|p| absolute(p))
                 && product.as_deref().is_none_or(product_code)
+                && sha256.as_deref().is_none_or(sha256_hex)
         }
         UndoEntry::Scoop { app, .. } => from == Process::User && scoop_name(app),
         UndoEntry::Uninstall { key, command, .. } => {
@@ -171,18 +181,35 @@ fn owner_of(step: &str) -> Option<&str> {
     step.split_once(':').map(|(_, id)| id)
 }
 
+fn piece_of(recorded: &Recorded) -> Option<&str> {
+    match (&recorded.entry, recorded.from) {
+        (UndoEntry::Winrust { step, .. } | UndoEntry::App { step, .. }, Process::Worker)
+        | (UndoEntry::Scoop { step, .. } | UndoEntry::Uninstall { step, .. }, Process::User) => {
+            owner_of(step)
+        }
+        _ => None,
+    }
+}
+
 fn pieces(record: &UndoRecord) -> BTreeSet<String> {
     record
         .recorded()
         .iter()
-        .filter_map(|r| match (&r.entry, r.from) {
-            (UndoEntry::Winrust { step, .. } | UndoEntry::App { step, .. }, Process::Worker)
-            | (UndoEntry::Scoop { step, .. } | UndoEntry::Uninstall { step, .. }, Process::User) => {
-                owner_of(step).map(str::to_owned)
-            }
-            _ => None,
-        })
+        .filter_map(piece_of)
+        .map(str::to_owned)
         .collect()
+}
+
+fn tied(entry: &UndoEntry) -> Vec<&str> {
+    match entry {
+        UndoEntry::Registry { owner, target, .. } | UndoEntry::File { owner, target, .. } => {
+            std::iter::once(owner)
+                .chain(target)
+                .map(String::as_str)
+                .collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
 fn ours(pieces: &BTreeSet<String>, entry: &UndoEntry) -> bool {
@@ -261,6 +288,19 @@ pub fn forget(
     done: &[Recorded],
     me: Option<&str>,
 ) -> bool {
+    let before = undo_plan(record, me);
+    let pending: BTreeSet<&str> = record
+        .recorded()
+        .iter()
+        .filter(|r| !done.contains(r))
+        .flat_map(|r| tied(&r.entry))
+        .collect();
+    let kept: Vec<Recorded> = record
+        .recorded()
+        .iter()
+        .filter(|r| piece_of(r).is_some_and(|id| pending.contains(id)))
+        .cloned()
+        .collect();
     for Recorded { entry, .. } in done {
         match entry {
             UndoEntry::Tweaks { ids, .. } => {
@@ -282,9 +322,14 @@ pub fn forget(
             | UndoEntry::SelfInstall { .. } => {}
         }
     }
-    record.retain(|r| !done.contains(r));
+    record.retain(|r| !done.contains(r) || kept.contains(r));
     let left = undo_plan(record, me);
-    left.steps.is_empty()
+    before
+        .worker
+        .iter()
+        .chain(&before.user)
+        .all(|r| done.contains(r))
+        && left.steps.is_empty()
         && left.invalid.is_empty()
         && !record.recorded().iter().any(|r| foreign(r, me))
 }

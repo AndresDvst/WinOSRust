@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use slint::{ComponentHandle, Model};
-use winosrust_app::live::Host;
+use winosrust_app::live::{Host, resumable};
 use winosrust_app::ui::{self, Options};
 use winosrust_app::undo;
 use winosrust_app::{AppWindow, Wizard};
@@ -29,6 +29,11 @@ fn tweaks(step: &str, id: &str) -> UndoEntry {
 
 fn recorded(name: &str) -> Arc<TestHost> {
     let host = Arc::new(TestHost::new(name, vec![]));
+    write_record(&host);
+    host
+}
+
+fn write_record(host: &TestHost) {
     let mut record = UndoRecord::new();
     record.push(Process::Worker, tweaks("tweaks:machine", "WPFTweaksTele"));
     record.push(Process::User, tweaks("tweaks:user", "WPFTweaksDarkMode"));
@@ -45,7 +50,6 @@ fn recorded(name: &str) -> Arc<TestHost> {
     let path = record_path(&host.machine());
     fs::create_dir_all(path.parent().expect("undo dir")).expect("undo dir");
     fs::write(&path, record.to_bytes().expect("record")).expect("record");
-    host
 }
 
 fn texts(model: slint::ModelRc<slint::SharedString>) -> Vec<String> {
@@ -187,4 +191,74 @@ fn what_another_account_did_is_listed_and_never_replayed() {
 fn the_undo_flag_starts_the_wizard_in_undo_mode() {
     let options = Options::from_args(["--undo"].map(Into::into)).expect("undo");
     assert!(options.undo);
+}
+
+#[test]
+fn undo_waits_for_a_running_install() {
+    let h = harness();
+    let gate = Gate::new();
+    let host = Arc::new(TestHost {
+        gate: Some(gate.clone()),
+        ..TestHost::new("undo-while-installing", vec![])
+    });
+    write_record(&host);
+    let app = install(&h, &host);
+    let wizard = app.global::<Wizard>();
+    gate.wait_entered();
+    wizard.invoke_undo();
+    assert!(!wizard.get_undo_busy());
+    assert_eq!(wizard.get_note(), undo::INSTALLING);
+    gate.open();
+    finish(&h, &host, &wizard);
+    assert_eq!(host.undo_launches.load(Ordering::SeqCst), 0);
+    assert!(host.reverted.lock().expect("reverted").is_empty());
+}
+
+#[test]
+fn retry_and_resume_wait_for_a_running_undo() {
+    let h = harness();
+    let gate = Gate::new();
+    let host = Arc::new(TestHost {
+        undo_gate: Some(gate.clone()),
+        ..TestHost::new("install-while-undoing", vec![])
+    });
+    let app = install(&h, &host);
+    let wizard = app.global::<Wizard>();
+    finish(&h, &host, &wizard);
+    write_record(&host);
+    let launches = host.launches.load(Ordering::SeqCst);
+    wizard.invoke_undo();
+    gate.wait_entered();
+    wizard.invoke_retry("".into());
+    assert_eq!(wizard.get_note(), undo::UNDOING_NOW);
+    wizard.invoke_resume_now();
+    assert_eq!(wizard.get_note(), undo::UNDOING_NOW);
+    assert_eq!(host.launches.load(Ordering::SeqCst), launches);
+    gate.open();
+    settle(&h, &host, &wizard);
+}
+
+#[test]
+fn a_crash_while_undoing_frees_the_dialog() {
+    let h = harness();
+    let host = recorded("undo-crash");
+    host.undo_panics.store(true, Ordering::SeqCst);
+    let app = undo_mode(&h, &host);
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_undo();
+    settle(&h, &host, &wizard);
+    assert_eq!(wizard.get_note(), undo::CRASHED);
+}
+
+#[test]
+fn undoing_leaves_nothing_to_resume() {
+    let h = harness();
+    let (host, run, plan) = rebooted(&h, "undo-pending");
+    assert_eq!(resumable(&*host, &|_| Some(plan.clone())), Some(run));
+    write_record(&host);
+    let app = undo_mode(&h, &host);
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_undo();
+    settle(&h, &host, &wizard);
+    assert_eq!(resumable(&*host, &|_| Some(plan.clone())), None);
 }

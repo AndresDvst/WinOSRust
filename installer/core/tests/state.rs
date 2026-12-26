@@ -246,6 +246,7 @@ fn undo_runs_in_reverse_and_lists_what_cannot_be_undone() {
         step: "install:hypertask".into(),
         paths: vec![r"C:\Program Files\WinOSRust\apps\hypertask".into()],
         product: None,
+        sha256: None,
     };
     record.push(Process::Worker, app.clone());
     let undo = undo_plan(&record, Some("S-1-5-21-1000"));
@@ -603,6 +604,7 @@ fn file(step: &str, path: &str) -> UndoEntry {
         path: path.into(),
         before: None,
         sha256: None,
+        written: Some("b".repeat(64)),
         owner: "zed".into(),
         target: None,
     }
@@ -658,6 +660,34 @@ fn events_from_user_steps_may_only_touch_the_user_hive() {
                 "post:zed",
                 StepStatus::Ok,
                 vec![backed_up("post:zed", settings, r"backups\x.bak", "x")],
+            ),
+            "file",
+        ),
+        (
+            ev(
+                "post:zed",
+                StepStatus::Ok,
+                vec![{
+                    let mut f = file("post:zed", settings);
+                    if let UndoEntry::File { written, .. } = &mut f {
+                        *written = None;
+                    }
+                    f
+                }],
+            ),
+            "file",
+        ),
+        (
+            ev(
+                "post:zed",
+                StepStatus::Ok,
+                vec![{
+                    let mut f = file("post:zed", settings);
+                    if let UndoEntry::File { written, .. } = &mut f {
+                        *written = Some("B".repeat(64));
+                    }
+                    f
+                }],
             ),
             "file",
         ),
@@ -972,6 +1002,7 @@ fn undo_keeps_settings_aimed_at_a_winrust_piece() {
         path: r"%APPDATA%\frame\settings.json".into(),
         before: None,
         sha256: None,
+        written: Some("b".repeat(64)),
         owner: "frame-rust".into(),
         target: None,
     };

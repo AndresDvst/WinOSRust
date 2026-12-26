@@ -14,6 +14,7 @@ use super::{Run, SUMMARY, Shared, note, show, start_ticking, strings};
 use crate::choices::Choices;
 use crate::live::{self, CRASHED, Host, Job, MISMATCH, Msg, UNTRUSTED};
 use crate::progress::Board;
+use crate::undo;
 use crate::{AppWindow, Wizard};
 
 pub const BUSY: &str =
@@ -101,6 +102,17 @@ impl Live {
     pub fn running(&self) -> bool {
         self.inbox.is_some()
     }
+
+    pub fn active(&self) -> bool {
+        self.running() || self.busy.load(Ordering::SeqCst)
+    }
+}
+
+fn undoing(app: &AppWindow) -> Result<(), String> {
+    if app.global::<Wizard>().get_undo_busy() {
+        return Err(undo::UNDOING_NOW.into());
+    }
+    Ok(())
 }
 
 fn attach(app: &AppWindow, run: &mut Run, live: Live) {
@@ -120,6 +132,7 @@ fn begin(
     ready: Option<Option<String>>,
     relaunch: bool,
 ) -> Result<(), String> {
+    undoing(app)?;
     {
         let mut run = shared.borrow_mut();
         let live = run.live.as_mut().ok_or(live::ABSENT)?;
@@ -192,6 +205,7 @@ pub fn install(
 }
 
 pub fn retry(app: &AppWindow, shared: &Shared, item: &str) -> Result<(), String> {
+    undoing(app)?;
     let (host, id, boot, plan) = {
         let run = shared.borrow();
         let live = run
@@ -237,6 +251,7 @@ pub fn resume(
     choices: &Rc<RefCell<Choices>>,
     shared: &Shared,
 ) -> Result<(), String> {
+    undoing(app)?;
     if let Some(reason) = shared.borrow().blocked {
         return Err(reason.into());
     }
@@ -374,11 +389,7 @@ pub fn cancel(app: &AppWindow, shared: &Shared) {
 
 pub fn close(app: &AppWindow, shared: &Shared) -> CloseRequestResponse {
     let mut run = shared.borrow_mut();
-    match run
-        .live
-        .as_mut()
-        .filter(|l| l.running() || l.busy.load(Ordering::SeqCst))
-    {
+    match run.live.as_mut().filter(|l| l.active()) {
         Some(live) if !live.asked => {
             live.asked = true;
             note(app, CLOSING);

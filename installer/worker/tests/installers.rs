@@ -13,6 +13,7 @@ use winosrust_core::plan::{Process, Step, StepAction};
 use winosrust_core::run::StepStatus;
 use winosrust_core::state::{UndoEntry, UndoRecord};
 use winosrust_worker::config::Settings;
+use winosrust_worker::download::sha256_file;
 use winosrust_worker::exec::{Attempt, Executor, Outcome};
 use winosrust_worker::files::record_path;
 use winosrust_worker::installers::{Dirs, MISMATCH, removable};
@@ -579,6 +580,7 @@ fn a_zip_lands_in_its_own_folder_with_a_shortcut_and_an_undo_entry() {
         step: "install:hypertask".into(),
         paths: vec![shown(&folder), shown(&link)],
         product: None,
+        sha256: None,
     }];
     assert_eq!(out.undo, recorded);
     assert!(!c.downloads().join("hypertask.zip").exists());
@@ -637,6 +639,7 @@ fn a_shortcut_from_our_own_record_is_refreshed_on_retry() {
             step: "install:hypertask".into(),
             paths: vec![shown(&home), shown(&link)],
             product: None,
+            sha256: None,
         },
     );
     fs::create_dir_all(record_path(&c.machine).parent().expect("undo")).expect("undo dir");
@@ -758,6 +761,7 @@ fn an_msi_install_records_its_product_code() {
                 step: "install:tinycorder".into(),
                 paths: vec![],
                 product: Some(GUID.to_string()),
+                sha256: None,
             }]
         );
         assert!(!c.downloads().join("tinycorder.msi").exists());
@@ -1160,6 +1164,7 @@ fn the_nerd_font_is_installed_for_everyone_and_registered() {
                 step: "install:cascadia-mono-nf".into(),
                 paths: vec![target.to_string_lossy().into_owned()],
                 product: None,
+                sha256: Some(sha256_file(&target).expect("font hash")),
             },
             UndoEntry::Registry {
                 run: "r1".into(),

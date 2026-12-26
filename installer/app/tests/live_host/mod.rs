@@ -198,6 +198,8 @@ pub struct TestHost {
     pub reverted: Arc<Mutex<Vec<(Process, UndoEntry)>>>,
     pub undo_launches: AtomicUsize,
     pub undo_fails: AtomicBool,
+    pub undo_gate: Option<Arc<Gate>>,
+    pub undo_panics: AtomicBool,
 }
 
 pub const SID: &str = "S-1-5-21-1000";
@@ -206,10 +208,16 @@ pub struct Reverter {
     pass: Process,
     fail: bool,
     seen: Arc<Mutex<Vec<(Process, UndoEntry)>>>,
+    gate: Option<Arc<Gate>>,
+    panics: bool,
 }
 
 impl Revert for Reverter {
     fn revert(&mut self, entries: &[Recorded]) -> Vec<UndoResult> {
+        if let Some(gate) = &self.gate {
+            gate.pass();
+        }
+        assert!(!self.panics, "undo crashed");
         entries
             .iter()
             .map(|recorded| {
@@ -274,6 +282,8 @@ impl TestHost {
             reverted: Arc::new(Mutex::new(Vec::new())),
             undo_launches: AtomicUsize::new(0),
             undo_fails: AtomicBool::new(false),
+            undo_gate: None,
+            undo_panics: AtomicBool::new(false),
         }
     }
 
@@ -515,6 +525,8 @@ impl Host for TestHost {
             pass: Process::User,
             fail: false,
             seen: self.reverted.clone(),
+            gate: self.undo_gate.clone(),
+            panics: self.undo_panics.load(Ordering::SeqCst),
         })
     }
 
@@ -534,6 +546,8 @@ impl Host for TestHost {
             pass: Process::Worker,
             fail: self.undo_fails.load(Ordering::SeqCst),
             seen: self.reverted.clone(),
+            gate: None,
+            panics: false,
         };
         thread::spawn(move || {
             let _finished = finished;

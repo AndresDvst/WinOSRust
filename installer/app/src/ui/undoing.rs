@@ -1,3 +1,4 @@
+use std::panic::{self, AssertUnwindSafe};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -47,6 +48,10 @@ pub fn start(app: &AppWindow, shared: &Shared) {
     if wizard.get_undo_busy() {
         return;
     }
+    if shared.borrow().live.as_ref().is_some_and(|l| l.active()) {
+        note(app, undo::INSTALLING);
+        return;
+    }
     wizard.set_undo_busy(true);
     note(app, UNDOING);
     let done: Arc<Mutex<Option<Vec<String>>>> = Arc::default();
@@ -55,7 +60,8 @@ pub fn start(app: &AppWindow, shared: &Shared) {
     let ended = Ended(host.clone());
     thread::spawn(move || {
         let _ended = ended;
-        let lines = undo::run(&*host);
+        let lines = panic::catch_unwind(AssertUnwindSafe(|| undo::run(&*host)))
+            .unwrap_or_else(|_| vec![undo::CRASHED.to_owned()]);
         *out.lock().unwrap_or_else(PoisonError::into_inner) = Some(lines);
     });
     let weak = app.as_weak();
