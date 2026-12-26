@@ -977,8 +977,9 @@ fn undo_keeps_settings_aimed_at_a_winrust_piece() {
         owner: "frame-rust".into(),
         target: None,
     };
-    for e in [&piece, &native, &own_setting] {
-        record.push(Process::Worker, e.clone());
+    record.push(Process::Worker, piece.clone());
+    for e in [&native, &own_setting] {
+        record.push(Process::User, e.clone());
     }
     assert_eq!(undo_plan(&record).steps, vec![native, piece]);
 }

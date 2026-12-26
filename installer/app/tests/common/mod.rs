@@ -252,6 +252,7 @@ pub fn quiet() -> Options {
         startup: false,
         reduce_motion: true,
         resume: false,
+        undo: false,
     }
 }
 

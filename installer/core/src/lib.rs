@@ -15,4 +15,5 @@ pub mod state;
 pub mod task;
 pub mod text;
 pub mod tweaks;
+pub mod undo;
 pub mod winget_codes;

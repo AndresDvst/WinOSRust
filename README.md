@@ -74,7 +74,7 @@ irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/run.ps1 | i
 - Seguir después de los reinicios y borrarse al terminar, dejando solo el registro de deshacer y los logs en `%ProgramData%\WinOSRust`, llega en M5.
 - Desde un PowerShell de administrador, los pasos de scoop se omitirán, porque scoop no se instala como administrador.
 
-Para deshacer los ajustes, las piezas de WinRust y las asociaciones (las apps se quedan). Deshacer llega en M8; hasta entonces este comando no hace nada todavía: el exe sale con el código 2 sin enseñar nada, y el comando solo avisa de ese código:
+Para deshacer los ajustes, las piezas de WinRust y las asociaciones (las apps y el punto de restauración se quedan). El exe abre «Deshacer» con la lista de lo que se revierte y de lo que no se puede deshacer, y no toca nada hasta que confirmas. Primero revierte lo de tu cuenta sin permisos de administrador y después pide permiso para lo del equipo. Lee solo el registro de deshacer de `%ProgramData%\WinOSRust\undo`, no el catálogo:
 
 ```powershell
 irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/revert.ps1 | iex
@@ -117,7 +117,7 @@ irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/run.ps1 | i
 - Carrying on after reboots and deleting itself when done, leaving only the undo record and the logs in `%ProgramData%\WinOSRust`, is coming in M5.
 - From an administrator PowerShell, the scoop steps will be skipped, because scoop does not install as administrator.
 
-To undo the tweaks, the WinRust components and the file associations (apps stay installed). Undo is coming in M8; until then this command does nothing yet: the exe exits with code 2 without showing anything, and the command only warns about that code:
+To undo the tweaks, the WinRust components and the file associations (apps and the restore point stay). The exe opens «Deshacer» with the list of what is reverted and what cannot be undone, and changes nothing until you confirm. It first reverts your account's changes without administrator rights and then asks for permission for the machine-wide ones. It reads only the undo record in `%ProgramData%\WinOSRust\undo`, not the catalog:
 
 ```powershell
 irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/revert.ps1 | iex

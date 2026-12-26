@@ -223,6 +223,13 @@ pub fn powershell(system_root: &SystemRoot, script: &str, args: &[String]) -> Cm
     }
 }
 
+pub fn plugin_rollback(launcher: &str) -> Cmd {
+    Cmd {
+        program: launcher.to_owned(),
+        args: strings(&["rollback", "--yes"]),
+    }
+}
+
 pub fn plugin_launcher(launcher: &str, pieces: &[WinrustComponent], dry_run: bool) -> Option<Cmd> {
     if pieces.is_empty() {
         return None;

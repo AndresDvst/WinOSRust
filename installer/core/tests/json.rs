@@ -55,13 +55,14 @@ fn schema_one_record_still_loads_and_undoes() {
         steps,
         [
             "assoc",
-            "claim:rtaskmgr-win32",
             "claim-hklm:rtaskmgr-win32",
             "winrust:rtaskmgr-win32",
             "tweaks"
         ]
     );
     assert_eq!(undo.cannot.len(), 2);
+    let invalid: Vec<&str> = undo.invalid.iter().map(UndoEntry::step).collect();
+    assert_eq!(invalid, ["claim:rtaskmgr-win32"]);
     let bytes = record.to_bytes().expect("bytes");
     assert_eq!(UndoRecord::from_bytes(&bytes), Ok(record));
 }

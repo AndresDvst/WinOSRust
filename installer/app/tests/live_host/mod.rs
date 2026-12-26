@@ -21,11 +21,14 @@ use winosrust_app::{AppWindow, DriverScan, StepState, Wizard};
 use winosrust_core::catalog::Catalog;
 use winosrust_core::drivers::Search;
 use winosrust_core::hw::{Detected, Device, vendors_of};
-use winosrust_core::plan::{Plan, Step};
+use winosrust_core::plan::{Plan, Process, Step};
 use winosrust_core::rules::Env;
 use winosrust_core::run::StepStatus;
+use winosrust_core::state::{Recorded, UndoEntry};
+use winosrust_core::undo::UndoResult;
 use winosrust_worker::exec::{Attempt, Executor, Outcome};
 use winosrust_worker::files::{ERROR, PLAN, machine_run};
+use winosrust_worker::undo::{Revert, undo_machine};
 use winosrust_worker::worker::{self, Config};
 
 use crate::common::{Harness, ms, quiet};
@@ -192,6 +195,35 @@ pub struct TestHost {
     pub task_dead: AtomicBool,
     pub logon: Mutex<Vec<bool>>,
     pub no_installed_copy: AtomicBool,
+    pub reverted: Arc<Mutex<Vec<(Process, UndoEntry)>>>,
+    pub undo_launches: AtomicUsize,
+}
+
+pub struct Reverter {
+    pass: Process,
+    seen: Arc<Mutex<Vec<(Process, UndoEntry)>>>,
+}
+
+impl Revert for Reverter {
+    fn revert(&mut self, entries: &[UndoEntry]) -> Vec<UndoResult> {
+        entries
+            .iter()
+            .map(|entry| {
+                self.seen
+                    .lock()
+                    .expect("reverted")
+                    .push((self.pass, entry.clone()));
+                UndoResult {
+                    entry: Recorded {
+                        from: self.pass,
+                        entry: entry.clone(),
+                    },
+                    ok: true,
+                    tail: Vec::new(),
+                }
+            })
+            .collect()
+    }
 }
 
 impl TestHost {
@@ -234,6 +266,8 @@ impl TestHost {
             task_dead: AtomicBool::new(false),
             logon: Mutex::new(Vec::new()),
             no_installed_copy: AtomicBool::new(false),
+            reverted: Arc::new(Mutex::new(Vec::new())),
+            undo_launches: AtomicUsize::new(0),
         }
     }
 
@@ -467,6 +501,32 @@ impl Host for TestHost {
         }
         self.logon.lock().expect("logon").push(on);
         Ok(())
+    }
+
+    fn undoer(&self) -> Box<dyn Revert + Send> {
+        Box::new(Reverter {
+            pass: Process::User,
+            seen: self.reverted.clone(),
+        })
+    }
+
+    fn launch_undo(&self) -> Launched {
+        self.undo_launches.fetch_add(1, Ordering::SeqCst);
+        if self.denied.load(Ordering::SeqCst) {
+            return Launched::Denied;
+        }
+        let done = Arc::new(AtomicBool::new(false));
+        let finished = Finished(done.clone());
+        let (machine, user_root) = (self.machine(), self.user_root());
+        let mut worker = Reverter {
+            pass: Process::Worker,
+            seen: self.reverted.clone(),
+        };
+        thread::spawn(move || {
+            let _finished = finished;
+            let _ = undo_machine(&machine, &user_root, &mut worker);
+        });
+        Launched::Running(Box::new(move || !done.load(Ordering::SeqCst)))
     }
 }
 

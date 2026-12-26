@@ -9,6 +9,7 @@ use winosrust_core::args::{SystemRoot, WinPath, reboot};
 use winosrust_core::catalog::Catalog;
 use winosrust_core::drivers::Search;
 use winosrust_core::hw::Detected;
+use winosrust_core::plan::Process;
 use winosrust_core::task::{run_value, schtasks_run};
 use winosrust_worker::config::UserDirs;
 use winosrust_worker::download::DOWNLOAD_LIMIT;
@@ -19,10 +20,12 @@ use winosrust_worker::process::ProcessRunner;
 use winosrust_worker::registry::{WinSettings, user_roots};
 use winosrust_worker::system::drivers::{DRIVERS_TIMEOUT, search_drivers};
 use winosrust_worker::system::{INSTALL_TIMEOUT, LIST_TIMEOUT, System, TAIL};
+use winosrust_worker::undo::{Revert, Undoer};
+use winosrust_worker::values::WinValues;
 use winosrust_worker::windows::{
-    LaunchError, boot_id, detect, documents, elevated, install_dir, installed_exe, launch_worker,
-    local_app_data, machine_trusted, program_data, program_files, set_resume_at_logon, system_root,
-    winget_path, worker_alive,
+    LaunchError, boot_id, detect, documents, elevated, install_dir, installed_exe, launch_undo,
+    launch_worker, local_app_data, machine_trusted, program_data, program_files, roaming_app_data,
+    set_resume_at_logon, system_root, winget_path, worker_alive,
 };
 
 use crate::live::{Host, Launched};
@@ -127,6 +130,34 @@ impl Host for WindowsHost {
             return Launched::Failed(format!("{} no es una ruta válida", selection.display()));
         };
         match launch_worker(&path) {
+            Ok(worker) => Launched::Running(Box::new(move || worker.alive())),
+            Err(LaunchError::Denied) => Launched::Denied,
+            Err(LaunchError::Failed(err)) => Launched::Failed(err.to_string()),
+        }
+    }
+
+    fn undoer(&self) -> Box<dyn Revert + Send> {
+        let mut roots = Vec::new();
+        if let Ok(dir) = roaming_app_data() {
+            roots.push(("%APPDATA%\\", dir));
+        }
+        if let Ok(dir) = local_app_data() {
+            roots.push(("%LOCALAPPDATA%\\", dir));
+        }
+        Box::new(Undoer {
+            runner: self.runner(false),
+            values: WinValues,
+            root: self.root.clone(),
+            winget: program_files().ok().and_then(|pf| winget_path(&pf)),
+            machine: self.machine.clone(),
+            work: self.user_root.join("undo"),
+            pass: Process::User,
+            roots,
+        })
+    }
+
+    fn launch_undo(&self) -> Launched {
+        match launch_undo() {
             Ok(worker) => Launched::Running(Box::new(move || worker.alive())),
             Err(LaunchError::Denied) => Launched::Denied,
             Err(LaunchError::Failed(err)) => Launched::Failed(err.to_string()),

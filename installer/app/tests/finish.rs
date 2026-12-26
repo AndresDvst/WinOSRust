@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use slint::language::ColorScheme;
 use slint::platform::Key;
-use slint::{ComponentHandle, Model};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use winosrust_app::choices::Choices;
 use winosrust_app::sys::fake;
 use winosrust_app::ui::{self, Options};
@@ -297,6 +297,9 @@ fn undo_asks_before_it_runs() {
     let wizard = app.global::<Wizard>();
     let (undo, seen) = counter();
     wizard.on_undo(move || seen.set(seen.get() + 1));
+    wizard.set_undo_lines(ModelRc::new(VecModel::from(vec![SharedString::from(
+        "Ajustes de WinUtil: WPFTweaksTele",
+    )])));
     wizard.invoke_install();
     run_out(&h, &wizard);
     h.render();

@@ -22,6 +22,7 @@ use crate::{AppWindow, Appx, Status, Theme, Wizard};
 
 mod live_run;
 mod offline;
+mod undoing;
 
 use live_run::Live;
 
@@ -41,6 +42,7 @@ pub struct Options {
     pub startup: bool,
     pub reduce_motion: bool,
     pub resume: bool,
+    pub undo: bool,
 }
 
 impl Options {
@@ -54,6 +56,10 @@ impl Options {
             }),
             Command::Resume => Ok(Self {
                 resume: true,
+                ..wizard
+            }),
+            Command::Undo => Ok(Self {
+                undo: true,
                 ..wizard
             }),
             other => Err(format!("{other:?} is not handled by this build yet")),
@@ -77,6 +83,7 @@ struct Run {
     blocked: Option<&'static str>,
     ticker: Timer,
     clock: Timer,
+    undoing: Timer,
 }
 
 const NOTICES: &str = include_str!("../assets/THIRD-PARTY.txt");
@@ -231,6 +238,7 @@ pub fn build_with(
     });
     let weak = app.as_weak();
     let resume = options.resume || pending;
+    let undo = options.undo;
     let later = run.clone();
     let picks = choices.clone();
     let packages = appx.clone();
@@ -240,7 +248,11 @@ pub fn build_with(
             if wizard.get_screen() != 0 {
                 return;
             }
-            if resume {
+            if undo {
+                wizard.set_screen(1);
+                undoing::prepare(&app, &later);
+                wizard.set_undo_open(true);
+            } else if resume {
                 prepare_resume(&app, &picks, &later, &packages, explicit);
             } else {
                 wizard.set_screen(1);
@@ -609,7 +621,20 @@ fn wire_run(
         let _ = slint::quit_event_loop();
     });
 
-    wizard.on_undo(later(app));
+    let weak = app.as_weak();
+    let shared = run.clone();
+    wizard.on_prepare_undo(move || {
+        if let Some(app) = weak.upgrade() {
+            undoing::prepare(&app, &shared);
+        }
+    });
+    let weak = app.as_weak();
+    let shared = run.clone();
+    wizard.on_undo(move || {
+        if let Some(app) = weak.upgrade() {
+            undoing::start(&app, &shared);
+        }
+    });
     wizard.on_export_profile(later(app));
     wizard.on_import_profile(later(app));
 }

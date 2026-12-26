@@ -91,7 +91,34 @@ export component UndoDialog inherits Rectangle {
                 color: Theme.text;
                 wrap: word-wrap;
             }
-            if Wizard.removed-appx != "": Text {
+            if Wizard.undo-lines.length == 0: Text {
+                text: @tr("No hay nada guardado que deshacer en este equipo.");
+                color: Theme.text2;
+                wrap: word-wrap;
+            }
+            if Wizard.undo-lines.length > 0 || Wizard.undo-cannot.length > 0: Flickable {
+                height: min(lists.preferred-height, 200px);
+                content-height: lists.preferred-height;
+                lists := VerticalLayout {
+                    spacing: 6px;
+                    for line in Wizard.undo-lines: Text {
+                        text: "· " + line;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                    if Wizard.undo-cannot.length > 0: Text {
+                        text: @tr("No se puede deshacer:");
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    for line in Wizard.undo-cannot: Text {
+                        text: "· " + line;
+                        color: Theme.text2;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            if Wizard.removed-appx != "" && Wizard.undo-cannot.length == 0: Text {
                 text: @tr("Las apps preinstaladas que se quitaron no vuelven con Deshacer: {}. Se pueden volver a instalar desde la Microsoft Store.", Wizard.removed-appx);
                 color: Theme.text;
                 wrap: word-wrap;
@@ -109,6 +136,7 @@ export component UndoDialog inherits Rectangle {
                 confirm := Button {
                     text: @tr("Deshacer");
                     icon: Icons.undo;
+                    enabled: Wizard.undo-lines.length > 0 && !Wizard.undo-busy;
                     clicked => {
                         Wizard.undo-open = false;
                         Wizard.undo();

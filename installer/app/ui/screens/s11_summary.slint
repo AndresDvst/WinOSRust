@@ -285,6 +285,7 @@ export component Summary inherits Rectangle {
                             icon: Icons.undo;
                             in-content: true;
                             clicked => {
+                                Wizard.prepare-undo();
                                 Wizard.undo-open = true;
                             }
                         }

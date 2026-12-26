@@ -80,6 +80,7 @@ fn screens() {
         startup: true,
         reduce_motion: true,
         resume: false,
+        undo: false,
     });
     let wizard = app.global::<Wizard>();
     h.snapshot("s00-static");
@@ -183,6 +184,7 @@ fn startup_buttons() {
         startup: true,
         reduce_motion: true,
         resume: false,
+        undo: false,
     });
     let wizard = app.global::<Wizard>();
     let quit = flag();
@@ -211,6 +213,7 @@ fn minimum_size_reaches_the_foot() {
         startup: true,
         reduce_motion: true,
         resume: false,
+        undo: false,
     });
     let wizard = app.global::<Wizard>();
     let about = flag();

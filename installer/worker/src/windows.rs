@@ -77,6 +77,7 @@ use winosrust_core::args::{SystemRoot, WinPath};
 use winosrust_core::catalog::Catalog;
 use winosrust_core::cli::WorkerTask;
 use winosrust_core::hw::{Detected, Device, devices, vendors_of};
+use winosrust_core::plan::Process;
 use winosrust_core::rules::Env;
 use winosrust_core::task::{RUN_KEY, RUN_VALUE};
 
@@ -89,13 +90,16 @@ use crate::process::{Folders, ProcessRunner, clean_env};
 use crate::registry::WinSettings;
 use crate::resume::{Target, after_run, remove_task};
 use crate::system::{FAMILY, System, TAIL, pick_winget};
+use crate::undo::{Undoer, undo_machine};
+use crate::values::WinValues;
 use crate::worker::{self, Config};
 
 const MACHINE_SDDL: &str = "O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)";
 const LOCK_SDDL: &str = "O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)";
 const MICROSOFT: &str = "_8wekyb3d8bbwe";
 const TEMP: &str = "temp";
-const UNDO_LATER: &str = "Deshacer llega en M8.";
+const UNDO_WORK: &str = "undo-run";
+pub const UNDO_PARTIAL: u8 = 6;
 const BOOT_KEY: &str =
     r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters";
 
@@ -146,6 +150,10 @@ pub fn program_data() -> io::Result<PathBuf> {
 
 pub fn program_files() -> io::Result<PathBuf> {
     known_folder(&FOLDERID_ProgramFiles)
+}
+
+pub fn roaming_app_data() -> io::Result<PathBuf> {
+    known_folder(&FOLDERID_RoamingAppData)
 }
 
 pub fn local_app_data() -> io::Result<PathBuf> {
@@ -670,6 +678,10 @@ pub fn launch_worker(selection: &WinPath) -> Result<Elevated, LaunchError> {
     launch_elevated(&format!("--worker \"{}\"", selection.as_str()))
 }
 
+pub fn launch_undo() -> Result<Elevated, LaunchError> {
+    launch_elevated("--worker --undo")
+}
+
 fn launch_elevated(params: &str) -> Result<Elevated, LaunchError> {
     let exe = std::env::current_exe().map_err(LaunchError::Failed)?;
     let verb = wide("runas");
@@ -1096,23 +1108,61 @@ fn apply(selection: &Path, held: bool, resume: bool) -> Result<worker::Report, W
     report
 }
 
+fn undo() -> Result<bool, WorkerError> {
+    let machine = machine_dir()?;
+    let root = system_root()?;
+    let clean = worker_env(&root, &machine)?;
+    let mut undoer = Undoer {
+        runner: ProcessRunner {
+            tail: TAIL,
+            dir: Some(PathBuf::from(root.as_str()).join("System32")),
+            env: Some(clean),
+            kill_on_close: false,
+        },
+        values: WinValues,
+        winget: program_files().ok().and_then(|pf| winget_path(&pf)),
+        root,
+        machine: machine.clone(),
+        work: machine.join(UNDO_WORK),
+        pass: Process::Worker,
+        roots: Vec::new(),
+    };
+    let user_root = local_app_data()?.join("WinOSRust");
+    let results = undo_machine(&machine, &user_root, &mut undoer)?;
+    for failed in results.iter().filter(|r| !r.ok) {
+        let _ = note_error(
+            &machine,
+            None,
+            &format!("{}: {}", failed.entry.entry.step(), failed.tail.join(" ")),
+        );
+    }
+    Ok(results.iter().all(|r| r.ok))
+}
+
 pub fn worker_main(task: WorkerTask) -> ExitCode {
     let held = crate::holds_exe(&task)
         .then(|| std::env::current_exe().and_then(|exe| hold(&exe)))
         .and_then(Result::ok);
     match task {
         WorkerTask::Undo => {
-            if let Ok(machine) = machine_dir() {
-                if let Ok(root) = system_root()
-                    && let Ok(mut runner) = plain_runner(&root, &machine)
-                    && let Err(err) = remove_task(&mut runner, &root, &machine, true)
-                {
-                    let _ = note_error(&machine, None, &err);
-                }
-                let _ = note_error(&machine, None, UNDO_LATER);
+            if let Ok(machine) = machine_dir()
+                && let Ok(root) = system_root()
+                && let Ok(mut runner) = plain_runner(&root, &machine)
+                && let Err(err) = remove_task(&mut runner, &root, &machine, true)
+            {
+                let _ = note_error(&machine, None, &err);
             }
-            eprintln!("{UNDO_LATER}");
-            ExitCode::from(5)
+            match undo() {
+                Ok(true) => ExitCode::SUCCESS,
+                Ok(false) => ExitCode::from(UNDO_PARTIAL),
+                Err(err) => {
+                    if let Ok(machine) = machine_dir() {
+                        let _ = note_error(&machine, None, &err.to_string());
+                    }
+                    eprintln!("{err}");
+                    ExitCode::FAILURE
+                }
+            }
         }
         WorkerTask::UninstallSelf => {
             let result = machine_dir()

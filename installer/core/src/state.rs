@@ -9,6 +9,7 @@ use crate::plan::{Plan, Process, Step, StepAction};
 use crate::rules::{ItemId, Selection, TweakLevel};
 use crate::run::{Event, Log, StepStatus};
 use crate::tweaks::TweakLevels;
+pub use crate::undo::{UndoPlan, undo_plan};
 
 pub const SCHEMA: u32 = 1;
 
@@ -220,7 +221,7 @@ impl UndoEntry {
         }
     }
 
-    fn undoable(&self) -> bool {
+    pub fn undoable(&self) -> bool {
         match self {
             UndoEntry::Tweaks { undoable, .. } | UndoEntry::Appx { undoable, .. } => *undoable,
             UndoEntry::App { .. } | UndoEntry::Scoop { .. } | UndoEntry::Uninstall { .. } => false,
@@ -286,17 +287,15 @@ impl UndoRecord {
         &self.entries
     }
 
+    pub fn retain(&mut self, keep: impl FnMut(&Recorded) -> bool) {
+        self.entries.retain(keep);
+    }
+
     pub fn push(&mut self, from: Process, entry: UndoEntry) {
         if !self.entries.iter().any(|r| r.entry == entry) {
             self.entries.push(Recorded { from, entry });
         }
     }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct UndoPlan {
-    pub steps: Vec<UndoEntry>,
-    pub cannot: Vec<UndoEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -673,37 +672,6 @@ pub fn reconcile(state: &State, present: &BTreeSet<ItemId>) -> State {
     out.owners.retain(|_, owner| !gone.contains(owner));
     out.assoc.retain(|_, owner| !gone.contains(owner));
     out
-}
-
-pub fn undo_plan(record: &UndoRecord) -> UndoPlan {
-    let pieces: BTreeSet<&str> = record
-        .entries
-        .iter()
-        .map(|r| &r.entry)
-        .filter(|e| matches!(e, UndoEntry::Winrust { .. }))
-        .map(UndoEntry::step)
-        .collect();
-    let mut plan = UndoPlan::default();
-    for entry in record.entries.iter().rev().map(|r| &r.entry) {
-        let keep = match entry {
-            UndoEntry::Registry { owner, target, .. } | UndoEntry::File { owner, target, .. } => {
-                std::iter::once(owner)
-                    .chain(target)
-                    .any(|id| pieces.contains(format!("winrust:{id}").as_str()))
-            }
-            UndoEntry::SelfInstall { .. } => false,
-            _ => true,
-        };
-        if !keep {
-            continue;
-        }
-        if entry.undoable() {
-            plan.steps.push(entry.clone());
-        } else {
-            plan.cannot.push(entry.clone());
-        }
-    }
-    plan
 }
 
 #[derive(Deserialize)]

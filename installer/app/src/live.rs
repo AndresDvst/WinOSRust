@@ -23,6 +23,7 @@ use winosrust_worker::files::{
     user_run, valid_run,
 };
 use winosrust_worker::gui::{self, Peer, UserConfig, UserExit};
+use winosrust_worker::undo::Revert;
 use winosrust_worker::worker::load_plan;
 
 pub const NOTES: usize = 20;
@@ -70,6 +71,8 @@ pub trait Host: Send + Sync {
     }
     fn session_started(&self) {}
     fn session_ended(&self) {}
+    fn undoer(&self) -> Box<dyn Revert + Send>;
+    fn launch_undo(&self) -> Launched;
 }
 
 pub fn machine_root(host: &dyn Host) -> Option<PathBuf> {

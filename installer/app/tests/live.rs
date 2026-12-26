@@ -11,6 +11,7 @@ use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Model};
 use winosrust_app::live::Host;
 use winosrust_app::ui::{self, Options};
+use winosrust_app::undo;
 use winosrust_app::{StepState, Wizard};
 use winosrust_core::rules::Selection;
 use winosrust_core::run::StepStatus;
@@ -84,7 +85,22 @@ fn install_runs_the_real_worker_and_user_loops_into_the_summary() {
     );
 
     wizard.invoke_undo();
-    assert_eq!(wizard.get_note(), "Llega en una versión posterior.");
+    assert!(wizard.get_undo_busy());
+    assert!(wizard.get_note().starts_with("Deshaciendo"));
+    for _ in 0..2000 {
+        if !wizard.get_undo_busy() {
+            break;
+        }
+        h.advance(ui::TICK);
+        thread::sleep(ms(5));
+    }
+    assert!(!wizard.get_undo_busy());
+    assert_eq!(host.undo_launches.load(Ordering::SeqCst), 0);
+    assert!(
+        [undo::NOTHING, undo::NONE].contains(&wizard.get_note().as_str()),
+        "{}",
+        wizard.get_note()
+    );
     wizard.invoke_export_profile();
     assert_eq!(wizard.get_note(), "Llega en una versión posterior.");
 }

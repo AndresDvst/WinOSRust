@@ -105,7 +105,7 @@ pub(crate) fn timed_out(result: CmdResult, limit: Duration) -> Outcome {
     }
 }
 
-fn text_path(path: &Path) -> io::Result<String> {
+pub(crate) fn text_path(path: &Path) -> io::Result<String> {
     path.to_str().map(str::to_owned).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -114,7 +114,7 @@ fn text_path(path: &Path) -> io::Result<String> {
     })
 }
 
-fn place(dir: &Path, files: &[(&str, &str)]) -> io::Result<()> {
+pub(crate) fn place(dir: &Path, files: &[(&str, &str)]) -> io::Result<()> {
     ensure_dir(dir)?;
     for (name, text) in files {
         write_atomic(&dir.join(name), text.as_bytes())?;
@@ -167,7 +167,7 @@ fn keep_for_undo(undo_dir: &Path, winutil: &str, parts: [(Pass, &Value); 2]) -> 
     write_atomic(&file, &serde_json::to_vec_pretty(&used).map_err(bad)?)
 }
 
-fn read_result(path: &Path, ids: &[String]) -> io::Result<(Vec<String>, Vec<String>)> {
+pub(crate) fn read_result(path: &Path, ids: &[String]) -> io::Result<(Vec<String>, Vec<String>)> {
     let bytes = read_optional(path, RESULT_CAP)?.unwrap_or_default();
     let mut started = Vec::new();
     let mut ok = Vec::new();

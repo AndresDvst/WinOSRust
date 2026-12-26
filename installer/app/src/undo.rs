@@ -1,0 +1,98 @@
+use std::thread;
+
+use winosrust_core::catalog::Hive;
+use winosrust_core::state::UndoEntry;
+use winosrust_core::undo::{UndoPlan, UndoResult, why};
+use winosrust_worker::undo::{planned, undo_user, worker_results};
+
+use crate::live::{Host, Launched, machine_root};
+
+pub const NONE: &str = "No hay un registro de deshacer de confianza en este equipo.";
+pub const NOTHING: &str = "No queda nada que deshacer.";
+pub const DENIED: &str =
+    "Sin permiso de administrador no se deshace lo del equipo; lo de tu cuenta ya se deshizo.";
+pub const NO_RESULT: &str =
+    "El proceso de administrador no dejó el resultado de Deshacer. Revisa el registro.";
+
+pub fn preview(host: &dyn Host) -> Result<UndoPlan, String> {
+    let machine = machine_root(host).ok_or(NONE)?;
+    planned(&machine).map_err(|err| err.to_string())
+}
+
+pub fn describe(entry: &UndoEntry) -> String {
+    match entry {
+        UndoEntry::Tweaks { ids, .. } => format!("Ajustes de WinUtil: {}", ids.join(", ")),
+        UndoEntry::Winrust { component, .. } => format!("Pieza de WinRust: {}", component.id()),
+        UndoEntry::Registry {
+            hive, key, name, ..
+        } => {
+            let hive = match hive {
+                Hive::Hklm => "HKLM",
+                Hive::Hkcu => "HKCU",
+            };
+            format!("Registro: {hive}\\{key}\\{name}")
+        }
+        UndoEntry::File { path, .. } => format!("Archivo: {path}"),
+        UndoEntry::Assoc { .. } => "Las asociaciones de archivos de antes".to_owned(),
+        UndoEntry::Appx { names, .. } => {
+            format!("Apps preinstaladas quitadas: {}", names.join(", "))
+        }
+    }
+}
+
+pub fn cannot(entry: &UndoEntry) -> String {
+    format!("{}. {}", describe(entry), why(entry))
+}
+
+fn report(results: &[UndoResult], lines: &mut Vec<String>) {
+    for result in results.iter().filter(|r| !r.ok) {
+        lines.push(format!(
+            "No se pudo deshacer «{}»: {}",
+            describe(&result.entry.entry),
+            result.tail.join(" ")
+        ));
+    }
+}
+
+pub fn run(host: &dyn Host) -> Vec<String> {
+    let plan = match preview(host) {
+        Ok(plan) => plan,
+        Err(text) => return vec![text],
+    };
+    if plan.steps.is_empty() {
+        return vec![NOTHING.to_owned()];
+    }
+    let machine = host.machine();
+    let mut lines = Vec::new();
+    let mut results = match undo_user(&machine, &host.user_root(), &mut *host.undoer()) {
+        Ok(results) => results,
+        Err(err) => {
+            lines.push(err.to_string());
+            Vec::new()
+        }
+    };
+    let before = worker_results(&machine).ok().flatten();
+    match host.launch_undo() {
+        Launched::Running(alive) => {
+            while alive() {
+                thread::sleep(host.poll());
+            }
+            match worker_results(&machine) {
+                Ok(Some(worker)) if Some(&worker) != before.as_ref() => results.extend(worker),
+                Ok(_) => lines.push(NO_RESULT.to_owned()),
+                Err(err) => lines.push(format!("{NO_RESULT} ({err})")),
+            }
+        }
+        Launched::Denied => lines.push(DENIED.to_owned()),
+        Launched::Failed(text) => lines.push(format!(
+            "No se pudo abrir el proceso de administrador: {text}"
+        )),
+    }
+    report(&results, &mut lines);
+    let ok = results.iter().filter(|r| r.ok).count();
+    lines.push(format!(
+        "Deshacer terminó: {ok} de {} cambios vuelven a como estaban.",
+        plan.steps.len()
+    ));
+    lines
+}

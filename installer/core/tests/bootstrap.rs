@@ -415,13 +415,14 @@ fn the_readme_promises_only_what_is_built_and_names_the_release_gate() {
     );
     assert!(README.matches("powershell -File run.ps1 -From").count() >= 2);
     assert!(!README.contains("solo con `-File`") && !README.contains("only with `-File`"));
+    for gone in ["llega en M8", "coming in M8", "código 2", "code 2"] {
+        assert!(!README.contains(gone), "README still says {gone:?}");
+    }
     for promise in [
         "llega en M5",
-        "llega en M8",
         "coming in M5",
-        "coming in M8",
-        "código 2",
-        "code 2",
+        "no toca nada hasta que confirmas",
+        "changes nothing until you confirm",
         "versiones inmutables",
         "immutable releases",
     ] {
