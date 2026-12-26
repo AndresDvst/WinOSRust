@@ -53,7 +53,7 @@ export struct Section {
     radio: bool,
     columns: int,
     tiles: bool,
-    tab: int,
+    heading: string,
     fallback: string,
     cards: [Card],
 }
@@ -73,12 +73,6 @@ export struct PromptTheme {
     name: string,
     colors: [color],
     inks: [color],
-}
-
-export struct TabInfo {
-    key: string,
-    title: string,
-    picked: int,
 }
 
 export struct Question {
@@ -176,8 +170,6 @@ export global Wizard {
     in-out property <int> starship-theme;
     in-out property <int> fastfetch-theme;
 
-    in property <[TabInfo]> tabs;
-    in-out property <int> tab;
     in property <[Section]> optional;
     in-out property <string> query;
     in property <int> matches;

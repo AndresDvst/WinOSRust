@@ -382,6 +382,17 @@ magnitude
   Copyright: Copyright 2026 Magnitude AI Inc.
   Changes:   converted to a PNG and scaled to fit 64 x 64 px.
 
+mailcraft
+  File:      installer/app/assets/icons/mailcraft.png
+  Source:
+  https://github.com/UCSLabs/mailcraft/blob/05d717102745235c1d7973982a25bee9b6f57fa3/assets/app-icon/hicolor/scalable/apps/io.github.billsecond.mailcraft.svg
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 the MailCraft contributors (icon design: Martin
+  Ball)
+  Changes:   converted from SVG to a PNG and scaled to fit 64 x 64 px.
+  Notice:    MailCraft is a trademark of UCS Care Group Limited, trading as UCS
+  Labs.
+
 materialcraft
   File:      installer/app/assets/icons/materialcraft.png
   Source:    https://github.com/storytold/materialcraft (assets/app-icon/)

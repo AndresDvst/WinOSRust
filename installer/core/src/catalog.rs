@@ -11,7 +11,6 @@ pub use validate::CatalogError;
 #[derive(Debug, Clone, Serialize)]
 pub struct Catalog {
     pub roles: Vec<Role>,
-    pub tabs: Vec<Tab>,
     pub groups: Vec<Group>,
     pub apps: Vec<App>,
     pub winrust: WinRust,
@@ -60,18 +59,10 @@ pub struct Fallback {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Tab {
-    pub id: String,
-    pub screen: Screen,
-    pub title: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Group {
     pub id: String,
     pub screen: Screen,
-    pub tab: Option<String>,
+    pub section: Option<String>,
     pub title: String,
 }
 
@@ -408,7 +399,6 @@ struct RolesFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GroupsFile {
-    tab: Vec<Tab>,
     group: Vec<Group>,
 }
 
@@ -443,7 +433,6 @@ impl Catalog {
         }
         Ok(Catalog {
             roles: roles.role,
-            tabs: groups.tab,
             groups: groups.group,
             apps,
             winrust: parse("winrust.toml", src.winrust)?,

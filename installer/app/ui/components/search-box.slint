@@ -1,0 +1,69 @@
+import { Theme } from "../theme.slint";
+import { Wizard } from "../wizard.slint";
+import { Icon, Icons } from "icons.slint";
+
+export component SearchBox inherits Rectangle {
+    in property <string> placeholder;
+    in-out property <string> text <=> input.text;
+    callback edited(string);
+    forward-focus: input;
+    min-width: 200px;
+    preferred-width: 270px;
+    height: 32px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Theme.stroke2;
+    background: Theme.card;
+    accessible-role: none;
+
+    Rectangle {
+        x: 0;
+        y: parent.height - 2px;
+        height: 2px;
+        border-bottom-left-radius: 6px;
+        border-bottom-right-radius: 6px;
+        background: input.has-focus ? Theme.accent-strong : Theme.text2;
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                commands: Icons.search;
+                color: Theme.text2;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            if input.text == "": Text {
+                x: 0;
+                width: parent.width;
+                height: parent.height;
+                text: root.placeholder;
+                color: Theme.text2;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            input := TextInput {
+                x: 0;
+                width: parent.width;
+                height: parent.height;
+                color: Theme.text;
+                vertical-alignment: center;
+                single-line: true;
+                accessible-label: root.placeholder;
+                accessible-placeholder-text: root.placeholder;
+                changed has-focus => {
+                    if self.has-focus {
+                        Wizard.reveal(root.absolute-position.y, root.height);
+                    }
+                }
+                edited => {
+                    root.edited(self.text);
+                }
+            }
+        }
+    }
+}

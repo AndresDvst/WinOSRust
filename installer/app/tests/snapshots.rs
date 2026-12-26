@@ -4,7 +4,7 @@ use slint::language::ColorScheme;
 use slint::platform::Key;
 use slint::{ComponentHandle, Model, ModelRc};
 use winosrust_app::ui::{self, Options};
-use winosrust_app::{Card, CardState, Palette, Wizard};
+use winosrust_app::{Card, CardState, LogoKind, Palette, Wizard};
 
 use common::*;
 
@@ -550,7 +550,7 @@ fn no_card_has_more_chips_than_the_flow_shows() {
 }
 
 #[test]
-fn search_folds_accents_across_tabs() {
+fn search_folds_accents_across_the_list() {
     let h = harness();
     let app = h.open_past_splash(quiet());
     let wizard = app.global::<Wizard>();
@@ -566,8 +566,6 @@ fn search_folds_accents_across_tabs() {
     let all = shown().len();
     let (size, blank) = h.render();
     let placeholder = area(size, &blank, 700..960, 95..125);
-    let tabs: Vec<i32> = wizard.get_tabs().iter().map(|t| t.picked).collect();
-    assert_eq!(tabs, [2, 0, 2]);
     assert_eq!(wizard.get_optional_picked(), 4);
 
     h.click(830.0, 110.0);
@@ -584,7 +582,6 @@ fn search_folds_accents_across_tabs() {
     assert!(found.contains(&"photocraft".to_owned()));
     assert!(found.contains(&"craft-launcher".to_owned()));
     assert!(!found.contains(&"zed".to_owned()));
-    assert_eq!(wizard.get_tab(), 0);
     h.snapshot("s07-search");
 
     for _ in 0..5 {
@@ -606,14 +603,117 @@ fn search_folds_accents_across_tabs() {
 
     wizard.invoke_search("".into());
     assert_eq!(shown().len(), all);
+    assert_eq!(wizard.get_optional_picked(), 4);
+}
+
+#[test]
+fn optional_apps_are_one_list_with_section_headings() {
+    let h = harness();
+    let app = h.open_past_splash(quiet());
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_go_to(7);
+    h.render();
+    let sections: Vec<(String, String)> = wizard
+        .get_optional()
+        .iter()
+        .map(|s| (s.key.to_string(), s.heading.to_string()))
+        .collect();
+    let keys: Vec<&str> = sections.iter().map(|(k, _)| k.as_str()).collect();
     assert_eq!(
-        wizard
-            .get_tabs()
-            .iter()
-            .map(|t| t.picked)
-            .collect::<Vec<_>>(),
-        tabs
+        keys,
+        [
+            "editors",
+            "chat",
+            "git-gui",
+            "torrents",
+            "more",
+            "craft",
+            "craft-image",
+            "craft-video",
+            "craft-office",
+            "craft-other",
+            "agents-terminal",
+            "agents-desktop",
+            "agents-local",
+        ]
     );
+    let headings: Vec<(&str, &str)> = sections
+        .iter()
+        .filter(|(_, h)| !h.is_empty())
+        .map(|(k, h)| (k.as_str(), h.as_str()))
+        .collect();
+    assert_eq!(
+        headings,
+        [
+            ("craft", "Suite Craft"),
+            ("agents-terminal", "Agentes de IA")
+        ]
+    );
+    h.snapshot("s07-top");
+    let mut deepest = 0.0f32;
+    for _ in 0..80 {
+        h.key(Key::Tab);
+        let scroll = wizard.get_scroll();
+        if scroll < deepest {
+            deepest = scroll;
+            h.snapshot("s07-agents");
+        }
+    }
+    assert!(deepest < -1500.0, "{deepest}");
+}
+
+#[test]
+fn drivers_draw_monograms_for_the_vendor_brands() {
+    let h = harness();
+    let app = h.open_past_splash(quiet());
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_go_to(4);
+    h.render();
+    for (id, mono) in [
+        ("nvidia-app", "Nv"),
+        ("intel-dsa", "In"),
+        ("amd-software", "AM"),
+    ] {
+        let found = card(wizard.get_vendor_apps(), id);
+        assert_eq!(found.logo, LogoKind::Mono, "{id}");
+        assert_eq!(found.mono, mono, "{id}");
+    }
+    for found in wizard.get_updates().iter() {
+        assert_eq!(found.logo, LogoKind::Mono, "{}", found.id);
+        assert!(!found.mono.is_empty(), "{}", found.id);
+    }
+    assert!(wizard.get_hardware().iter().all(|hw| !hw.mono.is_empty()));
+}
+
+#[test]
+fn new_personal_apps_are_offered_with_their_logos() {
+    let h = harness();
+    let app = h.open_past_splash(quiet());
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_go_to(5);
+    h.render();
+    let cards: Vec<Card> = wizard
+        .get_personal()
+        .iter()
+        .flat_map(|s| s.cards.iter().collect::<Vec<_>>())
+        .collect();
+    let find = |id: &str| {
+        cards
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap_or_else(|| panic!("{id}"))
+            .clone()
+    };
+    for (id, logo) in [
+        ("rustyrar", LogoKind::Image),
+        ("mailcraft", LogoKind::Image),
+        ("notecraft", LogoKind::Mono),
+    ] {
+        let found = find(id);
+        assert_eq!(found.logo, logo, "{id}");
+        assert_ne!(found.state, CardState::Off, "{id}: {}", found.reason);
+        assert!(!found.chips.iter().any(|c| c.text == "@en-espera"), "{id}");
+    }
 }
 
 #[test]

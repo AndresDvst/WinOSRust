@@ -19,11 +19,6 @@ fallback = { name = "Windows Terminal" }
 "#;
 
 const GROUPS: &str = r#"
-[[tab]]
-id = "apps"
-screen = "opcionales"
-title = "Apps"
-
 [[group]]
 id = "winrust"
 screen = "personalizacion"
@@ -37,7 +32,6 @@ title = "Herramientas de consola"
 [[group]]
 id = "editors"
 screen = "opcionales"
-tab = "apps"
 title = "Editores"
 
 [[group]]
@@ -258,6 +252,7 @@ const ICON_FILES: &[&str] = &[
     "lightcraft.png",
     "loopcraft.png",
     "magnitude.png",
+    "mailcraft.png",
     "materialcraft.png",
     "miro.png",
     "norbanner.png",
@@ -391,24 +386,17 @@ fn duplicate_ids_are_reported() {
         id: id("interface"),
     }));
 
-    let groups = format!(
-        "{GROUPS}\n[[tab]]\nid = \"apps\"\nscreen = \"opcionales\"\ntitle = \"Otra\"\n\n[[group]]\nid = \"cli\"\nscreen = \"terminal\"\ntitle = \"Otra\"\n"
-    );
-    assert_eq!(
-        sorted(errors(&Sources {
+    let groups =
+        format!("{GROUPS}\n[[group]]\nid = \"cli\"\nscreen = \"terminal\"\ntitle = \"Otra\"\n");
+    assert_only(
+        errors(&Sources {
             groups: &groups,
             ..OK
-        })),
-        sorted(vec![
-            CatalogError::DuplicateId {
-                kind: "tab",
-                id: id("apps"),
-            },
-            CatalogError::DuplicateId {
-                kind: "group",
-                id: id("cli"),
-            },
-        ])
+        }),
+        CatalogError::DuplicateId {
+            kind: "group",
+            id: id("cli"),
+        },
     );
 
     let themes = format!("{THEMES}\n[[omp]]\nid = \"pure\"\npreview = [\"#bf616a\"]\n");
@@ -441,15 +429,6 @@ fn ids_are_slugs() {
     assert!(found.contains(&CatalogError::BadId {
         kind: "role",
         id: id("inter/face"),
-    }));
-    let groups = swap(GROUPS, r#"id = "apps""#, r#"id = "../apps""#);
-    let found = errors(&Sources {
-        groups: &groups,
-        ..OK
-    });
-    assert!(found.contains(&CatalogError::BadId {
-        kind: "tab",
-        id: id("../apps"),
     }));
     let groups = swap(GROUPS, r#"id = "vendor""#, r#"id = "Vendor""#);
     let found = errors(&Sources {
@@ -533,19 +512,10 @@ fn references_must_exist() {
         }),
         unknown("interface", "builtin", "nope"),
     );
-
-    let groups = swap(GROUPS, r#"tab = "apps""#, r#"tab = "nope""#);
-    assert_only(
-        errors(&Sources {
-            groups: &groups,
-            ..OK
-        }),
-        unknown("editors", "tab", "nope"),
-    );
 }
 
 #[test]
-fn groups_and_tabs_match_their_screen() {
+fn groups_match_their_screen() {
     assert_only(
         apps_errors(
             "screen = \"terminal\"\ngroup = \"cli\"",
@@ -556,19 +526,151 @@ fn groups_and_tabs_match_their_screen() {
             target: id("cli"),
         },
     );
-    let groups = swap(
-        GROUPS,
-        "screen = \"opcionales\"\ntab = \"apps\"",
-        "screen = \"terminal\"\ntab = \"apps\"",
+}
+
+fn opcionales_group(id: &str, section: Option<&str>) -> String {
+    let section = section.map_or(String::new(), |s| format!("section = {s:?}\n"));
+    format!("\n[[group]]\nid = {id:?}\nscreen = \"opcionales\"\n{section}title = \"T\"\n")
+}
+
+#[test]
+fn a_section_is_one_run_of_groups() {
+    let run = format!(
+        "{GROUPS}{}{}",
+        opcionales_group("craft-a", Some("Suite Craft")),
+        opcionales_group("craft-b", Some("Suite Craft")),
     );
-    let found = errors(&Sources {
-        groups: &groups,
-        ..OK
-    });
-    assert!(found.contains(&CatalogError::WrongScreen {
-        from: id("editors"),
-        target: id("apps"),
-    }));
+    assert_eq!(errors(&Sources { groups: &run, ..OK }), vec![]);
+    let split = format!(
+        "{GROUPS}{}{}{}",
+        opcionales_group("craft-a", Some("Suite Craft")),
+        opcionales_group("chat", None),
+        opcionales_group("craft-b", Some("Suite Craft")),
+    );
+    assert_only(
+        errors(&Sources {
+            groups: &split,
+            ..OK
+        }),
+        CatalogError::SplitSection {
+            section: "Suite Craft".to_owned(),
+        },
+    );
+    let empty = format!("{GROUPS}{}", opcionales_group("craft-a", Some(" ")));
+    assert_only(
+        errors(&Sources {
+            groups: &empty,
+            ..OK
+        }),
+        CatalogError::EmptySection {
+            group: id("craft-a"),
+        },
+    );
+}
+
+#[test]
+fn tabs_are_gone_from_the_catalogue() {
+    for groups in [
+        format!("[[tab]]\nid = \"apps\"\nscreen = \"opcionales\"\ntitle = \"Apps\"\n{GROUPS}"),
+        swap(
+            GROUPS,
+            "screen = \"opcionales\"\n",
+            "screen = \"opcionales\"\ntab = \"apps\"\n",
+        ),
+    ] {
+        assert!(
+            Catalog::load_from_strs(&Sources {
+                groups: &groups,
+                ..OK
+            })
+            .is_err(),
+            "{groups}"
+        );
+    }
+}
+
+#[test]
+fn the_optional_screen_is_one_list_with_two_sections() {
+    let catalog = Catalog::embedded();
+    let groups: Vec<(&str, Option<&str>)> = catalog
+        .groups
+        .iter()
+        .filter(|g| g.screen == winosrust_core::catalog::Screen::Opcionales)
+        .map(|g| (g.id.as_str(), g.section.as_deref()))
+        .collect();
+    let craft = Some("Suite Craft");
+    let agents = Some("Agentes de IA");
+    assert_eq!(
+        groups,
+        [
+            ("editors", None),
+            ("chat", None),
+            ("git-gui", None),
+            ("torrents", None),
+            ("more", None),
+            ("craft", craft),
+            ("craft-image", craft),
+            ("craft-video", craft),
+            ("craft-office", craft),
+            ("craft-other", craft),
+            ("agents-terminal", agents),
+            ("agents-desktop", agents),
+            ("agents-local", agents),
+        ]
+    );
+}
+
+#[test]
+fn activated_apps_have_their_pinned_sources() {
+    use winosrust_core::catalog::{Format, Source, Status};
+    let catalog = Catalog::embedded();
+    let app = |id: &str| {
+        catalog
+            .apps
+            .iter()
+            .find(|a| a.id == id)
+            .unwrap_or_else(|| panic!("{id}"))
+    };
+    for (id, url, sha, format, args) in [
+        (
+            "rustyrar",
+            "https://github.com/Sujalx77/Rustyrar/releases/download/v0.3.13/RustyRAR-v0.3.13-windows-x64-setup.exe",
+            "b500fa8e9e88d86c724a5a617f95bced307a7cc2bc2bca522223e529c6b98408",
+            Format::Exe,
+            vec!["/S".to_owned()],
+        ),
+        (
+            "mailcraft",
+            "https://github.com/UCSLabs/mailcraft/releases/download/v0.19.0/mailcraft-0.19.0-windows-x64.msi",
+            "b5ab2464c50dd017a749a3b4fc7a379d6d87c54adf6e558c68b61a3fd76a2af7",
+            Format::Msi,
+            vec![],
+        ),
+        (
+            "notecraft",
+            "https://github.com/AlienTechSoftware/notecraft/releases/download/v0.0.43/notecraft-0.0.43-windows-x64.msi",
+            "2ae7e612c0f0f3b4c226ef21579af00ff1e07b4dcdf43aee86810a47ac174bcf",
+            Format::Msi,
+            vec![],
+        ),
+    ] {
+        let found = app(id);
+        assert_ne!(found.status, Status::EnEspera, "{id}");
+        assert_eq!(found.why_off, None, "{id}");
+        assert_eq!(
+            found.source,
+            Some(Source::Github {
+                url: url.to_owned(),
+                sha256: sha.to_owned(),
+                format,
+                exe: None,
+                args,
+            }),
+            "{id}"
+        );
+    }
+    assert_eq!(app("dorion").risk, None);
+    assert!(app("rusty-teams").risk.is_some());
 }
 
 #[test]
@@ -1334,7 +1436,7 @@ fn embedded_files_are_all_loaded() {
     assert!(catalog.apps.iter().any(|app| app.id == "git"));
     assert!(catalog.apps.iter().any(|app| app.id == "zed"));
     assert!(catalog.roles.iter().any(|role| role.id == "terminal"));
-    assert!(!catalog.groups.is_empty() && !catalog.tabs.is_empty());
+    assert!(!catalog.groups.is_empty());
 }
 
 #[test]

@@ -444,8 +444,8 @@ mono = "RR"
 screen = "personalizacion"
 roles = ["archive"]
 rust = true
-status = "en-espera"
-why_off = "En espera: 5 días y 13 versiones."
+flags = ["sin-firmar", "joven"]
+source = { kind = "github", url = "https://github.com/Sujalx77/Rustyrar/releases/download/v0.3.13/RustyRAR-v0.3.13-windows-x64-setup.exe", sha256 = "b500fa8e9e88d86c724a5a617f95bced307a7cc2bc2bca522223e529c6b98408", format = "exe", args = ["/S"] }
 
 [[app]]
 id = "paperbat"
@@ -499,13 +499,14 @@ post = [{ kind = "env", name = "HYPERBOX_NO_ANALYTICS", value = "1" }, { kind = 
 [[app]]
 id = "mailcraft"
 name = "MailCraft"
-desc = "Correo de la comunidad Craft."
+desc = "Correo, calendario y contactos: Microsoft 365, Outlook e IMAP."
+icon = "mailcraft.png"
 mono = "MC"
 screen = "personalizacion"
 roles = ["mail"]
 rust = true
-status = "en-espera"
-why_off = "Aún no hemos encontrado su repositorio oficial."
+flags = ["joven"]
+source = { kind = "github", url = "https://github.com/UCSLabs/mailcraft/releases/download/v0.19.0/mailcraft-0.19.0-windows-x64.msi", sha256 = "b5ab2464c50dd017a749a3b4fc7a379d6d87c54adf6e558c68b61a3fd76a2af7", format = "msi" }
 
 [[app]]
 id = "rnote"
@@ -521,10 +522,10 @@ source = { kind = "winget", id = "flxzt.rnote" }
 [[app]]
 id = "notecraft"
 name = "NoteCraft"
-desc = "Notas de la comunidad Craft."
+desc = "Cuadernos al estilo OneNote, en Rust."
 mono = "NC"
 screen = "personalizacion"
 roles = ["notes"]
 rust = true
-status = "en-espera"
-why_off = "Aún no hemos encontrado su repositorio oficial."
+flags = ["joven"]
+source = { kind = "github", url = "https://github.com/AlienTechSoftware/notecraft/releases/download/v0.0.43/notecraft-0.0.43-windows-x64.msi", sha256 = "2ae7e612c0f0f3b4c226ef21579af00ff1e07b4dcdf43aee86810a47ac174bcf", format = "msi" }

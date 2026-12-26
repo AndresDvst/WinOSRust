@@ -35,7 +35,7 @@ source = { kind = "winget", id = "Lapce.Lapce" }
 [[app]]
 id = "dorion"
 name = "Dorion"
-desc = "Discord sin Electron. Los clientes no oficiales van contra los términos de Discord."
+desc = "Discord sin Electron."
 icon = "dorion.png"
 mono = "Do"
 screen = "opcionales"
@@ -43,7 +43,6 @@ group = "chat"
 rust = true
 savings = "ahorra"
 flags = ["privacidad"]
-risk = "Dorion es un cliente no oficial de Discord."
 source = { kind = "winget", id = "SpikeHD.Dorion" }
 
 [[app]]

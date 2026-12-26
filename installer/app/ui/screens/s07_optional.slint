@@ -5,7 +5,7 @@ import { Button, ButtonKind, ButtonSize } from "../components/button.slint";
 import { Foot } from "../components/foot.slint";
 import { InfoBar } from "../components/infobar.slint";
 import { SectionView } from "../components/section.slint";
-import { Tabs, SearchBox } from "../components/tabs.slint";
+import { SearchBox } from "../components/search-box.slint";
 import { Page, Content } from "../components/page.slint";
 
 export component Optional inherits Rectangle {
@@ -33,16 +33,12 @@ export component Optional inherits Rectangle {
                 alignment: start;
                 HorizontalLayout {
                     spacing: 12px;
-                    Tabs {
-                        horizontal-stretch: 1;
-                        tabs: Wizard.tabs;
-                        current <=> Wizard.tab;
-                        opacity: root.searching ? 0.6 : 1;
-                    }
+                    padding-bottom: 6px;
+                    alignment: end;
                     VerticalLayout {
                         alignment: center;
                         SearchBox {
-                            placeholder: @tr("Buscar en todas");
+                            placeholder: @tr("Buscar apps");
                             text <=> Wizard.query;
                             edited(text) => {
                                 Wizard.search(text);
@@ -55,7 +51,7 @@ export component Optional inherits Rectangle {
                     background: Theme.stroke;
                 }
                 Rectangle { height: 14px; }
-                if !root.searching && Wizard.tab == 0: InfoBar {
+                if !root.searching: InfoBar {
                     icon: Icons.palette;
                     text: @tr("Elegido en Personalización: {}", Wizard.personal-summary);
                     VerticalLayout {
@@ -77,12 +73,29 @@ export component Optional inherits Rectangle {
                     wrap: word-wrap;
                 }
                 if root.searching && Wizard.matches > 0: Text {
-                    text: @tr("{n} resultado en todas las pestañas" | "{n} resultados en todas las pestañas" % Wizard.matches);
+                    text: @tr("{n} resultado" | "{n} resultados" % Wizard.matches);
                     font-size: 12px;
                     color: Theme.text2;
                 }
                 for section[i] in Wizard.optional: VerticalLayout {
-                    if (root.searching ? section.cards.length > 0 : section.tab == Wizard.tab): SectionView {
+                    if !root.searching && section.heading != "": VerticalLayout {
+                        padding-top: 18px;
+                        padding-bottom: 8px;
+                        Text {
+                            text: section.heading;
+                            font-family: Theme.display;
+                            font-size: 19px;
+                            font-weight: 600;
+                            color: Theme.text;
+                            accessible-role: AccessibleRole.text;
+                            accessible-label: section.heading;
+                        }
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.stroke;
+                        }
+                    }
+                    if !root.searching || section.cards.length > 0: SectionView {
                         section: section;
                         small-header: true;
                     }

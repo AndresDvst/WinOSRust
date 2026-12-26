@@ -108,12 +108,22 @@ pub enum CatalogError {
     BadOwnsWhenRequired {
         id: String,
     },
+    SplitSection {
+        section: String,
+    },
+    EmptySection {
+        group: String,
+    },
 }
 
 impl fmt::Display for CatalogError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             CatalogError::DuplicateId { kind, id } => write!(f, "duplicate {kind} id {id:?}"),
+            CatalogError::SplitSection { section } => {
+                write!(f, "section {section:?} is split by another group")
+            }
+            CatalogError::EmptySection { group } => write!(f, "{group}: empty section"),
             CatalogError::UnknownRef {
                 from,
                 field,
@@ -176,10 +186,38 @@ struct Index<'a> {
     roles: BTreeMap<&'a str, Screen>,
     apps: BTreeMap<&'a str, Screen>,
     groups: BTreeMap<&'a str, Screen>,
-    tabs: BTreeMap<&'a str, Screen>,
     waiting: BTreeSet<&'a str>,
     owning: BTreeSet<&'a str>,
     required: BTreeSet<&'a str>,
+}
+
+fn sections(cat: &Catalog, errs: &mut Vec<CatalogError>) {
+    let mut closed = BTreeSet::new();
+    let mut open: Option<(Screen, &str)> = None;
+    for group in &cat.groups {
+        let here = group.section.as_deref().map(|s| (group.screen, s));
+        if let Some((_, s)) = here
+            && s.trim().is_empty()
+        {
+            errs.push(CatalogError::EmptySection {
+                group: group.id.clone(),
+            });
+            continue;
+        }
+        if here != open {
+            if let Some(done) = open {
+                closed.insert(done);
+            }
+            if let Some(next) = here
+                && closed.contains(&next)
+            {
+                errs.push(CatalogError::SplitSection {
+                    section: next.1.to_owned(),
+                });
+            }
+            open = here;
+        }
+    }
 }
 
 pub(super) fn validate(cat: &Catalog) -> Vec<CatalogError> {
@@ -187,12 +225,6 @@ pub(super) fn validate(cat: &Catalog) -> Vec<CatalogError> {
     ids(
         "role",
         cat.roles.iter().map(|r| r.id.as_str()),
-        is_id,
-        &mut errs,
-    );
-    ids(
-        "tab",
-        cat.tabs.iter().map(|t| t.id.as_str()),
         is_id,
         &mut errs,
     );
@@ -221,7 +253,6 @@ pub(super) fn validate(cat: &Catalog) -> Vec<CatalogError> {
             .iter()
             .map(|g| (g.id.as_str(), g.screen))
             .collect(),
-        tabs: cat.tabs.iter().map(|t| (t.id.as_str(), t.screen)).collect(),
         waiting: cat
             .apps
             .iter()
@@ -273,11 +304,7 @@ pub(super) fn validate(cat: &Catalog) -> Vec<CatalogError> {
         }
     }
 
-    for group in &cat.groups {
-        if let Some(tab) = &group.tab {
-            placed(&group.id, "tab", tab, group.screen, &index.tabs, &mut errs);
-        }
-    }
+    sections(cat, &mut errs);
 
     for app in &cat.apps {
         check_app(app, &index, &mut errs);

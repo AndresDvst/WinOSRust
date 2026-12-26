@@ -1,18 +1,3 @@
-[[tab]]
-id = "apps"
-screen = "opcionales"
-title = "Apps"
-
-[[tab]]
-id = "craft"
-screen = "opcionales"
-title = "Suite Craft"
-
-[[tab]]
-id = "agents"
-screen = "opcionales"
-title = "Agentes de IA"
-
 [[group]]
 id = "vendor"
 screen = "drivers"
@@ -46,77 +31,72 @@ title = "Fuentes"
 [[group]]
 id = "editors"
 screen = "opcionales"
-tab = "apps"
 title = "Editores"
 
 [[group]]
 id = "chat"
 screen = "opcionales"
-tab = "apps"
 title = "Chat"
 
 [[group]]
 id = "git-gui"
 screen = "opcionales"
-tab = "apps"
 title = "Git gráfico"
 
 [[group]]
 id = "torrents"
 screen = "opcionales"
-tab = "apps"
 title = "Torrents"
 
 [[group]]
 id = "more"
 screen = "opcionales"
-tab = "apps"
 title = "Más apps"
 
 [[group]]
 id = "craft"
 screen = "opcionales"
-tab = "craft"
+section = "Suite Craft"
 title = "Suite Craft"
 
 [[group]]
 id = "craft-image"
 screen = "opcionales"
-tab = "craft"
+section = "Suite Craft"
 title = "Imagen y diseño"
 
 [[group]]
 id = "craft-video"
 screen = "opcionales"
-tab = "craft"
+section = "Suite Craft"
 title = "Video y animación"
 
 [[group]]
 id = "craft-office"
 screen = "opcionales"
-tab = "craft"
+section = "Suite Craft"
 title = "Oficina"
 
 [[group]]
 id = "craft-other"
 screen = "opcionales"
-tab = "craft"
+section = "Suite Craft"
 title = "Técnico, sonido y otros"
 
 [[group]]
 id = "agents-terminal"
 screen = "opcionales"
-tab = "agents"
+section = "Agentes de IA"
 title = "En la terminal"
 
 [[group]]
 id = "agents-desktop"
 screen = "opcionales"
-tab = "agents"
+section = "Agentes de IA"
 title = "De escritorio"
 
 [[group]]
 id = "agents-local"
 screen = "opcionales"
-tab = "agents"
+section = "Agentes de IA"
 title = "IA local"

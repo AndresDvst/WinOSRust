@@ -350,7 +350,6 @@ fn waiting_items_are_off_with_their_reason() {
     let cat = Catalog::embedded();
     let s = sel(&[]);
     for (id, text) in [
-        ("rustyrar", "En espera: 5 días y 13 versiones."),
         ("bolttorrent", "En espera: 9 días y sin firmar."),
         ("rowel", "En espera: contraseñas sin auditar."),
     ] {
@@ -360,14 +359,17 @@ fn waiting_items_are_off_with_their_reason() {
             assert_eq!(reason.text(&cat), text);
         }
     }
-    let errs = errors(&cat, &sel(&["rustyrar"]));
+    let errs = errors(&cat, &sel(&["rowel"]));
     assert_eq!(
         errs,
         vec![RuleError::Unavailable {
-            item: "rustyrar".into(),
-            reason: Reason::Waiting("rustyrar".into())
+            item: "rowel".into(),
+            reason: Reason::Waiting("rowel".into())
         }]
     );
+    for id in ["rustyrar", "mailcraft", "notecraft"] {
+        assert_eq!(avail(&cat, &s, &Env::default(), id), Avail::On, "{id}");
+    }
 }
 
 #[test]

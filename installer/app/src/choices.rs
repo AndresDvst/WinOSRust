@@ -13,7 +13,7 @@ mod preview;
 use crate::sys::fake;
 use crate::{
     AppWindow, Card, CardState, ChipData, ChipKind, LogoKind, Logos, PromptTheme, Question,
-    Section, SectionLive, TabInfo, Wizard,
+    Section, SectionLive, Wizard,
 };
 
 const INK: [&str; 1] = ["norbanner.png"];
@@ -48,8 +48,7 @@ pub struct Choices {
     slots: Vec<Slot>,
     personal: Vec<usize>,
     personal_live: Rc<VecModel<SectionLive>>,
-    optional: Vec<(usize, usize)>,
-    tabs: Rc<VecModel<TabInfo>>,
+    optional: Vec<usize>,
     updates: Rc<VecModel<Card>>,
     asked: Vec<rules::Question>,
     questions: Rc<VecModel<Question>>,
@@ -169,7 +168,6 @@ impl Choices {
             personal: Vec::new(),
             personal_live: Rc::new(VecModel::default()),
             optional: Vec::new(),
-            tabs: Rc::new(VecModel::default()),
             updates: Rc::new(VecModel::default()),
             asked: Vec::new(),
             questions: Rc::new(VecModel::default()),
@@ -253,7 +251,7 @@ impl Choices {
                     radio: role.mode == RoleMode::Exclusive,
                     columns: if count.is_multiple_of(3) { 3 } else { 2 },
                     tiles: false,
-                    tab: -1,
+                    heading: SharedString::new(),
                     fallback: role
                         .fallback
                         .as_ref()
@@ -281,7 +279,7 @@ impl Choices {
                         key: "winrust".into(),
                         title: title.into(),
                         columns: 2,
-                        tab: -1,
+                        heading: SharedString::new(),
                         cards: self.model(slot),
                         ..Default::default()
                     },
@@ -331,23 +329,6 @@ impl Choices {
         wizard.set_fastfetch_themes(models);
         wizard.set_fastfetch_names(labels);
 
-        let tabs: Vec<_> = self
-            .cat
-            .tabs
-            .iter()
-            .filter(|t| t.screen == Screen::Opcionales)
-            .cloned()
-            .collect();
-        self.tabs.set_vec(
-            tabs.iter()
-                .map(|t| TabInfo {
-                    key: t.id.as_str().into(),
-                    title: t.title.as_str().into(),
-                    picked: 0,
-                })
-                .collect::<Vec<_>>(),
-        );
-        wizard.set_tabs(ModelRc::from(self.tabs.clone()));
         let groups: Vec<_> = self
             .cat
             .groups
@@ -356,17 +337,20 @@ impl Choices {
             .cloned()
             .collect();
         let mut optional = Vec::new();
+        let mut section: Option<String> = None;
         for group in groups {
             let ids = self
                 .ids(|a| a.screen == Screen::Opcionales && a.group.as_deref() == Some(&group.id));
             let count = ids.len();
-            let tab = tabs
-                .iter()
-                .position(|t| Some(&t.id) == group.tab.as_ref())
-                .unwrap_or(0);
+            let heading = if group.section != section {
+                section.clone_from(&group.section);
+                group.section.clone().unwrap_or_default()
+            } else {
+                String::new()
+            };
             let slot = self.slot(ids, None, Look::Plain);
             self.slots[slot].search = true;
-            self.optional.push((slot, tab));
+            self.optional.push(slot);
             let tiles = group.id.starts_with("craft-");
             let lone = group.id == "craft";
             optional.push(Section {
@@ -382,7 +366,7 @@ impl Choices {
                     3
                 },
                 tiles,
-                tab: tab as i32,
+                heading: heading.into(),
                 cards: self.model(slot),
                 ..Default::default()
             });
@@ -674,21 +658,12 @@ impl Choices {
             .collect();
         wizard.set_personal_summary(summary.join(" · ").into());
 
-        let mut total = 0;
-        for (i, mut tab) in self.tabs.iter().enumerate() {
-            let picked = self
-                .optional
-                .iter()
-                .filter(|(_, t)| *t == i)
-                .flat_map(|(slot, _)| &self.slots[*slot].ids)
-                .filter(|id| self.installs(id))
-                .count() as i32;
-            total += picked;
-            if tab.picked != picked {
-                tab.picked = picked;
-                self.tabs.set_row_data(i, tab);
-            }
-        }
+        let total = self
+            .optional
+            .iter()
+            .flat_map(|slot| &self.slots[*slot].ids)
+            .filter(|id| self.installs(id))
+            .count() as i32;
         wizard.set_optional_picked(total);
         if wizard.get_query() != self.query.as_str() {
             wizard.set_query(self.query.as_str().into());
@@ -696,7 +671,7 @@ impl Choices {
         wizard.set_matches(
             self.optional
                 .iter()
-                .map(|(slot, _)| self.slots[*slot].model.row_count() as i32)
+                .map(|slot| self.slots[*slot].model.row_count() as i32)
                 .sum(),
         );
 

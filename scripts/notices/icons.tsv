@@ -37,6 +37,7 @@ lapce	https://github.com/lapce/lapce (extra/images/logo.png)	Apache-2.0	not name
 lightcraft	https://github.com/storytold/lightcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the LightCraft contributors	lightcraft.txt
 loopcraft	https://github.com/storytold/loopcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the LoopCraft contributors	loopcraft.txt
 magnitude	https://github.com/magnitudedev/magnitude (assets/brand/)	Apache-2.0	Copyright 2026 Magnitude AI Inc.	magnitude.txt
+mailcraft	https://github.com/UCSLabs/mailcraft/blob/05d717102745235c1d7973982a25bee9b6f57fa3/assets/app-icon/hicolor/scalable/apps/io.github.billsecond.mailcraft.svg	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 the MailCraft contributors (icon design: Martin Ball)	mailcraft.txt	converted from SVG to a PNG and scaled to fit 64 x 64 px.	MailCraft is a trademark of UCS Care Group Limited, trading as UCS Labs.
 materialcraft	https://github.com/storytold/materialcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the MaterialCraft contributors	materialcraft.txt
 miro	https://github.com/vincent-uden/miro/blob/7d6ba45be186f8270b88be573418a089be4bdbc0/assets/logo.png	AGPL-3.0	The miro authors, github.com/vincent-uden	miro.txt	scaled to fit 64 x 64 px.	
 norbanner	https://github.com/NobodyNot543/Norbanner (assets/brand/)	MIT	Copyright (c) 2026 Norbanner contributors	norbanner.txt
