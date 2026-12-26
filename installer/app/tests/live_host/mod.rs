@@ -91,6 +91,8 @@ pub struct TestHost {
     pub gate: Option<Arc<Gate>>,
     pub error_line: Mutex<Option<String>>,
     pub launches: AtomicUsize,
+    pub decided: Mutex<usize>,
+    pub decision: Condvar,
     pub opened: Mutex<Vec<PathBuf>>,
     pub reboots: AtomicUsize,
 }
@@ -114,6 +116,8 @@ impl TestHost {
             gate: None,
             error_line: Mutex::new(None),
             launches: AtomicUsize::new(0),
+            decided: Mutex::new(0),
+            decision: Condvar::new(),
             opened: Mutex::new(Vec::new()),
             reboots: AtomicUsize::new(0),
         }
@@ -125,6 +129,20 @@ impl TestHost {
         };
         dir.map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
             .collect()
+    }
+
+    pub fn wait_decided(&self, launches: usize) {
+        let decided = self.decided.lock().expect("decided");
+        let (decided, timeout) = self
+            .decision
+            .wait_timeout_while(decided, Duration::from_secs(30), |n| *n < launches)
+            .expect("decided");
+        assert!(!timeout.timed_out(), "only {} launches decided", *decided);
+    }
+
+    fn decide(&self) {
+        *self.decided.lock().expect("decided") += 1;
+        self.decision.notify_all();
     }
 
     pub fn launched(&self) -> usize {
@@ -178,10 +196,15 @@ impl Host for TestHost {
     fn launch(&self, selection: &Path) -> Launched {
         self.launches.fetch_add(1, Ordering::SeqCst);
         self.note_error(selection);
-        if self.denied.load(Ordering::SeqCst) {
+        let (denied, hang) = (
+            self.denied.load(Ordering::SeqCst),
+            self.hang.load(Ordering::SeqCst),
+        );
+        self.decide();
+        if denied {
             return Launched::Denied;
         }
-        if self.hang.load(Ordering::SeqCst) {
+        if hang {
             return Launched::Running(Box::new(|| true));
         }
         let mut fake = self

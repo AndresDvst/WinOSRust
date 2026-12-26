@@ -563,6 +563,38 @@ fn retry_while_the_previous_worker_still_runs_writes_nothing() {
 }
 
 #[test]
+fn a_denied_retry_while_the_previous_worker_still_runs_writes_nothing() {
+    let h = harness();
+    let slow = Fake::new().slow("install:git", ms(4000));
+    let host = Arc::new(TestHost::new("retry-denied", vec![slow]));
+    let app = install(&h, &host);
+    let wizard = app.global::<Wizard>();
+    let run = host.runs()[0].clone();
+    let machine = machine_run(&host.machine(), &run);
+    wait_for("git never started", || {
+        fs::read_to_string(machine.join(WORKER_EVENTS))
+            .is_ok_and(|t| t.contains("\"step\":\"install:git\""))
+    });
+    wizard.invoke_cancel_wait();
+    let before = user_events(&host, &run);
+    host.denied.store(true, Ordering::SeqCst);
+    wait_for("retry was never accepted", || {
+        wizard.invoke_retry("git".into());
+        wizard.get_screen() == ui::PROGRESS
+    });
+    finish(&h, &wizard);
+    assert_eq!(host.launched(), 2);
+    assert_eq!(user_events(&host, &run), before);
+    assert!(
+        notes(&wizard)
+            .iter()
+            .any(|n| n.contains("Sin permiso de administrador")),
+        "{:?}",
+        notes(&wizard)
+    );
+}
+
+#[test]
 fn a_retry_clears_the_detached_marker_before_it_launches() {
     let h = harness();
     let host = Arc::new(TestHost {
@@ -571,6 +603,7 @@ fn a_retry_clears_the_detached_marker_before_it_launches() {
     });
     let app = install(&h, &host);
     let wizard = app.global::<Wizard>();
+    host.wait_decided(1);
     wizard.invoke_cancel_wait();
     assert_eq!(wizard.get_screen(), ui::SUMMARY);
     let run = host.runs()[0].clone();

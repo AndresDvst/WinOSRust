@@ -169,6 +169,12 @@ fn session(job: &Job, tx: &Sender<Msg>, wake: &dyn Fn()) -> Result<UserExit, Str
     };
     let launched: Box<dyn Fn() -> bool + Send> = match host.launch(&user.join(SELECTION)) {
         Launched::Running(alive) => alive,
+        Launched::Denied if job.ready.is_some() => {
+            return Err(format!(
+                "{}, así que esta ventana no ejecuta ningún paso.",
+                gui::DENIED
+            ));
+        }
         Launched::Denied => {
             let stop = || job.cancel.load(Ordering::SeqCst);
             return run_user(job, &job.expected, Peer::Denied, &stop, tx, wake);
@@ -389,7 +395,7 @@ pub fn export(host: &dyn Host, run: &str) -> Result<PathBuf, String> {
 }
 
 pub fn detach(host: &dyn Host, run: &str) -> Result<(), String> {
-    write_atomic(&user_run(&host.user_root(), run).join(DETACHED), b"1")
+    fs::write(user_run(&host.user_root(), run).join(DETACHED), b"1")
         .map_err(|err| format!("No se pudo avisar al proceso de administrador: {err}"))
 }
 

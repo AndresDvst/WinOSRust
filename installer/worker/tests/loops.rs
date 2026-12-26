@@ -473,6 +473,17 @@ fn a_detached_gui_lets_the_worker_finish_its_steps_and_exit() {
 }
 
 #[test]
+fn an_odd_detached_marker_still_lets_the_worker_finish() {
+    let d = dirs("detached-odd");
+    let s = selection(&APPS);
+    let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
+    fs::create_dir(user_run(&d.user, "r1").join(DETACHED)).expect("a folder as marker");
+    let (report, worker) = worker_side(&d, &path, "b1", Fake::new());
+    assert_eq!(report.expect("worker").exit, Exit::UserGone);
+    assert!(worker.calls().contains(&"install:argus".to_string()));
+}
+
+#[test]
 fn a_busy_lock_is_reported_in_spanish() {
     assert_eq!(WorkerError::Locked.to_string(), winosrust_worker::LOCKED);
     assert!(winosrust_worker::LOCKED.contains("segundo plano"));

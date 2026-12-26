@@ -412,7 +412,7 @@ fn execute(cfg: &Config, exec: &mut dyn Executor) -> Result<Report, WorkerError>
             rejected += run.persist(&user, &worker)?;
         }
         let log = Log::from_files(&run.plan, &user, &worker);
-        let idle = quiet.elapsed() >= cfg.idle || read_optional(&run.detached, 64)?.is_some();
+        let idle = quiet.elapsed() >= cfg.idle || run.detached.exists();
         let exit = match next_action(&run.plan, &log, Process::Worker, cfg.boot) {
             Next::Run(step_id) => {
                 let Some(step) = run.plan.steps.iter().find(|s| s.id == step_id).cloned() else {
