@@ -63,7 +63,9 @@ fn value_ok(value_type: RegType, value: Option<&str>) -> bool {
 pub fn valid(from: Process, entry: &UndoEntry) -> bool {
     match entry {
         UndoEntry::Tweaks { ids, .. } => !ids.is_empty() && ids.iter().all(|id| clean_part(id)),
-        UndoEntry::Winrust { .. } | UndoEntry::Appx { .. } => from == Process::Worker,
+        UndoEntry::Winrust { .. } | UndoEntry::Appx { .. } | UndoEntry::SelfInstall { .. } => {
+            from == Process::Worker
+        }
         UndoEntry::Assoc { before, .. } => from == Process::Worker && assoc_file(before),
         UndoEntry::File { path, .. } => from == Process::User && user_file(path).is_some(),
         UndoEntry::Registry {
@@ -122,6 +124,7 @@ fn ours(pieces: &BTreeSet<String>, entry: &UndoEntry) -> bool {
         | UndoEntry::Winrust { .. }
         | UndoEntry::Assoc { .. }
         | UndoEntry::Appx { .. } => true,
+        UndoEntry::SelfInstall { .. } => false,
     }
 }
 
@@ -178,7 +181,10 @@ pub fn forget(state: &mut State, record: &mut UndoRecord, done: &[Recorded]) -> 
                 }
             }
             UndoEntry::Assoc { .. } => state.assoc.clear(),
-            UndoEntry::Registry { .. } | UndoEntry::File { .. } | UndoEntry::Appx { .. } => {}
+            UndoEntry::Registry { .. }
+            | UndoEntry::File { .. }
+            | UndoEntry::Appx { .. }
+            | UndoEntry::SelfInstall { .. } => {}
         }
     }
     record.retain(|r| !done.contains(r));

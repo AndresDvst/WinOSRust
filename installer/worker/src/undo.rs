@@ -288,7 +288,9 @@ impl<R: Runner, V: Values> Revert for Undoer<R, V> {
                         UndoEntry::Registry { .. } => self.registry(entry),
                         UndoEntry::File { path, before, .. } => self.file(path, before.as_deref()),
                         UndoEntry::Assoc { before, .. } => self.assoc(before),
-                        UndoEntry::Appx { .. } => Err(why(entry).to_owned()),
+                        UndoEntry::Appx { .. } | UndoEntry::SelfInstall { .. } => {
+                            Err(why(entry).to_owned())
+                        }
                     }
                 };
                 let (ok, tail) = match done {

@@ -1,9 +1,12 @@
+use std::fs;
+use std::path::Path;
 use std::thread;
+use std::time::SystemTime;
 
 use winosrust_core::catalog::Hive;
 use winosrust_core::state::UndoEntry;
 use winosrust_core::undo::{UndoPlan, UndoResult, why};
-use winosrust_worker::undo::{planned, undo_user, worker_results};
+use winosrust_worker::undo::{UNDO_RESULT, planned, undo_user, worker_results};
 
 use crate::live::{Host, Launched, machine_root};
 
@@ -34,6 +37,7 @@ pub fn describe(entry: &UndoEntry) -> String {
         }
         UndoEntry::File { path, .. } => format!("Archivo: {path}"),
         UndoEntry::Assoc { .. } => "Las asociaciones de archivos de antes".to_owned(),
+        UndoEntry::SelfInstall { exe, .. } => format!("WinOSRust instalado en {exe}"),
         UndoEntry::Appx { names, .. } => {
             format!("Apps preinstaladas quitadas: {}", names.join(", "))
         }
@@ -54,6 +58,12 @@ fn report(results: &[UndoResult], lines: &mut Vec<String>) {
     }
 }
 
+fn written(machine: &Path) -> Option<SystemTime> {
+    fs::metadata(machine.join(UNDO_RESULT))
+        .and_then(|meta| meta.modified())
+        .ok()
+}
+
 pub fn run(host: &dyn Host) -> Vec<String> {
     let plan = match preview(host) {
         Ok(plan) => plan,
@@ -71,14 +81,14 @@ pub fn run(host: &dyn Host) -> Vec<String> {
             Vec::new()
         }
     };
-    let before = worker_results(&machine).ok().flatten();
+    let before = written(&machine);
     match host.launch_undo() {
         Launched::Running(alive) => {
             while alive() {
                 thread::sleep(host.poll());
             }
             match worker_results(&machine) {
-                Ok(Some(worker)) if Some(&worker) != before.as_ref() => results.extend(worker),
+                Ok(Some(worker)) if written(&machine) != before => results.extend(worker),
                 Ok(_) => lines.push(NO_RESULT.to_owned()),
                 Err(err) => lines.push(format!("{NO_RESULT} ({err})")),
             }

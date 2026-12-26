@@ -135,6 +135,31 @@ fn a_denied_prompt_keeps_the_admin_part_for_later() {
 }
 
 #[test]
+fn a_second_admin_pass_that_fails_the_same_way_is_still_reported() {
+    let h = harness();
+    let host = recorded("undo-again");
+    host.undo_fails.store(true, Ordering::SeqCst);
+    let app = undo_mode(&h, &host);
+    let wizard = app.global::<Wizard>();
+    for round in 1..=2 {
+        wizard.invoke_undo();
+        settle(&h, &wizard);
+        let notes = texts(wizard.get_worker_notes());
+        assert!(
+            notes.iter().all(|n| n != undo::NO_RESULT),
+            "round {round}: {notes:?}"
+        );
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.contains("WPFTweaksTele") && n.contains("no se pudo")),
+            "round {round}: {notes:?}"
+        );
+    }
+    assert_eq!(host.undo_launches.load(Ordering::SeqCst), 2);
+}
+
+#[test]
 fn the_undo_flag_starts_the_wizard_in_undo_mode() {
     let options = Options::from_args(["--undo"].map(Into::into)).expect("undo");
     assert!(options.undo);

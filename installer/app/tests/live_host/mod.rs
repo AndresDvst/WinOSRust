@@ -197,10 +197,12 @@ pub struct TestHost {
     pub no_installed_copy: AtomicBool,
     pub reverted: Arc<Mutex<Vec<(Process, UndoEntry)>>>,
     pub undo_launches: AtomicUsize,
+    pub undo_fails: AtomicBool,
 }
 
 pub struct Reverter {
     pass: Process,
+    fail: bool,
     seen: Arc<Mutex<Vec<(Process, UndoEntry)>>>,
 }
 
@@ -218,8 +220,12 @@ impl Revert for Reverter {
                         from: self.pass,
                         entry: entry.clone(),
                     },
-                    ok: true,
-                    tail: Vec::new(),
+                    ok: !self.fail,
+                    tail: if self.fail {
+                        vec!["no se pudo".into()]
+                    } else {
+                        Vec::new()
+                    },
                 }
             })
             .collect()
@@ -268,6 +274,7 @@ impl TestHost {
             no_installed_copy: AtomicBool::new(false),
             reverted: Arc::new(Mutex::new(Vec::new())),
             undo_launches: AtomicUsize::new(0),
+            undo_fails: AtomicBool::new(false),
         }
     }
 
@@ -506,6 +513,7 @@ impl Host for TestHost {
     fn undoer(&self) -> Box<dyn Revert + Send> {
         Box::new(Reverter {
             pass: Process::User,
+            fail: false,
             seen: self.reverted.clone(),
         })
     }
@@ -520,6 +528,7 @@ impl Host for TestHost {
         let (machine, user_root) = (self.machine(), self.user_root());
         let mut worker = Reverter {
             pass: Process::Worker,
+            fail: self.undo_fails.load(Ordering::SeqCst),
             seen: self.reverted.clone(),
         };
         thread::spawn(move || {
