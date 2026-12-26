@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::PathBuf;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use winosrust_core::plan::Step;
 use winosrust_core::run::StepStatus;
 use winosrust_worker::exec::{Attempt, Executor, Outcome};
+use winosrust_worker::files::read_events;
 
 #[derive(Debug, Default)]
 pub struct Fake {
@@ -12,6 +14,7 @@ pub struct Fake {
     crash: BTreeSet<String>,
     early: BTreeSet<String>,
     slow: BTreeMap<String, Duration>,
+    after: BTreeMap<String, (PathBuf, String, StepStatus)>,
     calls: Vec<String>,
     resumed: Vec<String>,
 }
@@ -44,6 +47,12 @@ impl Fake {
         self
     }
 
+    pub fn after(mut self, step: &str, events: PathBuf, other: &str, status: StepStatus) -> Fake {
+        self.after
+            .insert(step.to_owned(), (events, other.to_owned(), status));
+        self
+    }
+
     pub fn calls(&self) -> &[String] {
         &self.calls
     }
@@ -68,6 +77,17 @@ impl Executor for Fake {
         }
         if let Some(wait) = self.slow.get(&step.id) {
             thread::sleep(*wait);
+        }
+        if let Some((events, other, status)) = self.after.get(&step.id) {
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(1)
+                && !read_events(events)
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|e| e.step == *other && e.status == *status)
+            {
+                thread::sleep(Duration::from_millis(5));
+            }
         }
         self.outcomes
             .get_mut(&step.id)

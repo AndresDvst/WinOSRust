@@ -249,6 +249,10 @@ pub fn append_line(path: &Path, event: &Event) -> io::Result<()> {
 
 pub fn next_action(plan: &Plan, log: &Log, me: Process, boot_id: &str) -> Next {
     let reboot = log.reboot_pending(boot_id);
+    let asked = log
+        .last
+        .values()
+        .any(|(status, _)| *status == StepStatus::RebootNeeded);
     let held = |s: &Step| reboot && (7..=8).contains(&s.phase);
     let by_id: BTreeMap<&str, &Step> = plan.steps.iter().map(|s| (s.id.as_str(), s)).collect();
     let mut wait = false;
@@ -258,14 +262,12 @@ pub fn next_action(plan: &Plan, log: &Log, me: Process, boot_id: &str) -> Next {
             continue;
         }
         pending = true;
-        let deps: Vec<&Step> = if s.phase == 9 {
-            plan.steps.iter().filter(|o| o.phase < 9).collect()
-        } else {
-            s.deps
-                .iter()
-                .filter_map(|d| by_id.get(d.as_str()).copied())
-                .collect()
-        };
+        let gate = s.phase == 9 || (!asked && (7..=8).contains(&s.phase));
+        let deps: Vec<&Step> = s
+            .deps
+            .iter()
+            .filter_map(|d| by_id.get(d.as_str()).copied())
+            .collect();
         if s.phase < 9
             && let Some(bad) = deps.iter().find(|d| {
                 log.status(&d.id)
@@ -277,7 +279,13 @@ pub fn next_action(plan: &Plan, log: &Log, me: Process, boot_id: &str) -> Next {
                 because: bad.id.clone(),
             };
         }
-        let open: Vec<&&Step> = deps.iter().filter(|d| !log.finished(&d.id)).collect();
+        let open: Vec<&Step> = plan
+            .steps
+            .iter()
+            .filter(|o| gate && o.phase < s.phase)
+            .chain(deps)
+            .filter(|d| !log.finished(&d.id))
+            .collect();
         if open.is_empty() {
             if held(s) {
                 continue;

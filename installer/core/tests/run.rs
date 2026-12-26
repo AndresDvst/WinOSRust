@@ -152,6 +152,44 @@ fn a_pending_reboot_holds_phases_seven_and_eight_until_the_next_boot() {
 }
 
 #[test]
+fn phases_seven_and_eight_wait_for_earlier_steps_that_may_still_ask_for_a_reboot() {
+    let p = plan();
+    let next = |events: &[(&str, StepStatus)], me| next_action(&p, &log(events), me, "b1");
+    let mut events = vec![
+        ("restore", Ok),
+        ("drivers", Ok),
+        ("install:git", Ok),
+        ("install:argus", Ok),
+        ("scoop", Ok),
+        ("install:kopuz", Started),
+    ];
+    assert_eq!(next(&events, Worker), Next::Wait);
+    events.push(("install:kopuz", RebootNeeded));
+    assert_eq!(next(&events, Worker), Next::NeedReboot);
+    assert_eq!(next(&events, User), Next::NeedReboot);
+    events.pop();
+    events.push(("install:kopuz", Ok));
+    assert_eq!(next(&events, Worker), run("winrust:topbar"));
+    assert_eq!(next(&events, User), Next::Wait);
+    events.push(("winrust:topbar", Ok));
+    assert_eq!(next(&events, User), run("post:kopuz"));
+}
+
+#[test]
+fn a_failed_earlier_step_does_not_skip_phases_seven_and_eight() {
+    let p = plan();
+    let l = log(&[
+        ("restore", Ok),
+        ("drivers", Failed),
+        ("install:git", Ok),
+        ("install:argus", Failed),
+        ("scoop", Ok),
+        ("install:kopuz", Ok),
+    ]);
+    assert_eq!(next_action(&p, &l, Worker, "b1"), run("winrust:topbar"));
+}
+
+#[test]
 fn the_summary_waits_for_every_other_step_and_then_all_is_done() {
     let p = plan();
     let mut all: Vec<(&str, StepStatus)> = p

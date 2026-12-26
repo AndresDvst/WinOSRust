@@ -1269,6 +1269,31 @@ fn only_a_worker_step_that_needs_a_reboot_asks_for_the_task() {
 }
 
 #[test]
+fn the_interface_waits_for_a_user_step_that_asks_for_a_reboot_late() {
+    let d = dirs("late-user-reboot");
+    let s = selection(&REBOOTING);
+    let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
+    let user_events = user_run(&d.user, "r1").join(USER_EVENTS);
+    let worker_events = machine_run(&d.machine, "r1").join(WORKER_EVENTS);
+    let interface = "winrust:rtaskmgr-win32";
+    let worker = Fake::new().after(
+        "install:argus",
+        user_events,
+        "install:kopuz",
+        StepStatus::Started,
+    );
+    let user = Fake::new()
+        .after("install:kopuz", worker_events, interface, StepStatus::Ok)
+        .on("install:kopuz", Outcome::new(StepStatus::RebootNeeded));
+    let (report, worker, exit, user) = both(&d, "r1", &path, "b1", worker, user);
+    assert_eq!(report.exit, Exit::NeedReboot);
+    assert_eq!(exit, UserExit::NeedReboot);
+    assert!(!report.worker_reboot);
+    assert!(!worker.calls().iter().any(|c| c == interface));
+    assert!(!user.calls().iter().any(|c| c == "summary"));
+}
+
+#[test]
 fn the_finishing_hook_runs_while_the_lock_is_held_even_on_errors() {
     let d = dirs("hook");
     let s = selection(&["argus"]);
