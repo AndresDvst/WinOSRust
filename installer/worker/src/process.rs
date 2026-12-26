@@ -26,6 +26,7 @@ pub struct ProcessRunner {
     pub tail: usize,
     pub dir: Option<PathBuf>,
     pub env: Option<Vec<(String, String)>>,
+    pub kill_on_close: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -167,7 +168,7 @@ impl Runner for ProcessRunner {
             command.creation_flags(0x0800_0000);
         }
         #[cfg(windows)]
-        let job = crate::windows::Job::new()?;
+        let job = crate::windows::Job::new(self.kill_on_close)?;
         let mut child = command.spawn()?;
         #[cfg(windows)]
         if let Err(err) = job.assign(&child) {

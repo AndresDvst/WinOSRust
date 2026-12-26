@@ -18,6 +18,7 @@ fn the_exit_code_and_the_last_lines_are_kept() {
         tail: 3,
         dir: None,
         env: None,
+        kill_on_close: false,
     };
     let out = runner
         .run(
@@ -40,6 +41,7 @@ fn a_command_that_runs_too_long_is_killed() {
         tail: 3,
         dir: None,
         env: None,
+        kill_on_close: false,
     };
     let start = Instant::now();
     let out = runner
@@ -61,6 +63,7 @@ fn a_missing_program_is_an_error() {
         tail: 3,
         dir: None,
         env: None,
+        kill_on_close: false,
     };
     let missing = Cmd {
         program: "/no/such/program".into(),
@@ -75,6 +78,7 @@ fn carriage_returns_split_lines_and_long_lines_are_cut() {
         tail: 4,
         dir: None,
         env: None,
+        kill_on_close: false,
     };
     let out = runner
         .run(
@@ -99,6 +103,7 @@ fn the_command_runs_in_the_given_folder() {
         tail: 1,
         dir: Some(dir.clone()),
         env: None,
+        kill_on_close: false,
     };
     let out = runner
         .run(&sh("pwd -P"), Duration::from_secs(10))
@@ -113,6 +118,7 @@ fn a_clean_environment_replaces_everything_the_parent_had() {
         tail: 1,
         dir: None,
         env: Some(vec![("WINOSRUST_ONLY".into(), "yes".into())]),
+        kill_on_close: false,
     };
     let out = runner
         .run(

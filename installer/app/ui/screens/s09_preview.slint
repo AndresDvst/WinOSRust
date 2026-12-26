@@ -1,5 +1,5 @@
 import { Theme, Status } from "../theme.slint";
-import { Wizard, PlanPhase, StepRow } from "../wizard.slint";
+import { Wizard, PlanPhase, StepRow, DriverScan } from "../wizard.slint";
 import { Icon, Icons } from "../components/icons.slint";
 import { Button, ButtonKind } from "../components/button.slint";
 import { Foot } from "../components/foot.slint";
@@ -206,7 +206,7 @@ component Profile inherits HorizontalLayout {
 }
 
 export component Preview inherits Rectangle {
-    property <bool> blocked: Wizard.errors.length > 0;
+    property <bool> blocked: Wizard.errors.length > 0 || Wizard.driver-scan == DriverScan.searching;
     property <bool> wide: Wizard.view-width >= 700px;
     property <bool> roomy: Wizard.view-width >= 760px;
 
@@ -331,7 +331,7 @@ export component Preview inherits Rectangle {
             }
         }
         Foot {
-            note: Wizard.note != "" ? Wizard.note : root.blocked ? @tr("Arregla lo de arriba para poder instalar.") : @tr("{n} paso · Windows pedirá permiso de administrador una vez" | "{n} pasos · Windows pedirá permiso de administrador una vez" % Wizard.plan-total);
+            note: Wizard.note != "" ? Wizard.note : Wizard.driver-scan == DriverScan.searching ? @tr("Buscando drivers… espera a que termine para instalar.") : root.blocked ? @tr("Arregla lo de arriba para poder instalar.") : @tr("{n} paso · Windows pedirá permiso de administrador una vez" | "{n} pasos · Windows pedirá permiso de administrador una vez" % Wizard.plan-total);
             if root.roomy: Profile { }
             Button {
                 text: @tr("Atrás");

@@ -77,6 +77,11 @@ export component Drivers inherits Rectangle {
                         item: item;
                     }
                 }
+                if Wizard.hardware-error != "": Text {
+                    text: Wizard.hardware-error;
+                    color: Theme.text2;
+                    wrap: word-wrap;
+                }
                 Rectangle { height: 24px; }
                 CatHeader {
                     key: "updates";
@@ -103,7 +108,7 @@ export component Drivers inherits Rectangle {
                             alignment: center;
                             Button {
                                 in-content: true;
-                                enabled: Wizard.driver-scan != DriverScan.searching;
+                                enabled: Wizard.can-rescan && Wizard.driver-scan != DriverScan.searching;
                                 text: @tr("Buscar otra vez");
                                 size: ButtonSize.small;
                                 clicked => {

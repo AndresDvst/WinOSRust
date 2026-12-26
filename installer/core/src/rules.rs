@@ -44,6 +44,8 @@ pub struct Selection {
     #[serde(default)]
     pub drivers: Vec<String>,
     #[serde(default)]
+    pub drivers_all: bool,
+    #[serde(default)]
     pub appx_remove: BTreeSet<String>,
     #[serde(default)]
     pub themes: Themes,

@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::catalog::Hardware;
+use crate::rules::Env;
 
 pub fn vendors<I>(pnp_ids: I) -> BTreeSet<Hardware>
 where
@@ -20,6 +21,13 @@ where
             }
         })
         .collect()
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Detected {
+    pub devices: Vec<Device>,
+    pub env: Env,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

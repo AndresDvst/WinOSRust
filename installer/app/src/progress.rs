@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
-use winosrust_core::plan::{Plan, Process, Step};
+use winosrust_core::plan::{Plan, Process, Step, StepAction};
 use winosrust_core::run::{Event, Log, StepStatus, owned};
 
 use crate::{AppWindow, PhaseCount, StepRow, StepState, Wizard};
@@ -69,8 +69,12 @@ impl Board {
             let status = log.status(&step.id);
             let event = last.get(step.id.as_str()).filter(|_| status.is_some());
             row.state = state(status);
+            let drivers = matches!(step.action, StepAction::Drivers(_) | StepAction::DriversAll);
             row.detail = match (status, event) {
                 (Some(StepStatus::Failed), Some(e)) => {
+                    e.tail.last().map(String::as_str).unwrap_or_default().into()
+                }
+                (Some(_), Some(e)) if drivers => {
                     e.tail.last().map(String::as_str).unwrap_or_default().into()
                 }
                 _ => SharedString::new(),

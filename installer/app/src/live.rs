@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use winosrust_core::atomic::write_atomic;
 use winosrust_core::catalog::Catalog;
 use winosrust_core::drivers::Search;
-use winosrust_core::hw::Device;
+use winosrust_core::hw::Detected;
 use winosrust_core::plan::{Plan, Process, StepAction};
-use winosrust_core::rules::{Env, Selection};
+use winosrust_core::rules::Selection;
 use winosrust_core::run::{Event, Log};
 use winosrust_core::state::{Pending, State};
 use winosrust_worker::WorkerError;
@@ -58,7 +58,7 @@ pub trait Host: Send + Sync {
     fn open_folder(&self, dir: &Path) -> Result<(), String>;
     fn export_dir(&self) -> Result<PathBuf, String>;
     fn reboot(&self) -> Result<(), String>;
-    fn hardware(&self, catalog: &Catalog) -> (Vec<Device>, Env);
+    fn hardware(&self, catalog: &Catalog) -> Detected;
     fn search_drivers(&self) -> Search;
 }
 

@@ -30,6 +30,7 @@ pub struct Installed {
     pub failed: Vec<(String, String)>,
     pub missing: Vec<String>,
     pub reboot: bool,
+    pub titles: Vec<(String, String)>,
 }
 
 pub fn update_id(text: &str) -> Option<String> {
@@ -98,24 +99,29 @@ pub fn parse_search(code: Option<i32>, bytes: &[u8], tail: &[String]) -> Search 
     Search::Found(list)
 }
 
-pub fn parse_install(text: &str, chosen: &[String]) -> Installed {
+pub fn parse_install(text: &str, chosen: Option<&[String]>) -> Installed {
     let mut found = Vec::new();
     let mut ok = Vec::new();
     let mut failed: Vec<(String, String)> = Vec::new();
+    let mut titles: Vec<(String, String)> = Vec::new();
     let mut reboot = false;
     for line in text.lines() {
-        let mut words = line.trim().splitn(3, ' ');
+        let mut words = line.trim_start_matches('\u{feff}').trim().splitn(3, ' ');
         let (word, id) = (words.next(), words.next().and_then(update_id));
+        let rest = words.next().unwrap_or_default().trim();
         match (word, id) {
             (Some("reboot"), None) => reboot = true,
             (Some("found"), Some(id)) => found.push(id),
             (Some("ok"), Some(id)) => ok.push(id),
-            (Some("failed"), Some(id)) => {
-                failed.push((id, words.next().unwrap_or_default().trim().to_owned()))
+            (Some("failed"), Some(id)) => failed.push((id, rest.to_owned())),
+            (Some("title"), Some(id)) if !rest.is_empty() => {
+                titles.push((id, cap(rest, TITLE_CAP)))
             }
             _ => {}
         }
     }
+    let all = found.clone();
+    let chosen = chosen.unwrap_or(&all);
     let target = chosen_found(chosen, &found);
     let mut result = Installed {
         reboot,
@@ -126,6 +132,11 @@ pub fn parse_install(text: &str, chosen: &[String]) -> Installed {
             Some(hit) => result.failed.push(hit.clone()),
             None if ok.contains(id) => result.ok.push(id.clone()),
             None => result.failed.push((id.clone(), String::new())),
+        }
+        if let Some(t) = titles.iter().find(|(t, _)| t == id)
+            && !result.titles.contains(t)
+        {
+            result.titles.push(t.clone());
         }
     }
     for id in chosen {

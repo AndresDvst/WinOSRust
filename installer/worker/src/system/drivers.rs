@@ -5,7 +5,7 @@ use std::time::Duration;
 use winosrust_core::args::{SystemRoot, powershell};
 use winosrust_core::atomic::write_atomic;
 use winosrust_core::drivers::{
-    INSTALL_SCRIPT, SEARCH_SCRIPT, Search, parse_install, parse_search, update_id,
+    INSTALL_SCRIPT, Installed, SEARCH_SCRIPT, Search, parse_install, parse_search, update_id,
 };
 use winosrust_core::run::StepStatus;
 
@@ -52,32 +52,52 @@ pub fn search_drivers<R: Runner>(runner: &mut R, root: &SystemRoot, dir: &Path) 
     }
 }
 
+fn installed_line(done: &Installed) -> Option<String> {
+    let names: Vec<String> = done
+        .ok
+        .iter()
+        .map(|id| {
+            done.titles
+                .iter()
+                .find(|(t, _)| t == id)
+                .map_or_else(|| id.clone(), |(_, title)| title.clone())
+        })
+        .collect();
+    (!names.is_empty()).then(|| format!("Instalados: {}.", names.join(", ")))
+}
+
 impl<R: Runner> System<R> {
-    pub fn drivers(&mut self, run: &str, ids: &[String]) -> Outcome {
+    pub fn drivers(&mut self, run: &str, chosen: Option<&[String]>) -> Outcome {
         let mut valid: Vec<String> = Vec::new();
-        for id in ids.iter().filter_map(|id| update_id(id)) {
+        for id in chosen
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|id| update_id(id))
+        {
             if !valid.contains(&id) {
                 valid.push(id);
             }
         }
-        if valid.is_empty() {
+        if chosen.is_some() && valid.is_empty() {
             return Outcome::failed(
                 "Los drivers elegidos no son actualizaciones de Windows Update. Vuelve a buscarlos.",
             );
         }
         let dir = machine_run(&self.work, run).join(SCRIPTS);
         let result = dir.join(DRIVERS_RESULT);
+        let job = match chosen {
+            Some(_) => serde_json::json!({ "ids": valid }),
+            None => serde_json::json!({ "all": true, "ids": [] }),
+        };
         let prepared = place(&dir, &[(INSTALL, INSTALL_SCRIPT)]).and_then(|()| {
-            let job = dir.join(DRIVERS_JOB);
-            let bytes = serde_json::to_vec(&serde_json::json!({ "ids": valid }))
-                .map_err(io::Error::other)?;
-            write_atomic(&job, &bytes)?;
+            let file = dir.join(DRIVERS_JOB);
+            write_atomic(&file, &serde_json::to_vec(&job).map_err(io::Error::other)?)?;
             remove_stale(&result)?;
             Ok((
                 text_path(&dir.join(INSTALL))?,
                 vec![
                     "-Job".to_owned(),
-                    text_path(&job)?,
+                    text_path(&file)?,
                     "-Result".to_owned(),
                     text_path(&result)?,
                 ],
@@ -92,7 +112,6 @@ impl<R: Runner> System<R> {
         let cmd = powershell(&self.root, &script, &args);
         let r = match self.runner.run(&cmd, DRIVERS_TIMEOUT) {
             Err(err) => return launch_failed(&cmd, &err),
-            Ok(r) if r.timed_out => return timed_out(r, DRIVERS_TIMEOUT),
             Ok(r) => r,
         };
         let text = match read_optional(&result, RESULT_CAP) {
@@ -103,16 +122,26 @@ impl<R: Runner> System<R> {
                 ));
             }
         };
+        let done = parse_install(&text, chosen);
+        let partial = installed_line(&done).into_iter().chain(
+            done.reboot
+                .then(|| "Windows pide reiniciar para terminar.".to_owned()),
+        );
+        if r.timed_out {
+            let mut outcome = timed_out(r, DRIVERS_TIMEOUT);
+            outcome.tail.extend(partial);
+            return outcome;
+        }
         if r.code != Some(0) {
             let mut tail = r.tail;
             tail.push("No se pudieron instalar los drivers de Windows Update.".to_owned());
+            tail.extend(partial);
             return Outcome {
                 code: r.code.map(i64::from),
                 tail,
                 ..Outcome::new(StepStatus::Failed)
             };
         }
-        let done = parse_install(&text, ids);
         let status = match (done.failed.is_empty(), done.reboot) {
             (false, _) => StepStatus::Failed,
             (true, true) => StepStatus::RebootNeeded,
@@ -122,6 +151,23 @@ impl<R: Runner> System<R> {
             code: Some(0),
             ..Outcome::new(status)
         };
+        let total = valid.len();
+        if !done.missing.is_empty() && done.missing.len() == total {
+            outcome.tail.push(format!(
+                "Windows Update ya no ofrece ninguno de los {total} drivers elegidos; puede que ya estén instalados."
+            ));
+        } else if !done.missing.is_empty() {
+            outcome.tail.push(format!(
+                "Windows Update ya no ofrece {} de los drivers elegidos; puede que ya estén instalados.",
+                done.missing.len()
+            ));
+        }
+        if chosen.is_none() && done.ok.is_empty() && done.failed.is_empty() {
+            outcome
+                .tail
+                .push("Windows Update no ofrece ningún driver nuevo.".to_owned());
+        }
+        outcome.tail.extend(installed_line(&done));
         if !done.failed.is_empty() {
             let list: Vec<String> = done
                 .failed
@@ -137,14 +183,8 @@ impl<R: Runner> System<R> {
             outcome.tail.push(format!(
                 "No se instaló {} de {} drivers: {}.",
                 done.failed.len(),
-                ids.len(),
+                done.ok.len() + done.failed.len() + done.missing.len(),
                 list.join(", ")
-            ));
-        }
-        if !done.missing.is_empty() {
-            outcome.tail.push(format!(
-                "Windows Update ya no ofrece {} de los drivers elegidos; puede que ya estén instalados.",
-                done.missing.len()
             ));
         }
         outcome

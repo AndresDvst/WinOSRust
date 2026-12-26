@@ -8,11 +8,10 @@ use std::time::Duration;
 use winosrust_core::args::{SystemRoot, WinPath, reboot};
 use winosrust_core::catalog::Catalog;
 use winosrust_core::drivers::Search;
-use winosrust_core::hw::Device;
-use winosrust_core::rules::Env;
+use winosrust_core::hw::Detected;
 use winosrust_worker::exec::Executor;
 use winosrust_worker::process::ProcessRunner;
-use winosrust_worker::system::drivers::search_drivers;
+use winosrust_worker::system::drivers::{DRIVERS_TIMEOUT, search_drivers};
 use winosrust_worker::system::{INSTALL_TIMEOUT, LIST_TIMEOUT, System, TAIL};
 use winosrust_worker::windows::{
     LaunchError, boot_id, detect, documents, elevated, launch_worker, local_app_data,
@@ -22,8 +21,12 @@ use winosrust_worker::windows::{
 use crate::live::{Host, Launched};
 
 const NO_WINDOW: u32 = 0x0800_0000;
-const QUIET: Duration =
-    Duration::from_secs(2 * LIST_TIMEOUT.as_secs() + INSTALL_TIMEOUT.as_secs() + 5 * 60);
+const LONGEST: u64 = if DRIVERS_TIMEOUT.as_secs() > INSTALL_TIMEOUT.as_secs() {
+    DRIVERS_TIMEOUT.as_secs()
+} else {
+    INSTALL_TIMEOUT.as_secs()
+};
+const QUIET: Duration = Duration::from_secs(2 * LIST_TIMEOUT.as_secs() + LONGEST + 5 * 60);
 
 pub struct WindowsHost {
     machine: PathBuf,
@@ -48,11 +51,12 @@ impl WindowsHost {
         self.windows().join("System32")
     }
 
-    fn runner(&self) -> ProcessRunner {
+    fn runner(&self, kill_on_close: bool) -> ProcessRunner {
         ProcessRunner {
             tail: TAIL,
             dir: Some(self.system32()),
             env: None,
+            kill_on_close,
         }
     }
 }
@@ -99,7 +103,7 @@ impl Host for WindowsHost {
 
     fn executor(&self) -> Box<dyn Executor + Send> {
         let winget = program_files().ok().and_then(|pf| winget_path(&pf));
-        let runner = self.runner();
+        let runner = self.runner(false);
         Box::new(System::new(
             Catalog::embedded(),
             winget,
@@ -144,7 +148,7 @@ impl Host for WindowsHost {
         }
     }
 
-    fn hardware(&self, catalog: &Catalog) -> (Vec<Device>, Env) {
+    fn hardware(&self, catalog: &Catalog) -> Detected {
         detect(catalog)
     }
 
@@ -153,6 +157,6 @@ impl Host for WindowsHost {
         if let Err(err) = fs::create_dir_all(&dir) {
             return Search::Failed(format!("No se pudo crear {}: {err}", dir.display()));
         }
-        search_drivers(&mut self.runner(), &self.root, &dir)
+        search_drivers(&mut self.runner(true), &self.root, &dir)
     }
 }

@@ -147,6 +147,8 @@ export global Wizard {
     in property <[Card]> updates;
     in property <DriverScan> driver-scan: DriverScan.found;
     in property <string> driver-error;
+    in property <bool> can-rescan: true;
+    in property <string> hardware-error;
     in property <[Card]> vendor-apps;
 
     in property <[Section]> personal;

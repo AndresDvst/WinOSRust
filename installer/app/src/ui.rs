@@ -63,6 +63,7 @@ impl Options {
 
 pub const LATER: &str = "Llega en una versión posterior.";
 pub const DRIVER_POLL: Duration = Duration::from_millis(250);
+pub const SEARCHING: &str = "Buscando drivers… espera a que termine para instalar.";
 
 #[derive(Default)]
 struct Run {
@@ -120,16 +121,6 @@ pub fn build_with(
 
     let choices = Rc::new(RefCell::new(Choices::with_host(&app, host.clone())));
     wire(&app, &choices);
-    let weak = app.as_weak();
-    let polled = Rc::downgrade(&choices);
-    choices
-        .borrow()
-        .poll
-        .start(TimerMode::Repeated, DRIVER_POLL, move || {
-            if let (Some(app), Some(choices)) = (weak.upgrade(), polled.upgrade()) {
-                choices.borrow_mut().poll_drivers(&app);
-            }
-        });
     let blocked = host
         .as_deref()
         .is_some_and(|h| h.elevated())
@@ -154,6 +145,29 @@ pub fn build_with(
         ..Run::default()
     }));
     wire_run(&app, &choices, &run, &appx);
+    let weak = app.as_weak();
+    let polled = Rc::downgrade(&choices);
+    let shared = Rc::downgrade(&run);
+    let packages = appx.clone();
+    choices
+        .borrow()
+        .poll
+        .start(TimerMode::Repeated, DRIVER_POLL, move || {
+            let (Some(app), Some(choices)) = (weak.upgrade(), polled.upgrade()) else {
+                return;
+            };
+            let arrived = choices.borrow_mut().poll_drivers(&app);
+            let wizard = app.global::<Wizard>();
+            if arrived && wizard.get_note() == SEARCHING {
+                wizard.set_note(SharedString::new());
+            }
+            if arrived
+                && app.global::<Wizard>().get_screen() == PREVIEW
+                && let Some(run) = shared.upgrade()
+            {
+                preview(&app, &choices.borrow(), &run, &packages);
+            }
+        });
 
     let nav = {
         let weak = app.as_weak();
@@ -484,6 +498,10 @@ fn wire_run(
             return;
         };
         if app.global::<Wizard>().get_screen() != PREVIEW {
+            return;
+        }
+        if picks.borrow().searching() {
+            note(&app, SEARCHING);
             return;
         }
         preview(&app, &picks.borrow(), &shared, &packages);

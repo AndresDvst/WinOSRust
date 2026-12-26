@@ -355,7 +355,7 @@ fn a_plan_survives_a_json_round_trip() {
         .map(|id| id.to_string())
         .collect(),
         tweak_level: Some(TweakLevel::Medio),
-        drivers: vec!["wu-1".into()],
+        drivers: vec!["11111111-1111-4111-8111-111111111111".into()],
         ..Selection::default()
     };
     s.appx_remove.insert("Microsoft.BingNews".into());

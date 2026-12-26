@@ -421,7 +421,7 @@ fn an_app_already_recorded_keeps_its_entry_when_found_again() {
 fn a_summary_before_the_reboot_keeps_it_pending_and_temp_exe_stays() {
     let cat = Catalog::embedded();
     let mut s = sel(&["argus"]);
-    s.drivers = vec!["wu-1".into()];
+    s.drivers = vec!["11111111-1111-4111-8111-111111111111".into()];
     let p = plan(&cat, &s);
     let mut state = State::new(Mode::Once, "0.1.0", sel(&["argus"]));
     state.pending = Some(Pending {
@@ -832,7 +832,10 @@ fn applied_levels_and_drivers_need_their_step_to_succeed() {
     let cat = Catalog::embedded();
     let mut s = sel(&[]);
     s.tweak_level = Some(TweakLevel::Medio);
-    s.drivers = vec!["wu-1".into(), "wu-2".into()];
+    s.drivers = vec![
+        "11111111-1111-4111-8111-111111111111".into(),
+        "22222222-2222-4222-8222-222222222222".into(),
+    ];
     let p = plan(&cat, &s);
     let mut state = State::new(Mode::Installed, "0.1.0", s.clone());
     let mut record = UndoRecord::new();
@@ -864,7 +867,10 @@ fn applied_levels_and_drivers_need_their_step_to_succeed() {
     assert_eq!(state.applied.tweak_level, Some(TweakLevel::Medio));
     assert_eq!(
         state.applied.drivers,
-        BTreeSet::from(["wu-1".to_string(), "wu-2".to_string()])
+        BTreeSet::from([
+            "11111111-1111-4111-8111-111111111111".to_string(),
+            "22222222-2222-4222-8222-222222222222".to_string()
+        ])
     );
 }
 

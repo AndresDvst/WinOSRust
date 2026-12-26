@@ -481,7 +481,8 @@ impl<R: Runner> Executor for System<R> {
             }
             StepAction::TweaksUser(level) => return self.tweaks(run, &step.id, *level, Pass::User),
             StepAction::Install(id) => id,
-            StepAction::Drivers(ids) => return self.drivers(run, ids),
+            StepAction::Drivers(ids) => return self.drivers(run, Some(ids)),
+            StepAction::DriversAll => return self.drivers(run, None),
             _ => {
                 return Outcome::failed("Este paso llega en una versión posterior de WinOSRust.");
             }

@@ -15,9 +15,9 @@ use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW,
 };
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CANCELLED, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS,
-    GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
-    WAIT_TIMEOUT,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CANCELLED, ERROR_INSUFFICIENT_BUFFER,
+    ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE,
+    INVALID_HANDLE_VALUE, LocalFree, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW,
@@ -43,7 +43,9 @@ use windows_sys::Win32::Storage::Packaging::Appx::{
 };
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject,
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    SetInformationJobObject, TerminateJobObject,
 };
 use windows_sys::Win32::System::LibraryLoader::{
     LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
@@ -69,7 +71,7 @@ use windows_sys::core::{GUID, PWSTR};
 use winosrust_core::args::{SystemRoot, WinPath};
 use winosrust_core::catalog::Catalog;
 use winosrust_core::cli::WorkerTask;
-use winosrust_core::hw::{Device, devices, vendors_of};
+use winosrust_core::hw::{Detected, Device, devices, vendors_of};
 use winosrust_core::rules::Env;
 
 use crate::WorkerError;
@@ -407,12 +409,28 @@ pub fn open_lock(path: &Path) -> io::Result<File> {
 pub struct Job(HANDLE);
 
 impl Job {
-    pub fn new() -> io::Result<Job> {
+    pub fn new(kill_on_close: bool) -> io::Result<Job> {
         let handle = unsafe { CreateJobObjectW(null(), null()) };
         if handle.is_null() {
             return Err(io::Error::last_os_error());
         }
-        Ok(Job(handle))
+        let job = Job(handle);
+        if kill_on_close {
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = unsafe {
+                SetInformationJobObject(
+                    job.0,
+                    JobObjectExtendedLimitInformation,
+                    (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                )
+            };
+            if ok == 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(job)
     }
 
     pub fn assign(&self, child: &Child) -> io::Result<()> {
@@ -518,19 +536,24 @@ fn device_text(
     (ok != 0).then(|| until_nul(&buf))
 }
 
-fn display_adapters() -> Vec<(String, String)> {
+fn display_adapters() -> io::Result<Vec<(String, String)>> {
     let set =
         unsafe { SetupDiGetClassDevsW(&GUID_DEVCLASS_DISPLAY, null(), null_mut(), DIGCF_PRESENT) };
     if set == -1 {
-        return Vec::new();
+        return Err(io::Error::last_os_error());
     }
     let mut found = Vec::new();
+    let mut failed = None;
     for index in 0u32.. {
         let mut info = SP_DEVINFO_DATA {
             cbSize: size_of::<SP_DEVINFO_DATA>() as u32,
             ..Default::default()
         };
         if unsafe { SetupDiEnumDeviceInfo(set, index, &mut info) } == 0 {
+            let err = io::Error::last_os_error();
+            if err.raw_os_error() != Some(ERROR_NO_MORE_ITEMS as i32) {
+                failed = Some(err);
+            }
             break;
         }
         if let (Some(name), Some(id)) = (
@@ -541,7 +564,7 @@ fn display_adapters() -> Vec<(String, String)> {
         }
     }
     unsafe { SetupDiDestroyDeviceInfoList(set) };
-    found
+    failed.map_or(Ok(found), Err)
 }
 
 fn machine_text(key: &str, name: &str) -> Option<String> {
@@ -563,14 +586,21 @@ fn machine_text(key: &str, name: &str) -> Option<String> {
     (rc == ERROR_SUCCESS).then(|| until_nul(&buf))
 }
 
-pub fn hardware() -> Vec<Device> {
+pub fn hardware() -> (Vec<Device>, Option<String>) {
     let cpu =
         machine_text(CPU_KEY, "VendorIdentifier").zip(machine_text(CPU_KEY, "ProcessorNameString"));
-    devices(&display_adapters(), cpu)
+    let (adapters, error) = match display_adapters() {
+        Ok(adapters) => (adapters, None),
+        Err(err) => (
+            Vec::new(),
+            Some(format!("No se pudo leer el hardware: {err}")),
+        ),
+    };
+    (devices(&adapters, cpu), error)
 }
 
-pub fn detect(catalog: &Catalog) -> (Vec<Device>, Env) {
-    let found = hardware();
+pub fn detect(catalog: &Catalog) -> Detected {
+    let (found, error) = hardware();
     let appx = catalog
         .roles
         .iter()
@@ -581,11 +611,15 @@ pub fn detect(catalog: &Catalog) -> (Vec<Device>, Env) {
         vendors: vendors_of(&found),
         appx,
     };
-    (found, env)
+    Detected {
+        devices: found,
+        env,
+        error,
+    }
 }
 
 pub fn detect_env(catalog: &Catalog) -> Env {
-    detect(catalog).1
+    detect(catalog).env
 }
 
 #[derive(Debug)]
@@ -787,6 +821,7 @@ fn apply(selection: &Path) -> Result<worker::Report, WorkerError> {
         tail: TAIL,
         dir: Some(PathBuf::from(root.as_str()).join("System32")),
         env: Some(clean),
+        kill_on_close: false,
     };
     let mut exec = System::new(catalog.clone(), winget, root, runner, machine.clone());
     let report = worker::run(&cfg, &mut exec);

@@ -116,36 +116,56 @@ fn the_install_result_lists_what_went_in_and_asks_for_a_reboot() {
     let chosen = vec![NV.to_owned(), RT.to_owned()];
     let other = "c0ffee00-0000-0000-0000-000000000000";
     let text = format!(
-        "found {NV}\r\nfound {other}\r\nok {NV}\r\nok {other}\r\nfailed {RT} 0x80240022\r\nreboot\r\n"
+        "\u{feff}found {NV}\r\nfound {other}\r\nok {NV}\r\nok {other}\r\nfailed {RT} 0x80240022\r\nreboot\r\n"
     );
     assert_eq!(
-        parse_install(&text, &chosen),
+        parse_install(&text, Some(&chosen)),
         Installed {
             ok: vec![NV.to_owned()],
             failed: vec![],
             missing: vec![RT.to_owned()],
             reboot: true,
+            titles: vec![],
         }
     );
-    let text = format!("found {RT}\r\nfound {NV}\r\nfailed {RT} 0x80240022\r\nok {NV}\r\n");
+    let text = format!(
+        "found {RT}\r\nfound {NV}\r\ntitle {NV} NVIDIA - Display - 32.0.15.6094\r\nfailed {RT} input\r\nok {NV}\r\n"
+    );
     assert_eq!(
-        parse_install(&text, &chosen),
+        parse_install(&text, Some(&chosen)),
         Installed {
             ok: vec![NV.to_owned()],
-            failed: vec![(RT.to_owned(), "0x80240022".to_owned())],
+            failed: vec![(RT.to_owned(), "input".to_owned())],
             missing: vec![],
             reboot: false,
+            titles: vec![(NV.to_owned(), "NVIDIA - Display - 32.0.15.6094".to_owned())],
         }
     );
     assert_eq!(
-        parse_install("", &chosen),
+        parse_install("", Some(&chosen)),
         Installed {
-            ok: vec![],
-            failed: vec![],
             missing: chosen.clone(),
-            reboot: false,
+            ..Installed::default()
         }
     );
+}
+
+#[test]
+fn installing_everything_takes_every_driver_found() {
+    let text = format!(
+        "found {NV}\r\nfound {RT}\r\nok {NV}\r\nfailed {RT} eula\r\nok c0ffee00-0000-0000-0000-000000000000\r\n"
+    );
+    let done = parse_install(&text, None);
+    assert_eq!(done.ok, vec![NV.to_owned()]);
+    assert_eq!(done.failed, vec![(RT.to_owned(), "eula".to_owned())]);
+    assert!(done.missing.is_empty());
+    assert_eq!(parse_install("", None), Installed::default());
+    let long = format!(
+        "found {NV}\r\ntitle {NV} {}\r\nok {NV}\r\n",
+        "é".repeat(300)
+    );
+    let done = parse_install(&long, None);
+    assert_eq!(done.titles[0].1.chars().count(), 120);
 }
 
 #[test]
@@ -165,6 +185,16 @@ fn the_scripts_reset_modules_and_never_evaluate_text() {
     }
     assert!(INSTALL_SCRIPT.contains("RebootRequired"));
     assert!(INSTALL_SCRIPT.contains("-contains"));
+    for rule in [
+        "CanRequestUserInput",
+        "ForceQuiet = $true",
+        "IsDownloaded",
+        "EulaAccepted",
+        "$work.all",
+        "-Encoding UTF8",
+    ] {
+        assert!(INSTALL_SCRIPT.contains(rule), "{rule}");
+    }
 }
 
 #[test]

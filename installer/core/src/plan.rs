@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{Action, App, Flag, Format, Hive, Role, Screen, Source};
+use crate::drivers::update_id;
 use crate::rules::{ItemId, Selection, TweakLevel, join};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +52,7 @@ pub enum StepAction {
     TweaksUser(TweakLevel),
     AppxRemove(Vec<String>),
     Drivers(Vec<String>),
+    DriversAll,
     Scoop,
     Install(ItemId),
     Uninstall(ItemId),
@@ -279,15 +281,19 @@ pub(crate) fn build(sel: &Selection, selected: &[&App], owners: &[RoleOwner<'_>]
             restore(),
         ));
     }
-    if !sel.drivers.is_empty() {
-        let ids = sel.drivers.clone();
-        steps.push(step(
-            "drivers",
-            3,
-            Process::Worker,
-            StepAction::Drivers(ids),
-            restore(),
-        ));
+    let mut ids: Vec<String> = Vec::new();
+    for id in sel.drivers.iter().filter_map(|d| update_id(d)) {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    let drivers = match (sel.drivers_all, ids.is_empty()) {
+        (true, _) => Some(StepAction::DriversAll),
+        (false, false) => Some(StepAction::Drivers(ids)),
+        (false, true) => None,
+    };
+    if let Some(action) = drivers {
+        steps.push(step("drivers", 3, Process::Worker, action, restore()));
     }
 
     let mut scoop = false;

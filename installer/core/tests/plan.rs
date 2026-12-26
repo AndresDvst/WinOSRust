@@ -48,7 +48,7 @@ fn phases_follow_the_plan() {
     ]);
     s.tweak_level = Some(TweakLevel::Medio);
     s.appx_remove = BTreeSet::from(["Microsoft.BingNews".to_string()]);
-    s.drivers = strings(&["wu-1"]);
+    s.drivers = strings(&["11111111-1111-4111-8111-111111111111"]);
     let p = plan(&cat, &s);
     let restore = step(&p, "restore");
     assert_eq!((restore.phase, restore.process), (1, Process::Worker));
@@ -91,7 +91,7 @@ fn phases_follow_the_plan() {
     );
     assert_eq!(
         step(&p, "drivers").action,
-        StepAction::Drivers(strings(&["wu-1"]))
+        StepAction::Drivers(strings(&["11111111-1111-4111-8111-111111111111"]))
     );
     assert_eq!(step(&p, "scoop").process, Process::User);
     assert_eq!(step(&p, "scoop").deps, strings(&["install:git"]));
@@ -534,4 +534,31 @@ fn interface_screenshot_and_explorer_cross_cleanly() {
     }
     assert_eq!(checked, 484);
     assert!(plans > checked / 6, "{plans} of {checked}");
+}
+
+#[test]
+fn only_windows_update_ids_reach_the_drivers_step() {
+    let cat = Catalog::embedded();
+    let good = "11111111-1111-4111-8111-111111111111";
+    let mut s = sel(&[]);
+    s.drivers = strings(&["bad'id", &good.to_uppercase(), good]);
+    assert_eq!(
+        step(&plan(&cat, &s), "drivers").action,
+        StepAction::Drivers(strings(&[good]))
+    );
+    s.drivers = strings(&["d1"]);
+    assert!(plan(&cat, &s).steps.iter().all(|x| x.id != "drivers"));
+}
+
+#[test]
+fn drivers_all_installs_whatever_windows_update_offers() {
+    let cat = Catalog::embedded();
+    let mut s = sel(&[]);
+    s.drivers_all = true;
+    s.drivers = strings(&["11111111-1111-4111-8111-111111111111"]);
+    let p = plan(&cat, &s);
+    let drivers = step(&p, "drivers");
+    assert_eq!(drivers.action, StepAction::DriversAll);
+    assert_eq!((drivers.phase, drivers.process), (3, Process::Worker));
+    assert_eq!(drivers.deps, strings(&["restore"]));
 }

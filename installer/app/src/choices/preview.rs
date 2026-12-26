@@ -9,7 +9,9 @@ use winosrust_core::rules::{
 };
 
 use super::Choices;
-use crate::{AppWindow, LogoKind, MapRow, PlanPhase, StepRow, StepState, WarnRow, Wizard};
+use crate::{
+    AppWindow, DriverScan, LogoKind, MapRow, PlanPhase, StepRow, StepState, WarnRow, Wizard,
+};
 
 fn flag_code(flag: Flag) -> &'static str {
     match flag {
@@ -93,6 +95,7 @@ impl Choices {
                     .collect();
                 ("drivers", "", join(&names))
             }
+            StepAction::DriversAll => ("drivers", "", "los que ofrezca Windows Update".to_owned()),
             StepAction::Scoop => ("scoop", "", String::new()),
             StepAction::Install(id) => ("install", id.as_str(), self.name(id)),
             StepAction::Uninstall(id) => ("uninstall", id.as_str(), self.name(id)),
@@ -168,7 +171,12 @@ impl Choices {
     ) -> Selection {
         Selection {
             tweak_level: level,
-            drivers: self.drivers.iter().cloned().collect(),
+            drivers: if self.scan == DriverScan::Later {
+                Vec::new()
+            } else {
+                self.drivers.iter().cloned().collect()
+            },
+            drivers_all: self.scan == DriverScan::Later && self.all_drivers,
             appx_remove: appx,
             themes: self.themes(app),
             ..self.sel.clone()
@@ -244,11 +252,9 @@ impl Choices {
             })
             .collect();
         wizard.set_warnings(model(warnings));
-        wizard.set_reboot_ahead(
-            plan.steps
-                .iter()
-                .any(|s| matches!(s.action, StepAction::Drivers(_)) || s.phase == 7),
-        );
+        wizard.set_reboot_ahead(plan.steps.iter().any(|s| {
+            matches!(s.action, StepAction::Drivers(_) | StepAction::DriversAll) || s.phase == 7
+        }));
         let manual: Vec<SharedString> = plan.manual.iter().map(|m| m.as_str().into()).collect();
         wizard.set_manual(model(manual));
         let errors_text: Vec<SharedString> =

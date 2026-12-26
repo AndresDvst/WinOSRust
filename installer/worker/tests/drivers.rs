@@ -251,3 +251,73 @@ fn the_search_runs_the_pinned_script_and_reads_its_json() {
         Search::Failed(_)
     ));
 }
+
+fn all() -> Step {
+    Step {
+        action: StepAction::DriversAll,
+        ..drivers(&[])
+    }
+}
+
+#[test]
+fn installing_everything_sends_no_ids_and_names_what_went_in() {
+    let text = format!(
+        "\u{feff}found {NV}\r\ntitle {NV} NVIDIA - Display - 32.0.15.6094\r\nfound {RT}\r\ntitle {RT} Realtek - MEDIA - 6.0.9600.1\r\nok {NV}\r\nok {RT}\r\n"
+    );
+    let (mut s, dir) = system(shell(0, &text));
+    let out = s.run("r1", &all(), &attempt(&dir));
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    assert_eq!(
+        s.runner.jobs[0],
+        serde_json::json!({ "all": true, "ids": [] })
+    );
+    assert_eq!(
+        out.tail.last().map(String::as_str),
+        Some("Instalados: NVIDIA - Display - 32.0.15.6094, Realtek - MEDIA - 6.0.9600.1.")
+    );
+
+    let (mut s, dir) = system(shell(0, ""));
+    let out = s.run("r1", &all(), &attempt(&dir));
+    assert_eq!(out.status, StepStatus::Ok);
+    assert_eq!(
+        out.tail.last().map(String::as_str),
+        Some("Windows Update no ofrece ningún driver nuevo.")
+    );
+}
+
+#[test]
+fn drivers_windows_update_no_longer_offers_end_ok_with_a_clear_note() {
+    let (mut s, dir) = system(shell(0, &format!("found {RT}\r\n")));
+    let out = s.run("r1", &drivers(&[NV, GONE]), &attempt(&dir));
+    assert_eq!(out.status, StepStatus::Ok);
+    assert_eq!(
+        out.tail.last().map(String::as_str),
+        Some(
+            "Windows Update ya no ofrece ninguno de los 2 drivers elegidos; puede que ya estén instalados."
+        )
+    );
+}
+
+#[test]
+fn a_cut_short_install_keeps_what_it_managed() {
+    let text = format!("found {NV}\r\ntitle {NV} NVIDIA - Display\r\nok {NV}\r\nreboot\r\n");
+    let (mut s, dir) = system(Shell {
+        timed_out: true,
+        write: text.clone(),
+        ..Shell::default()
+    });
+    let out = s.run("r1", &drivers(&[NV, RT]), &attempt(&dir));
+    assert_eq!(out.status, StepStatus::Failed);
+    let tail = out.tail.join("\n");
+    assert!(tail.contains("min"), "{tail}");
+    assert!(tail.contains("Instalados: NVIDIA - Display."), "{tail}");
+    assert!(tail.contains("reiniciar"), "{tail}");
+
+    let (mut s, dir) = system(shell(1, &text));
+    let out = s.run("r1", &drivers(&[NV]), &attempt(&dir));
+    assert_eq!(out.status, StepStatus::Failed);
+    assert_eq!(out.code, Some(1));
+    let tail = out.tail.join("\n");
+    assert!(tail.contains("Instalados: NVIDIA - Display."), "{tail}");
+    assert!(tail.contains("reiniciar"), "{tail}");
+}

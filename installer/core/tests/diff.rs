@@ -128,7 +128,7 @@ fn the_same_selection_changes_nothing() {
         &[],
     );
     s.tweak_level = Some(TweakLevel::Medio);
-    s.drivers = vec!["wu-1".into()];
+    s.drivers = vec!["11111111-1111-4111-8111-111111111111".into()];
     s.appx_remove = BTreeSet::from(["Microsoft.BingNews".to_string()]);
     let state = applied(&cat, &s);
     let c = changes(&cat, &state, &s);
@@ -445,7 +445,7 @@ fn a_machine_wide_post_is_triggered_too() {
 fn a_failed_drivers_step_is_offered_again() {
     let cat = Catalog::embedded();
     let mut s = sel(&[], &[]);
-    s.drivers = vec!["wu-1".into()];
+    s.drivers = vec!["11111111-1111-4111-8111-111111111111".into()];
     let state = applied_with(&cat, &s, &[("drivers", StepStatus::Failed)]);
     let c = changes(&cat, &state, &s);
     assert_eq!(step_ids(&c), ["restore", "drivers", "summary"]);
@@ -455,16 +455,18 @@ fn a_failed_drivers_step_is_offered_again() {
 fn only_new_drivers_are_installed() {
     let cat = Catalog::embedded();
     let mut before = sel(&[], &[]);
-    before.drivers = vec!["wu-1".into()];
+    before.drivers = vec!["11111111-1111-4111-8111-111111111111".into()];
     let state = applied(&cat, &before);
     assert!(changes(&cat, &state, &before).plan.steps.is_empty());
     let mut after = before.clone();
-    after.drivers.push("wu-2".into());
+    after
+        .drivers
+        .push("22222222-2222-4222-8222-222222222222".into());
     let c = changes(&cat, &state, &after);
     assert_eq!(step_ids(&c), ["restore", "drivers", "summary"]);
     assert_eq!(
         c.plan.steps[1].action,
-        StepAction::Drivers(vec!["wu-2".into()])
+        StepAction::Drivers(vec!["22222222-2222-4222-8222-222222222222".into()])
     );
 }
 

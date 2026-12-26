@@ -20,7 +20,7 @@ use winosrust_app::ui::{self, Options};
 use winosrust_app::{AppWindow, DriverScan, StepState, Wizard};
 use winosrust_core::catalog::Catalog;
 use winosrust_core::drivers::Search;
-use winosrust_core::hw::{Device, vendors_of};
+use winosrust_core::hw::{Detected, Device, vendors_of};
 use winosrust_core::plan::{Plan, Step};
 use winosrust_core::rules::Env;
 use winosrust_core::run::StepStatus;
@@ -104,6 +104,8 @@ pub struct TestHost {
     pub search: Mutex<Search>,
     pub searches: AtomicUsize,
     pub search_gate: Option<Arc<Gate>>,
+    pub search_panics: AtomicBool,
+    pub hardware_error: Mutex<Option<String>>,
 }
 
 impl TestHost {
@@ -134,6 +136,8 @@ impl TestHost {
             search: Mutex::new(Search::Found(fake::updates())),
             searches: AtomicUsize::new(0),
             search_gate: None,
+            search_panics: AtomicBool::new(false),
+            hardware_error: Mutex::new(None),
         }
     }
 
@@ -283,13 +287,17 @@ impl Host for TestHost {
         Ok(())
     }
 
-    fn hardware(&self, _: &Catalog) -> (Vec<Device>, Env) {
+    fn hardware(&self, _: &Catalog) -> Detected {
         let devices = self.devices.lock().expect("devices").clone();
         let env = Env {
             vendors: vendors_of(&devices),
             appx: BTreeSet::new(),
         };
-        (devices, env)
+        Detected {
+            devices,
+            env,
+            error: self.hardware_error.lock().expect("error").clone(),
+        }
     }
 
     fn search_drivers(&self) -> Search {
@@ -297,6 +305,7 @@ impl Host for TestHost {
             gate.pass();
         }
         self.searches.fetch_add(1, Ordering::SeqCst);
+        assert!(!self.search_panics.load(Ordering::SeqCst), "search crashed");
         self.search.lock().expect("search").clone()
     }
 }
