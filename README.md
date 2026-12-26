@@ -82,6 +82,25 @@ irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/revert.ps1 
 
 En quién confías: en la cuenta de GitHub del proyecto y en cómo se publican sus versiones (lo que se exige antes de publicar está en «Publicar una versión»). El SHA-256 solo protege de una descarga rota, porque el exe y `SHA256SUMS` vienen del mismo sitio. La firma del exe es una segunda capa: mientras no vaya firmado, el comando avisa antes de abrirlo.
 
+### ISO personal (avanzado)
+
+Opcional: todavía no se ha probado en hardware real. `scripts/build-iso.ps1` crea, a partir de la ISO oficial de Windows 11, una ISO propia con WinOSRust ya preparado:
+
+- comprueba el SHA-256 de la ISO con el que le das (el que publica Microsoft);
+- copia `winosrust.exe` a `Program Files\WinOSRust` dentro de cada edición de `install.wim` (o solo de las que indiques con `-Index`);
+- añade la entrada `WinOSRustStartup` en `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`, que abre `winosrust.exe --startup` cada vez que alguien inicia sesión, y la marca `HKLM\SOFTWARE\WinOSRust` (`Base = image`);
+- activa `BypassNRO`, para poder seguir la instalación sin conexión;
+- añade `iso/autounattend.xml`: instalación en español de México y sin las pantallas de cuenta de Microsoft. La cuenta local la creas tú durante la instalación; no lleva claves de producto ni contraseñas.
+
+Necesita Windows PowerShell 5.1 abierto como administrador, unos 15 GB libres en la carpeta de la ISO nueva y `oscdimg.exe` del Windows ADK. No descarga nada:
+
+```powershell
+winget install --id Microsoft.WindowsADK -e --override "/quiet /features OptionId.DeploymentTools"
+powershell -ExecutionPolicy Bypass -File scripts\build-iso.ps1 -Iso <ISO oficial> -IsoSha256 <SHA-256> -Exe <winosrust.exe> -Output <ISO nueva>
+```
+
+«No volver a mostrar» todavía no quita la entrada de inicio. Para quitarla a mano, desde un administrador: `reg delete HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run /v WinOSRustStartup /f`.
+
 ## Usage
 
 ### One-line command
@@ -105,6 +124,25 @@ irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/revert.ps1 
 
 Who you trust: the project's GitHub account and how its releases are published (the pre-publish checklist is under «Publicar una versión» / Releasing). The SHA-256 only protects against a broken download, because the exe and `SHA256SUMS` come from the same place. The exe's signature is a second layer: until the exe is signed, the command warns you before it opens it.
 
+### Personal ISO (advanced)
+
+Optional: it has not been tested on real hardware yet. `scripts/build-iso.ps1` turns the official Windows 11 ISO into your own ISO with WinOSRust ready:
+
+- it checks the ISO's SHA-256 against the one you give it (the one Microsoft publishes);
+- it copies `winosrust.exe` to `Program Files\WinOSRust` inside every edition of `install.wim` (or only the ones you pass with `-Index`);
+- it adds the `WinOSRustStartup` entry under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`, which opens `winosrust.exe --startup` every time someone signs in, and the `HKLM\SOFTWARE\WinOSRust` marker (`Base = image`);
+- it turns on `BypassNRO`, so setup can carry on offline;
+- it adds `iso/autounattend.xml`: Mexican Spanish setup without the Microsoft account screens. You create the local account yourself during setup; there are no product keys and no passwords.
+
+It needs Windows PowerShell 5.1 run as administrator, about 15 GB free in the new ISO's folder and `oscdimg.exe` from the Windows ADK. It downloads nothing:
+
+```powershell
+winget install --id Microsoft.WindowsADK -e --override "/quiet /features OptionId.DeploymentTools"
+powershell -ExecutionPolicy Bypass -File scripts\build-iso.ps1 -Iso <official ISO> -IsoSha256 <SHA-256> -Exe <winosrust.exe> -Output <new ISO>
+```
+
+«No volver a mostrar» (don't show again) does not remove the startup entry yet. To remove it by hand, from an administrator: `reg delete HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run /v WinOSRustStartup /f`.
+
 ## Qué no hace
 
 - No reparte imágenes de Windows. Cada uno usa su ISO oficial de Microsoft y su propia licencia de Windows.
@@ -116,21 +154,53 @@ WinOSRust no es un proyecto de Microsoft ni está afiliado a Microsoft. Windows 
 
 ## Publicar una versión
 
+Al subir una etiqueta igual a la versión de `Cargo.toml` (por ejemplo `git tag v0.1.0` y `git push origin v0.1.0`), `.github/workflows/release.yml` publica la versión:
+
+- en `windows-latest` pasa `cargo fmt`, clippy y las pruebas, y la puerta `cargo test -p winosrust-core --test bootstrap -- --ignored`, que falla mientras `run.ps1` y `revert.ps1` no exijan la firma (`$RequireSignature = $true`);
+- compila `winosrust.exe`, lo firma con SignPath y comprueba con `scripts/check-signature.ps1` que la firma es válida, lleva sello de tiempo y es del firmante de `WINOSRUST_SIGNER`;
+- si SignPath no está configurado, falla antes de publicar: nunca sale un exe sin firmar;
+- adjunta `winosrust.exe`, `SHA256SUMS` y `winosrust-X.Y.Z-src.tar.gz`, el código de la etiqueta con todas sus dependencias (`cargo vendor`), como pide la GPL-3.0 del exe. Las notas enlazan al código de la etiqueta;
+- `run.ps1` y `revert.ps1` todavía no se adjuntan.
+
+Lanzarlo a mano (Actions › Release › Run workflow) es un ensayo: compila, prueba y prepara los archivos, pero no firma ni publica.
+
+Configurar SignPath, una vez, cuando el repositorio sea público:
+
+1. Pedir el programa gratuito de código abierto de SignPath Foundation y crear el proyecto `WinOSRust` con la política `release-signing` (si se llaman de otra forma, van en las variables `SIGNPATH_PROJECT_SLUG` y `SIGNPATH_SIGNING_POLICY_SLUG`).
+2. En Settings › Secrets and variables › Actions, crear la variable `SIGNPATH_ORGANIZATION_ID` y el secreto `SIGNPATH_API_TOKEN` (el token de un usuario de CI de SignPath que pueda enviar solicitudes al proyecto).
+3. Crear la variable `WINOSRUST_SIGNER` con el sujeto del certificado, que se compara con `-like` (por ejemplo `CN=SignPath Foundation,*`, el mismo `$Signer` de `run.ps1` y `revert.ps1`).
+
 Antes de publicar los comandos de una línea:
 
 - 2FA en la cuenta de GitHub;
 - etiquetas `v*` protegidas;
 - versiones inmutables activadas en el repositorio;
-- la release pasa `cargo test -p winosrust-core --test bootstrap -- --ignored`, que falla mientras `run.ps1` y `revert.ps1` no exijan la firma (`$RequireSignature = $true`). `release.yml` (M11) lo ejecutará.
+- `$RequireSignature = $true` en `run.ps1` y `revert.ps1`; mientras no, la puerta de arriba para la release.
 
 Para probar los comandos sin red, `-From` se lee de la línea de comandos del proceso de PowerShell, no de variables de la sesión. La forma admitida es `powershell -File run.ps1 -From <carpeta>` (o `-From:<carpeta>`), con una carpeta de un disco local que tenga `winosrust.exe` y `SHA256SUMS`.
 
-Releasing, before publishing the one-line commands:
+Releasing: pushing a tag equal to the version in `Cargo.toml` (for example `git tag v0.1.0` and `git push origin v0.1.0`) makes `.github/workflows/release.yml` publish the release:
+
+- on `windows-latest` it runs `cargo fmt`, clippy and the tests, plus the gate `cargo test -p winosrust-core --test bootstrap -- --ignored`, which fails until `run.ps1` and `revert.ps1` require the signature (`$RequireSignature = $true`);
+- it builds `winosrust.exe`, signs it with SignPath and checks with `scripts/check-signature.ps1` that the signature is valid, timestamped and from the `WINOSRUST_SIGNER` signer;
+- if SignPath is not set up, it fails before publishing: an unsigned exe is never released;
+- it attaches `winosrust.exe`, `SHA256SUMS` and `winosrust-X.Y.Z-src.tar.gz`, the tag's source with every dependency (`cargo vendor`), as the exe's GPL-3.0 requires. The notes link to the tag's source;
+- `run.ps1` and `revert.ps1` are not attached yet.
+
+Running it by hand (Actions › Release › Run workflow) is a dry run: it builds, tests and prepares the files, but neither signs nor publishes.
+
+Setting up SignPath, once, when the repository is public:
+
+1. Apply to the SignPath Foundation free open source programme and create the `WinOSRust` project with the `release-signing` policy (other names go in the `SIGNPATH_PROJECT_SLUG` and `SIGNPATH_SIGNING_POLICY_SLUG` variables).
+2. Under Settings › Secrets and variables › Actions, add the `SIGNPATH_ORGANIZATION_ID` variable and the `SIGNPATH_API_TOKEN` secret (the token of a SignPath CI user allowed to submit requests to the project).
+3. Add the `WINOSRUST_SIGNER` variable with the certificate subject, matched with `-like` (for example `CN=SignPath Foundation,*`, the same `$Signer` as in `run.ps1` and `revert.ps1`).
+
+Before publishing the one-line commands:
 
 - 2FA on the GitHub account;
 - protected `v*` tags;
 - immutable releases turned on for the repository;
-- the release passes `cargo test -p winosrust-core --test bootstrap -- --ignored`, which fails until `run.ps1` and `revert.ps1` require the signature (`$RequireSignature = $true`). `release.yml` (M11) will run it.
+- `$RequireSignature = $true` in `run.ps1` and `revert.ps1`; until then, the gate above stops the release.
 
 To test the commands offline, `-From` is read from the PowerShell process command line, not from session variables. The supported way is `powershell -File run.ps1 -From <dir>` (or `-From:<dir>`), with a folder on a fixed local drive that holds `winosrust.exe` and `SHA256SUMS`.
 

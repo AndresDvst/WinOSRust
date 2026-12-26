@@ -1,0 +1,161 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $App = @((cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json).packages | Where-Object { $_.name -eq 'winosrust-app' })
+          if ($LASTEXITCODE -ne 0 -or $App.Count -ne 1) { throw 'cargo metadata does not list winosrust-app once.' }
+          $Version = $App[0].version
+          if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw "Unexpected version $Version." }
+          if ($env:EVENT -eq 'push' -and $env:TAG -cne "v$Version") { throw "The tag $env:TAG is not v$Version, the version in Cargo.toml." }
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "version=$Version"
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - if: github.event_name == 'push'
+        run: cargo test -p winosrust-core --test bootstrap --locked -- --ignored
+      - run: cargo build --release --locked -p winosrust-app
+      - id: unsigned
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: unsigned
+          path: target/release/winosrust.exe
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - if: github.event_name == 'push'
+        env:
+          ORGANIZATION: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+          SIGNER: ${{ vars.WINOSRUST_SIGNER }}
+        run: |
+          if (-not $env:ORGANIZATION -or $env:TOKEN -ne 'true') { throw 'SignPath is not configured (variable SIGNPATH_ORGANIZATION_ID, secret SIGNPATH_API_TOKEN): an unsigned exe is never published.' }
+          if (-not $env:SIGNER) { throw 'Set the repository variable WINOSRUST_SIGNER to the subject of the signing certificate.' }
+      - if: github.event_name == 'push' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'WinOSRust' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ needs.build.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist
+      - if: github.event_name == 'push'
+        env:
+          SIGNER: ${{ vars.WINOSRUST_SIGNER }}
+        run: ./scripts/check-signature.ps1 -Path dist/winosrust.exe -Subject $env:SIGNER
+      - if: github.event_name != 'push'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: unsigned
+          path: dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: winosrust-exe
+          path: dist/winosrust.exe
+          if-no-files-found: error
+
+  source:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="winosrust-$VERSION-src"
+          out="$RUNNER_TEMP/$name"
+          mkdir -p dist "$out"
+          git archive --format=tar HEAD | tar -x -C "$out"
+          printf '\n' >> "$out/.cargo/config.toml"
+          (cd "$out" && cargo vendor --locked --versioned-dirs vendor) >> "$out/.cargo/config.toml"
+          tar --sort=name --owner=0 --group=0 --numeric-owner -czf "dist/$name.tar.gz" -C "$RUNNER_TEMP" "$name"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: source
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push'
+    needs: [build, sign, source]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: winosrust-exe
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: source
+          path: dist
+      - working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+          REPO: ${{ github.repository }}
+          SERVER: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+          src="winosrust-$VERSION-src.tar.gz"
+          sha256sum winosrust.exe "$src" > SHA256SUMS
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          Código fuente de esta versión / Source code of this release: $SERVER/$REPO/tree/$TAG
+
+          \`winosrust.exe\` se distribuye bajo la GPL-3.0. \`$src\` trae el código de esta etiqueta con todas sus dependencias (\`cargo vendor\`).
+
+          \`winosrust.exe\` is distributed under the GPL-3.0. \`$src\` holds the source of this tag with every dependency (\`cargo vendor\`).
+
+          Comprueba el SHA-256 con \`SHA256SUMS\`. / Check the SHA-256 against \`SHA256SUMS\`.
+          EOF
+          gh release create "$TAG" -R "$REPO" --verify-tag --title "WinOSRust $TAG" --notes-file "$RUNNER_TEMP/notes.md" winosrust.exe SHA256SUMS "$src"
