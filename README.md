@@ -59,6 +59,52 @@ Estado: diseño. Todavía no hay código.
 
 El catálogo cambia según maduran los programas: algunos están en seguimiento y entrarán más adelante.
 
+## Uso
+
+### Comando de una línea
+
+Abre PowerShell (el normal, no el de administrador) y ejecuta:
+
+```powershell
+irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/run.ps1 | iex
+```
+
+- Baja `winosrust.exe` y `SHA256SUMS` de la última versión a una carpeta nueva dentro de tu `%TEMP%`, comprueba el SHA-256 y, si el exe va firmado, su firma.
+- Abre el asistente con `--once`. Él mismo pide permiso de administrador cuando lo necesita.
+- Sigue después de los reinicios. Al terminar se borra y solo deja el registro de deshacer y los logs en `%ProgramData%\WinOSRust`.
+- Desde un PowerShell de administrador, los pasos de scoop se omiten: scoop no se instala como administrador.
+
+Para deshacer los ajustes, las piezas de WinRust y las asociaciones (las apps se quedan):
+
+```powershell
+irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/revert.ps1 | iex
+```
+
+El SHA-256 protege de una descarga rota, no de una versión publicada con malas intenciones: el exe y `SHA256SUMS` vienen del mismo sitio. La protección de verdad es la firma del exe. Hasta que vaya firmado, Windows SmartScreen puede avisar, y el comando lo dice con un aviso antes de abrirlo.
+
+## Usage
+
+### One-line command
+
+Open PowerShell (a normal one, not an administrator one) and run:
+
+```powershell
+irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/run.ps1 | iex
+```
+
+- It downloads `winosrust.exe` and `SHA256SUMS` from the latest release into a new folder inside your `%TEMP%`, checks the SHA-256 and, once the exe is signed, its signature.
+- It opens the wizard with `--once`. The wizard asks for administrator rights itself when it needs them.
+- It carries on after reboots. When it finishes it deletes itself and leaves only the undo record and the logs in `%ProgramData%\WinOSRust`.
+- From an administrator PowerShell, the scoop steps are skipped: scoop does not install as administrator.
+
+To undo the tweaks, the WinRust components and the file associations (apps stay installed):
+
+```powershell
+irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/revert.ps1 | iex
+```
+
+The SHA-256 protects against a broken download, not against a malicious release: the exe and `SHA256SUMS` come from the same place. The real protection is the exe's signature. Until it is signed, Windows SmartScreen may warn you, and the command says so before it opens the wizard.
+
 ## Qué no hace
 
 - No reparte imágenes de Windows. Cada uno usa su ISO oficial de Microsoft y su propia licencia de Windows.
