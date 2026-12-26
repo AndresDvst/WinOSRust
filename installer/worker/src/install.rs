@@ -10,7 +10,7 @@ use winosrust_core::state::UndoEntry;
 use winosrust_core::task::{SELF_INSTALL_SCRIPT, UNINSTALL_KEY};
 
 use crate::exec::Outcome;
-use crate::files::{ensure_dir, machine_run, now};
+use crate::files::{ensure_dir, machine_run, note_error, now};
 use crate::process::{CmdResult, Runner};
 use crate::resume::remove_task;
 use crate::system::SCRIPTS;
@@ -240,15 +240,8 @@ pub fn uninstall_self(
             )
         })?;
     }
-    let unregistered = (|| {
-        register(runner, root, install, &machine.join(SCRIPTS), true)?;
-        remove_task(runner, root, machine, true)?;
-        let version = install.dir.join(VERSION_FILE);
-        match fs::remove_file(&version) {
-            Err(err) if err.kind() != io::ErrorKind::NotFound => Err(failed(&version, err)),
-            _ => Ok(()),
-        }
-    })();
+    let unregistered = remove_task(runner, root, machine, true)
+        .and_then(|()| register(runner, root, install, &machine.join(SCRIPTS), true).map(drop));
     if let Err(err) = unregistered {
         if moved && let Err(back) = files.rename(&old, &exe) {
             return Err(format!(
@@ -257,6 +250,12 @@ pub fn uninstall_self(
             ));
         }
         return Err(err);
+    }
+    let version = install.dir.join(VERSION_FILE);
+    if let Err(err) = fs::remove_file(&version)
+        && err.kind() != io::ErrorKind::NotFound
+    {
+        let _ = note_error(machine, None, &failed(&version, err));
     }
     let mut removed = Removed::Now;
     if moved && files.delete(&old).is_err() {

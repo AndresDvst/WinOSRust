@@ -13,6 +13,7 @@ use winosrust_core::run::StepStatus;
 use winosrust_core::state::UndoEntry;
 use winosrust_core::task::{RESUME_TASK, SELF_INSTALL_SCRIPT, UNINSTALL_KEY};
 use winosrust_worker::exec::{Attempt, Executor};
+use winosrust_worker::files::ERROR;
 use winosrust_worker::holds_exe;
 use winosrust_worker::install::{
     Copied, Install, Removal, Removed, VERSION_FILE, copy_verified, copy_with, uninstall_self,
@@ -307,7 +308,7 @@ fn uninstalling_unregisters_drops_the_task_even_without_a_mark_and_removes_the_f
     let removed =
         uninstall_self(&mut runner, &root(), &install, &machine, &mut files).expect("uninstall");
     assert_eq!(removed, Removed::Now);
-    let [script, query, delete] = runner.seen.as_slice() else {
+    let [query, delete, script] = runner.seen.as_slice() else {
         panic!("{:?}", runner.seen);
     };
     assert!(script.args.iter().any(|a| a == "-Remove"), "{script:?}");
@@ -390,7 +391,7 @@ fn a_folder_that_holds_more_than_us_is_left_in_place() {
 fn a_failed_unregistration_keeps_the_exe() {
     let (_, install, machine) = installed("uninstall-fails");
     let mut runner = Script {
-        codes: VecDeque::from([1]),
+        codes: VecDeque::from([1, 1]),
         seen: Vec::new(),
     };
     let mut files = Files::default();
@@ -404,6 +405,46 @@ fn a_failed_unregistration_keeps_the_exe() {
     assert!(left.iter().all(|n| !n.contains(".old-")), "{left:?}");
     assert!(install.dir.join(VERSION_FILE).exists());
     assert!(files.later.is_empty());
+}
+
+#[test]
+fn a_task_that_cannot_be_dropped_puts_the_exe_back_still_registered() {
+    let (_, install, machine) = installed("task-stuck");
+    let mut runner = Script {
+        codes: VecDeque::from([0, 1]),
+        seen: Vec::new(),
+    };
+    let mut files = Files::default();
+    let result = uninstall_self(&mut runner, &root(), &install, &machine, &mut files);
+    assert!(result.is_err());
+    let [query, delete] = runner.seen.as_slice() else {
+        panic!("{:?}", runner.seen);
+    };
+    assert_eq!(query.args, ["/Query", "/TN", RESUME_TASK]);
+    assert_eq!(delete.args, ["/Delete", "/TN", RESUME_TASK, "/F"]);
+    assert!(install.dir.join("winosrust.exe").exists());
+    assert!(install.dir.join(VERSION_FILE).exists());
+    assert!(files.later.is_empty());
+}
+
+#[test]
+fn a_version_file_that_cannot_be_removed_only_adds_a_note() {
+    let (_, install, machine) = installed("version-stuck");
+    let version = install.dir.join(VERSION_FILE);
+    fs::remove_file(&version).expect("version");
+    fs::create_dir_all(version.join("busy")).expect("version as a folder");
+    let removed = uninstall_self(
+        &mut Script::default(),
+        &root(),
+        &install,
+        &machine,
+        &mut Files::default(),
+    )
+    .expect("uninstall");
+    assert_eq!(removed, Removed::Now);
+    assert!(!install.dir.join("winosrust.exe").exists());
+    let noted = fs::read_to_string(machine.join(ERROR)).expect("note");
+    assert!(noted.contains(VERSION_FILE), "{noted}");
 }
 
 #[test]
