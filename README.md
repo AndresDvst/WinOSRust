@@ -4,7 +4,11 @@ Instalador gráfico, escrito en Rust, para dejar Windows 11 más ligero: cambia 
 
 Estado: el código del asistente (ajustes, drivers, apps, terminal, apps opcionales, deshacer, reanudar tras reiniciar, forma instalada, comando de una línea e ISO) existe y tiene pruebas automáticas. Todavía no hay ninguna versión publicada: se está probando en Windows 11 real y algunas partes aún no están verificadas en hardware real. El exe firmado se publicará cuando el firmado de código con SignPath Foundation esté configurado.
 
+Política de firma de código y privacidad: [Política de firma de código](#política-de-firma-de-código) · [Privacidad](#privacidad).
+
 Status: the wizard code (tweaks, drivers, apps, terminal, optional apps, undo, resume after reboot, installed form, one-line command and ISO) exists and has automated tests. There is no published release yet: it is being tested on real Windows 11, and some parts are not yet verified on real hardware. The signed exe will be published once code signing with SignPath Foundation is set up.
+
+Code signing policy and privacy: [Code signing policy](#code-signing-policy) · [Privacy](#privacy).
 
 ## Cómo funciona
 
@@ -211,6 +215,54 @@ The CI Windows job runs the same `cargo test --workspace --locked` on `windows-l
 ## Avisos
 
 WinOSRust no es un proyecto de Microsoft ni está afiliado a Microsoft. Windows es una marca de Microsoft. Los programas del catálogo son de terceros, cada uno con su licencia; WinOSRust solo los instala desde sus fuentes oficiales.
+
+## Política de firma de código
+
+Free code signing provided by SignPath.io, certificate by SignPath Foundation ([about.signpath.io](https://about.signpath.io) · [signpath.org](https://signpath.org)).
+
+Las versiones firmadas empezarán cuando el proyecto sea aceptado en el programa de SignPath Foundation. Hasta entonces, las versiones son betas sin firmar (la primera es una beta) y Windows SmartScreen puede avisar al abrirlas.
+
+Roles:
+
+- **Committers and reviewers** (escriben y revisan el código): el dueño del repositorio, [AndresDvst](https://github.com/AndresDvst).
+- **Approvers** (aprueban la firma): el dueño del repositorio, [AndresDvst](https://github.com/AndresDvst).
+
+Cada solicitud de firma se aprueba a mano. Solo se firman los builds de las GitHub Actions de este repositorio, en runners alojados por GitHub. Las contribuciones externas se revisan antes de fusionarlas.
+
+## Privacidad
+
+WinOSRust no tiene telemetría y no envía nada al proyecto. Solo se conecta cuando hace falta para lo que eliges o abres:
+
+- para descargar los programas que seleccionas, desde sus fuentes oficiales, GitHub Releases (también el comando de una línea, cuando exista), winget y scoop. El instalador de scoop y los de algunos programas se bajan de GitHub (`raw.githubusercontent.com`);
+- los drivers del fabricante de tu gráfica o procesador (NVIDIA, AMD), si los eliges;
+- Windows Update, al buscar o instalar drivers;
+- los logotipos de las apps, desde sus sitios oficiales o GitHub: solo imágenes, cuando abres las pantallas de apps. No se descargan si ejecutas WinOSRust como administrador.
+
+Esas peticiones llegan a cada tercero con los datos normales de red: la dirección IP y el user agent de curl. Los IDs de hardware que se usan para emparejar drivers se quedan en el PC; WinOSRust no los envía a nadie. Windows Update sí consulta a Microsoft al buscar drivers, como siempre hace Windows. Los programas que instalas tienen sus propias conexiones, que WinOSRust no controla.
+
+## Code signing policy
+
+Free code signing provided by SignPath.io, certificate by SignPath Foundation ([about.signpath.io](https://about.signpath.io) · [signpath.org](https://signpath.org)).
+
+Signed releases will start once the project is accepted into the SignPath Foundation programme. Until then, releases are unsigned betas (the first one is a beta) and Windows SmartScreen may warn when they are opened.
+
+Roles:
+
+- **Committers and reviewers** (write and review the code): the repository owner, [AndresDvst](https://github.com/AndresDvst).
+- **Approvers** (approve the signing): the repository owner, [AndresDvst](https://github.com/AndresDvst).
+
+Each signing request is approved manually. Only builds from this repository's GitHub Actions on GitHub-hosted runners are signed. Outside contributions are reviewed before they are merged.
+
+## Privacy
+
+WinOSRust has no telemetry and sends nothing to the project. It only connects when needed for what you choose or open:
+
+- to download the programs you select, from their official sources, GitHub Releases (also the one-line command, once it exists), winget and scoop. The scoop installer and some programs' installers are fetched from GitHub (`raw.githubusercontent.com`);
+- the drivers from your graphics or processor maker (NVIDIA, AMD), if you choose them;
+- Windows Update, when searching for or installing drivers;
+- the apps' logos, from their official sites or GitHub: images only, when you open the app screens. They are not downloaded when you run WinOSRust as administrator.
+
+These requests reach each third party with the usual network data: the IP address and the curl user agent. The hardware IDs used to match drivers stay on the PC; WinOSRust does not send them to anyone. Windows Update does contact Microsoft when searching for drivers, as Windows always does. The programs you install have their own connections, which WinOSRust does not control.
 
 ## Publicar una versión
 
