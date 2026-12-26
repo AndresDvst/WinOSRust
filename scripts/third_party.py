@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import hashlib
+import html
 import json
+import os
 import re
 import subprocess
 import sys
@@ -16,6 +18,8 @@ LICENCE_FILE = re.compile(r"(?i)^(licen[cs]e|copying|copyright|notice|unlicense)
 STANDARD = ["MIT", "Apache-2.0", "ISC", "MPL-2.0", "BSL-1.0"]
 SLINT = "LicenseRef-Slint-Royalty-free-2.0"
 WIDTH = 80
+HEADERS = {"color_quant": "src/lib.rs"}
+CHROMIUM = "The Chromium Authors"
 
 
 def cargo(*args):
@@ -46,18 +50,44 @@ def linked():
     return found
 
 
+def inside(path, folder):
+    return path.resolve().is_relative_to(folder.resolve())
+
+
 def licence_files(package):
     folder = Path(package["manifest_path"]).parent
     paths = set()
     for entry in folder.iterdir():
-        if LICENCE_FILE.match(entry.name):
-            if entry.is_dir():
-                paths.update(p for p in entry.rglob("*") if p.is_file())
-            else:
-                paths.add(entry)
+        if not LICENCE_FILE.match(entry.name) or entry.is_symlink() and not inside(entry, folder):
+            continue
+        if entry.is_dir():
+            for top, dirs, files in os.walk(entry, followlinks=False):
+                paths.update(Path(top) / f for f in files)
+        else:
+            paths.add(entry)
     if package.get("license_file"):
-        paths.add((folder / package["license_file"]).resolve())
+        paths.add(folder / package["license_file"])
+    paths = {p for p in paths if p.is_file() and inside(p, folder)}
+    if SLINT in (package.get("license") or ""):
+        paths = {p for p in paths if "Royalty-free" in p.name}
     return sorted(paths, key=lambda p: str(p.relative_to(folder)).lower()), folder
+
+
+def header(package, name):
+    source = read(Path(package["manifest_path"]).parent / name)
+    found = re.match(r"\s*/\*(.*?)\*/", source, re.S)
+    if not found:
+        sys.exit(f"{package['name']}: no notice comment at the top of {name}")
+    return found.group(1).strip("\n")
+
+
+def has_chromium(package):
+    folder = Path(package["manifest_path"]).parent / "src"
+    for top, dirs, files in os.walk(folder, followlinks=False):
+        for name in files:
+            if name.endswith(".rs") and CHROMIUM in read(Path(top) / name):
+                return True
+    return False
 
 
 class Texts:
@@ -129,12 +159,52 @@ def crate_head(package):
 
 def standard_for(package):
     expression = package.get("license") or ""
-    ids = [i for i in re.split(r"[\s()/]+|\bOR\b|\bAND\b|\bWITH\b", expression) if i]
-    ids = [i for i in ids if i not in ("OR", "AND", "WITH")]
-    missing = [i for i in ids if i not in STANDARD]
-    if not ids or missing:
-        sys.exit(f"{package['name']} {package['version']}: no licence file and no standard text for {missing or expression!r}")
-    return ids
+    ids = [i for i in re.split(r"[\s()/]+", expression) if i and i not in ("OR", "AND", "WITH")]
+    where = f"{package['name']} {package['version']}: no licence file"
+    if ids == ["MIT"]:
+        sys.exit(f"{where}; MIT needs the copyright line, add scripts/notices/crates/{package['name']}.txt")
+    if " AND " in expression or not ids:
+        sys.exit(f"{where} for {expression!r}")
+    if "Apache-2.0" in ids:
+        return "Apache-2.0"
+    if len(ids) == 1 and ids[0] in STANDARD:
+        return ids[0]
+    sys.exit(f"{where} and no standard text for {expression!r}")
+
+
+def std_notices(texts):
+    version = subprocess.run(["rustc", "-V"], capture_output=True, text=True, check=True).stdout.strip()
+    sysroot = subprocess.run(["rustc", "--print", "sysroot"], capture_output=True, text=True, check=True).stdout.strip()
+    lines = [
+        f"Toolchain: {version}",
+        "Licence:   MIT OR Apache-2.0, The Rust Project contributors (https://thanks.rust-lang.org).",
+        "Standard texts in section 2.",
+    ]
+    page_path = Path(sysroot) / "share" / "doc" / "rust" / "COPYRIGHT-library.html"
+    if not page_path.exists():
+        return lines + ["The toolchain has no COPYRIGHT-library.html; see https://github.com/rust-lang/rust/blob/master/COPYRIGHT."]
+    page = read(page_path)
+    tag = lambda text: html.unescape(re.sub(r"<[^>]+>", "", text)).strip()
+    lines += ["Source:    share/doc/rust/COPYRIGHT-library.html of the toolchain.", "", "In-tree files:"]
+    in_tree, _, deps = page.partition('id="out-of-tree-dependencies"')
+    for block in in_tree.split("<b>File/Directory:</b>")[1:]:
+        where = tag(block.split("</p>", 1)[0])
+        licence = re.search(r"<b>License:</b>(.*?)</p>", block, re.S)
+        owners = [tag(c) for c in re.findall(r"<b>Copyright:</b>(.*?)</p>", block, re.S)]
+        lines.append(f"  {where}: {tag(licence.group(1)) if licence else '?'}; " + "; ".join(owners))
+    lines += ["", "Out-of-tree crates used to build the standard library:"]
+    for block in deps.split("<h3>📦 ")[1:]:
+        title = tag(block.split("</h3>", 1)[0])
+        name, version = re.match(r"^(.+?)-(\d+\..*)$", title).groups()
+        lines += ["", f"  {name} {version} (standard library)"]
+        for field in ("Authors", "License"):
+            value = re.search(rf"<b>{field}:</b>(.*?)</p>", block, re.S)
+            if value:
+                lines.append(f"    {field}: {tag(value.group(1))}")
+        for file, text in re.findall(r"<summary><code>(.*?)</code></summary>\s*<pre>(.*?)</pre>", block, re.S):
+            label = f"{name} {version} in the standard library ({tag(file)})"
+            lines += ["", f"    --- {tag(file)} ---"] + texts.block(label, html.unescape(text).strip("\n"))
+    return lines
 
 
 def main():
@@ -193,13 +263,20 @@ def main():
         full += [""] + head
         short += [f"{key[0]} {key[1]} - {package.get('license') or 'see THIRD-PARTY.txt'}"]
         files, folder = licence_files(package)
-        if not files:
-            ids = standard_for(package)
-            full += [f"  No licence file in the crate. Standard text in section 2: {', '.join(ids)}."]
+        override = DATA / "crates" / f"{key[0]}.txt"
+        if SLINT in (package.get("license") or ""):
+            full += [f"  Used under {SLINT}."]
+        if not files and override.exists():
+            full += ["  No licence file in the crate; upstream LICENSE from its repository:", ""]
+            full += texts.block(f"{key[0]} (upstream LICENSE)", read(override))
+        elif not files:
+            full += [f"  No licence file in the crate. Used under {standard_for(package)}; standard text in section 2."]
         for path in files:
             name = str(path.relative_to(folder))
             label = f"{key[0]} {key[1]} ({name})"
             full += ["", f"  --- {name} ---"] + texts.block(label, read(path))
+        if key[0] in HEADERS:
+            full += ["", f"  --- notice at the top of {HEADERS[key[0]]} ---"] + texts.block(f"{key[0]} ({HEADERS[key[0]]})", header(package, HEADERS[key[0]]))
 
     other = rule("7. Other crates in Cargo.lock") + [
         "Not compiled into winosrust.exe: build tools, test tools and other platforms.",
@@ -207,6 +284,20 @@ def main():
     ] + [f"{name} {version}" for name, version in unused]
     full += other
     short += other
+
+    rust = std_notices(texts)
+    full += rule("8. The Rust Standard Library") + rust
+    short += rule("8. The Rust Standard Library") + rust[:3] + ["Full notices in THIRD-PARTY.txt."]
+
+    chromium = [f"{name} {version}" for name, version in used if name.startswith("accesskit") and has_chromium(packages[(name, version)])]
+    credit = rule("9. Chromium code in AccessKit") + [
+        "These crates contain code adapted from Chromium. The crate packages do not",
+        "ship this licence; it is LICENSE.chromium from https://github.com/AccessKit/accesskit",
+        "at the matching release tags.",
+        "",
+    ] + [f"  {c}" for c in chromium]
+    full += credit + [""] + texts.block("LICENSE.chromium", read(DATA / "chromium.txt"))
+    short += credit
 
     OUT.write_text("\n".join(fold(full)).rstrip() + "\n", encoding="utf-8")
     NOTICES.write_text("\n".join(fold(short)).rstrip() + "\n", encoding="utf-8")

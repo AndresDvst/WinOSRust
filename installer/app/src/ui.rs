@@ -291,7 +291,8 @@ fn go(app: &AppWindow, choices: &Choices, run: &Shared, appx: &VecModel<Appx>, t
 
 fn show(app: &AppWindow, run: &Run) {
     if let (Some(board), Some(executor)) = (&run.board, &run.executor) {
-        board.show(app, executor.log(), executor.events(), &executor.boot());
+        let (user, worker) = executor.files();
+        board.show(app, &user, &worker, &executor.boot());
     }
 }
 

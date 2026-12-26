@@ -190,28 +190,23 @@ export component Resume inherits Rectangle {
                             spacing: 8px;
                             alignment: start;
                             go := Button {
-                                text: root.failed ? @tr("Abrir registro") : @tr("Continuar ({})", Wizard.countdown);
-                                icon: root.failed ? Icons.folder : "";
+                                text: root.failed ? @tr("Salir") : @tr("Continuar ({})", Wizard.countdown);
                                 kind: ButtonKind.primary;
                                 size: ButtonSize.big;
                                 clicked => {
                                     if root.failed {
-                                        Wizard.open-log();
+                                        Wizard.quit();
                                     } else {
                                         Wizard.resume-now();
                                     }
                                 }
                             }
                             Button {
-                                text: root.failed ? @tr("Salir") : @tr("Abrir registro");
-                                icon: root.failed ? "" : Icons.folder;
+                                text: @tr("Abrir registro");
+                                icon: Icons.folder;
                                 size: ButtonSize.big;
                                 clicked => {
-                                    if root.failed {
-                                        Wizard.quit();
-                                    } else {
-                                        Wizard.open-log();
-                                    }
+                                    Wizard.open-log();
                                 }
                             }
                         }

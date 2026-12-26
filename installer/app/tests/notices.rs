@@ -97,7 +97,70 @@ fn notices_carry_the_licence_texts() {
         "ISC License",
         "https://creativecommons.org/licenses/by/4.0/",
         "jannuary",
+        "Copyright 2015 The Chromium Authors. All rights reserved.",
+        "The Rust Standard Library",
+        "Copyright (c) 2018 Visly Inc.",
+        "Copyright (c) 1994 Anthony Dekker",
     ] {
         assert!(text.contains(needle), "missing {needle:?}");
     }
+}
+
+fn section<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+    let from = text.find(start).unwrap_or_else(|| panic!("no {start:?}"));
+    let to = text[from..].find(end).map_or(text.len(), |i| from + i);
+    &text[from..to]
+}
+
+#[test]
+fn the_linked_section_lists_the_linked_crates() {
+    for (file, text) in notices() {
+        let linked = section(&text, "\n6. Rust crates\n", "\n7. Other crates");
+        let crates: Vec<&str> = linked
+            .lines()
+            .filter(|l| {
+                l.split(' ')
+                    .nth(1)
+                    .is_some_and(|v| v.chars().next().is_some_and(|c| c.is_ascii_digit()))
+            })
+            .filter(|l| !l.starts_with(' '))
+            .collect();
+        assert!(crates.len() > 100, "{file}: {} crates", crates.len());
+        for name in ["slint", "i-slint-core", "accesskit_windows", "windows-sys"] {
+            assert!(
+                crates.iter().any(|l| l.starts_with(&format!("{name} "))),
+                "{file}: {name} not in the linked section"
+            );
+        }
+    }
+}
+
+#[test]
+fn chromium_code_in_accesskit_is_credited() {
+    let text = &notices()[0].1;
+    let chromium = section(text, "code adapted from Chromium", "\n====");
+    for name in [
+        "accesskit 0.25.2",
+        "accesskit_consumer 0.39.3",
+        "accesskit_windows 0.35.3",
+    ] {
+        assert!(chromium.contains(name), "{name}");
+    }
+    assert!(chromium.contains("Neither the name of Google Inc."));
+}
+
+#[test]
+fn slint_comes_with_its_royalty_free_licence_only() {
+    let text = &notices()[0].1;
+    let linked = section(text, "\n6. Rust crates\n", "\n7. Other crates");
+    assert!(linked.contains("Royalty-free"));
+    assert!(!linked.contains("LicenseRef-Slint-Software-3.0.md"));
+    assert!(!linked.contains("GPL-3.0-only.txt"));
+}
+
+#[test]
+fn crates_without_a_licence_file_say_which_licence_is_used() {
+    let text = &notices()[0].1;
+    let accesskit = section(text, "\naccesskit 0.25.2\n", "\n\n");
+    assert!(accesskit.contains("Used under Apache-2.0"), "{accesskit}");
 }

@@ -60,18 +60,30 @@ fn the_board_reads_rows_and_counters_from_any_log() {
     let board = Board::new(&plan, choices.step_rows(&plan));
     let mut run = Executor::new(&plan);
     while run.tick() {}
-    let log = Log::from_files(&plan, run.events(), run.events());
-    board.show(&app, &log, run.events(), &run.boot());
+    let (mut user, worker) = run.files();
+    let log = Log::from_files(&plan, &user, &worker);
+    let mut forged = worker
+        .iter()
+        .rfind(|e| e.status == StepStatus::Ok)
+        .cloned()
+        .expect("an ok worker step");
+    forged.status = StepStatus::Failed;
+    user.push(forged);
+    board.show(&app, &user, &worker, &run.boot());
     let wizard = app.global::<Wizard>();
     assert_eq!(wizard.get_done() as usize, log.progress(&plan).0);
+    assert!(log.reboot_pending(&run.boot()));
     assert!(wizard.get_done() > 0);
     assert!(wizard.get_reboot_pending());
     assert_eq!(wizard.get_fail_count(), 1);
     assert_eq!(wizard.get_current().id, "");
 
+    assert_eq!(wizard.get_reboot_count(), 1);
+
     run.reboot();
-    board.show(&app, &log, run.events(), &run.boot());
+    board.show(&app, &user, &worker, &run.boot());
     assert!(!wizard.get_reboot_pending());
+    assert_eq!(wizard.get_reboot_count(), 0);
 }
 
 #[test]
@@ -82,7 +94,8 @@ fn a_skipped_step_names_the_kind_and_name_of_what_it_waited_for() {
     let board = Board::new(&plan, choices.step_rows(&plan));
     let mut run = Executor::failing(&plan, &["restore"]);
     while run.tick() {}
-    board.show(&app, run.log(), run.events(), &run.boot());
+    let (user, worker) = run.files();
+    board.show(&app, &user, &worker, &run.boot());
     let rows = board.model();
     let skipped: Vec<_> = rows
         .iter()

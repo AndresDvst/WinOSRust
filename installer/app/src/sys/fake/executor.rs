@@ -36,8 +36,13 @@ impl Executor {
         &self.log
     }
 
-    pub fn events(&self) -> &[Event] {
-        &self.events
+    pub fn files(&self) -> (Vec<Event>, Vec<Event>) {
+        self.events.iter().cloned().partition(|e| {
+            self.plan
+                .steps
+                .iter()
+                .any(|s| s.id == e.step && s.process == Process::User)
+        })
     }
 
     pub fn boot(&self) -> String {

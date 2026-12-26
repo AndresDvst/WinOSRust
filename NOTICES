@@ -1064,3 +1064,26 @@ zlib-rs 0.6.10
 zvariant 5.15.1
 zvariant_derive 5.15.1
 zvariant_utils 4.2.0
+
+============================================================
+8. The Rust Standard Library
+============================================================
+
+Toolchain: rustc 1.99.1 (58cf8f9c3 2026-10-13)
+Licence:   MIT OR Apache-2.0, The Rust Project contributors
+(https://thanks.rust-lang.org).
+Standard texts in section 2.
+Full notices in THIRD-PARTY.txt.
+
+============================================================
+9. Chromium code in AccessKit
+============================================================
+
+These crates contain code adapted from Chromium. The crate packages do not
+ship this licence; it is LICENSE.chromium from
+https://github.com/AccessKit/accesskit
+at the matching release tags.
+
+  accesskit 0.25.2
+  accesskit_consumer 0.39.3
+  accesskit_windows 0.35.3

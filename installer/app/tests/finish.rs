@@ -357,6 +357,12 @@ fn resume_counts_down_and_continues() {
     assert!(!wizard.get_reboot_pending());
     assert_eq!(wizard.get_done(), total);
     assert_eq!(wizard.get_fail_count(), 1);
+    assert_eq!(wizard.get_reboot_count(), 0);
+    assert_eq!(state(&wizard, "drivers"), StepState::Ok);
+    assert_eq!(
+        wizard.get_ok_count() + wizard.get_fail_count() + wizard.get_skip_count(),
+        total
+    );
     assert_eq!(title(&app), "Terminado, con fallos");
     assert_eq!(
         app.global::<Outcome>().invoke_subtitle(false, 1),
@@ -497,8 +503,11 @@ fn resume_without_a_plan_says_so() {
     h.snapshot("s10b-error");
     h.advance(Duration::from_secs(11));
     assert_eq!(wizard.get_screen(), ui::RESUME);
+    let (quits, seen) = counter();
+    wizard.on_quit(move || seen.set(seen.get() + 1));
     h.key(Key::Return);
     assert_eq!(wizard.get_screen(), ui::RESUME);
+    assert_eq!(quits.get(), 1);
     wizard.invoke_resume_now();
     assert_eq!(wizard.get_screen(), ui::RESUME);
 }

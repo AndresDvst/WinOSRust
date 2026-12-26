@@ -202,7 +202,7 @@ impl Log {
         events
     }
 
-    fn reboot_pending(&self, boot_id: &str) -> bool {
+    pub fn reboot_pending(&self, boot_id: &str) -> bool {
         self.last
             .values()
             .any(|(status, boot)| *status == StepStatus::RebootNeeded && boot == boot_id)

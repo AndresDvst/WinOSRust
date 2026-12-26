@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
-use winosrust_core::plan::{Plan, Step};
-use winosrust_core::run::{Event, Log, StepStatus};
+use winosrust_core::plan::{Plan, Process, Step};
+use winosrust_core::run::{Event, Log, StepStatus, owned};
 
 use crate::{AppWindow, PhaseCount, StepRow, StepState, Wizard};
 
@@ -53,9 +53,14 @@ impl Board {
             .and_then(|i| self.rows.row_data(i))
     }
 
-    pub fn show(&self, app: &AppWindow, log: &Log, events: &[Event], boot: &str) {
-        let last: BTreeMap<&str, &Event> = events.iter().map(|e| (e.step.as_str(), e)).collect();
-        let mut reboot_pending = false;
+    pub fn show(&self, app: &AppWindow, user: &[Event], worker: &[Event], boot: &str) {
+        let log = Log::from_files(&self.plan, user, worker);
+        let log = &log;
+        let last: BTreeMap<&str, &Event> = owned(&self.plan, Process::User, user)
+            .chain(owned(&self.plan, Process::Worker, worker))
+            .map(|e| (e.step.as_str(), e))
+            .collect();
+        let mut rebooting = 0;
         let mut current: Option<usize> = None;
         for (i, step) in self.plan.steps.iter().enumerate() {
             let Some(mut row) = self.rows.row_data(i) else {
@@ -75,8 +80,12 @@ impl Board {
                 .flatten();
             row.because = because.as_ref().map(|b| b.name.clone()).unwrap_or_default();
             row.because_kind = because.map(|b| b.kind).unwrap_or_default();
-            if status == Some(StepStatus::RebootNeeded) && event.is_some_and(|e| e.boot == boot) {
-                reboot_pending = true;
+            if status == Some(StepStatus::RebootNeeded) {
+                if event.is_some_and(|e| e.boot == boot) {
+                    rebooting += 1;
+                } else {
+                    row.state = StepState::Ok;
+                }
             }
             if status == Some(StepStatus::Started) && current.is_none() {
                 current = Some(i);
@@ -97,8 +106,8 @@ impl Board {
         wizard.set_ok_count(count(&[StepState::Ok]));
         wizard.set_fail_count(count(&[StepState::Failed]));
         wizard.set_skip_count(count(&[StepState::Skipped, StepState::AlreadyDone]));
-        wizard.set_reboot_count(count(&[StepState::RebootNeeded]));
-        wizard.set_reboot_pending(reboot_pending);
+        wizard.set_reboot_count(rebooting);
+        wizard.set_reboot_pending(log.reboot_pending(boot));
         let mut pending: Vec<PhaseCount> = Vec::new();
         for row in self.rows.iter().filter(|r| r.state == StepState::Pending) {
             match pending.last_mut() {
