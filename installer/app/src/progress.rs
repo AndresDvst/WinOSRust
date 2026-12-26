@@ -2,38 +2,46 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
-use winosrust_core::plan::Plan;
+use winosrust_core::plan::{Plan, Process};
+use winosrust_core::run::{Event, Log, Next, StepStatus, next_action};
 
 use crate::sys::fake;
 use crate::{AppWindow, PhaseCount, StepRow, StepState, Wizard};
 
+const PROCESSES: [Process; 2] = [Process::Worker, Process::User];
+
 pub struct Progress {
-    deps: Vec<Vec<usize>>,
+    plan: Plan,
+    events: Vec<Event>,
+    log: Log,
     rows: Rc<VecModel<StepRow>>,
-    current: Option<usize>,
-    retried: BTreeSet<usize>,
+    current: Option<String>,
+    retried: BTreeSet<String>,
+    boot: u32,
+}
+
+fn state(status: StepStatus) -> StepState {
+    match status {
+        StepStatus::Started => StepState::Started,
+        StepStatus::Ok => StepState::Ok,
+        StepStatus::AlreadyDone => StepState::AlreadyDone,
+        StepStatus::Failed => StepState::Failed,
+        StepStatus::Skipped => StepState::Skipped,
+        StepStatus::RebootNeeded => StepState::RebootNeeded,
+        StepStatus::Retry => StepState::Pending,
+    }
 }
 
 impl Progress {
     pub fn new(plan: &Plan, rows: Vec<StepRow>) -> Self {
-        let index = |id: &String| plan.steps.iter().position(|s| &s.id == id);
-        let deps = plan
-            .steps
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                if s.phase == 9 {
-                    (0..i).collect()
-                } else {
-                    s.deps.iter().filter_map(index).collect()
-                }
-            })
-            .collect();
         Self {
-            deps,
+            plan: plan.clone(),
+            events: Vec::new(),
+            log: Log::default(),
             rows: Rc::new(VecModel::from(rows)),
             current: None,
             retried: BTreeSet::new(),
+            boot: 1,
         }
     }
 
@@ -41,14 +49,18 @@ impl Progress {
         ModelRc::from(self.rows.clone())
     }
 
-    fn state(&self, i: usize) -> StepState {
-        self.rows
-            .row_data(i)
-            .map_or(StepState::Pending, |r| r.state)
+    fn boot_id(&self) -> String {
+        format!("boot-{}", self.boot)
     }
 
-    fn set(&self, i: usize, state: StepState, detail: &str, because: &str) {
-        if let Some(mut row) = self.rows.row_data(i) {
+    fn index(&self, step: &str) -> Option<usize> {
+        self.plan.steps.iter().position(|s| s.id == step)
+    }
+
+    fn set_row(&self, step: &str, state: StepState, detail: &str, because: &str) {
+        if let Some(i) = self.index(step)
+            && let Some(mut row) = self.rows.row_data(i)
+        {
             row.state = state;
             row.detail = detail.into();
             row.because = because.into();
@@ -56,73 +68,113 @@ impl Progress {
         }
     }
 
-    fn pending(&self) -> Option<usize> {
-        (0..self.rows.row_count()).find(|i| self.state(*i) == StepState::Pending)
+    fn record(&mut self, step: &str, status: StepStatus, detail: &str, because: &str) {
+        self.events.push(Event {
+            t: self.events.len() as u64,
+            boot: self.boot_id(),
+            step: step.to_owned(),
+            status,
+            code: None,
+            ms: 0,
+            tail: Vec::new(),
+            undo: Vec::new(),
+        });
+        self.log = Log::from_events(&self.events);
+        self.set_row(step, state(status), detail, because);
     }
 
-    fn blocked(&self, i: usize) -> Option<usize> {
-        if self.rows.row_data(i).is_some_and(|r| r.phase == 9) {
-            return None;
+    fn finish(&mut self, step: &str) {
+        let (status, detail) = fake::outcome(step, self.retried.contains(step));
+        self.record(step, status, detail, "");
+    }
+
+    fn next(&mut self) -> Option<String> {
+        let mut rebooted = false;
+        loop {
+            let boot = self.boot_id();
+            let nexts: Vec<Next> = PROCESSES
+                .iter()
+                .map(|p| next_action(&self.plan, &self.log, *p, &boot))
+                .collect();
+            let first = nexts
+                .iter()
+                .filter_map(|n| match n {
+                    Next::Run(step) | Next::Skip { step, .. } => {
+                        self.index(step).map(|i| (i, n.clone()))
+                    }
+                    _ => None,
+                })
+                .min_by_key(|(i, _)| *i)
+                .map(|(_, n)| n);
+            match first {
+                Some(Next::Run(step)) => return Some(step),
+                Some(Next::Skip { step, because }) => {
+                    let name = self
+                        .index(&because)
+                        .and_then(|i| self.rows.row_data(i))
+                        .map(|r| r.name)
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or_else(|| because.as_str().into());
+                    self.record(&step, StepStatus::Skipped, "", &name);
+                }
+                _ if !rebooted && nexts.contains(&Next::NeedReboot) => {
+                    self.boot += 1;
+                    rebooted = true;
+                }
+                _ => return None,
+            }
         }
-        self.deps[i]
-            .iter()
-            .copied()
-            .find(|d| matches!(self.state(*d), StepState::Failed | StepState::Skipped))
-    }
-
-    fn finish(&self, i: usize) {
-        let id = self.rows.row_data(i).map(|r| r.id).unwrap_or_default();
-        let (state, detail) = fake::outcome(&id, self.retried.contains(&i));
-        self.set(i, state, detail, "");
-    }
-
-    fn skip(&self, i: usize, bad: usize) {
-        let name = self.rows.row_data(bad).map(|r| r.name).unwrap_or_default();
-        self.set(i, StepState::Skipped, "", &name);
     }
 
     pub fn tick(&mut self) -> bool {
-        if let Some(i) = self.current.take() {
-            self.finish(i);
+        if let Some(step) = self.current.take() {
+            self.finish(&step);
         }
-        while let Some(i) = self.pending() {
-            match self.blocked(i) {
-                Some(bad) => self.skip(i, bad),
-                None => {
-                    self.set(i, StepState::Started, "", "");
-                    self.current = Some(i);
-                    return true;
-                }
+        match self.next() {
+            Some(step) => {
+                self.record(&step, StepStatus::Started, "", "");
+                self.current = Some(step);
+                true
             }
+            None => false,
         }
-        false
     }
 
-    pub fn advance_to(&mut self, phase: i32) {
-        while let Some(i) = self.pending() {
-            if self.rows.row_data(i).is_none_or(|r| r.phase > phase) {
+    pub fn advance_to(&mut self, phase: u8) {
+        while let Some(step) = self.next() {
+            if self
+                .index(&step)
+                .is_none_or(|i| self.plan.steps[i].phase > phase)
+            {
                 return;
             }
-            match self.blocked(i) {
-                Some(bad) => self.skip(i, bad),
-                None => self.finish(i),
-            }
+            self.finish(&step);
         }
     }
 
     pub fn retry(&mut self, item: &str) -> bool {
-        let rows: Vec<StepRow> = self.rows.iter().collect();
-        let failed = |r: &StepRow| r.state == StepState::Failed && r.item == item;
-        if !rows.iter().any(failed) {
+        let failed: Vec<String> = self
+            .plan
+            .steps
+            .iter()
+            .filter(|s| s.item() == Some(item))
+            .filter(|s| self.log.status(&s.id) == Some(StepStatus::Failed))
+            .map(|s| s.id.clone())
+            .collect();
+        if failed.is_empty() {
             return false;
         }
-        for (i, row) in rows.iter().enumerate() {
-            if row.phase == 9 || row.state == StepState::Skipped || failed(row) {
-                if failed(row) {
-                    self.retried.insert(i);
-                }
-                self.set(i, StepState::Pending, "", "");
+        self.retried.extend(failed);
+        let boot = self.boot_id();
+        for process in PROCESSES {
+            let t = self.events.len() as u64;
+            let events = self
+                .log
+                .retry(&self.plan, &[item.to_owned()], process, &boot, t);
+            for event in &events {
+                self.set_row(&event.step, StepState::Pending, "", "");
             }
+            self.events.extend(events);
         }
         true
     }
@@ -135,13 +187,7 @@ impl Progress {
                 .filter(|r| states.contains(&r.state))
                 .count() as i32
         };
-        wizard.set_done(count(&[
-            StepState::Ok,
-            StepState::AlreadyDone,
-            StepState::Failed,
-            StepState::Skipped,
-            StepState::RebootNeeded,
-        ]));
+        wizard.set_done(self.log.progress(&self.plan).0 as i32);
         wizard.set_ok_count(count(&[StepState::Ok]));
         wizard.set_fail_count(count(&[StepState::Failed]));
         wizard.set_skip_count(count(&[StepState::Skipped, StepState::AlreadyDone]));
@@ -159,6 +205,8 @@ impl Progress {
         wizard.set_pending(ModelRc::new(VecModel::from(pending)));
         let current = self
             .current
+            .as_deref()
+            .and_then(|step| self.index(step))
             .and_then(|i| self.rows.row_data(i))
             .unwrap_or_default();
         let tail = if current.id.is_empty() {

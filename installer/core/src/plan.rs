@@ -78,7 +78,7 @@ pub(crate) fn is_assoc(key: &str) -> bool {
     key.starts_with('.') || matches!(key, "http" | "https" | "magnet" | "folders")
 }
 
-fn key_label(key: &str) -> String {
+pub fn key_label(key: &str) -> String {
     match key {
         "alt-space" => "Alt+Espacio".to_owned(),
         "print-screen" => "ImpPant".to_owned(),

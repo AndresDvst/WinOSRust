@@ -1,33 +1,15 @@
 use std::collections::BTreeSet;
 
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use winosrust_core::catalog::Flag;
-use winosrust_core::plan::{Plan, Step, StepAction};
-use winosrust_core::rules::{self, Resolution, RuleError, Selection, TweakLevel};
+use winosrust_core::catalog::{Flag, Theme};
+use winosrust_core::plan::{Plan, Step, StepAction, key_label};
+use winosrust_core::rules::{
+    self, Prompt, Resolution, RuleError, Selection, Themes, TweakLevel, join,
+};
 
 use super::Choices;
 use crate::sys::fake;
 use crate::{AppWindow, LogoKind, MapRow, PlanPhase, StepRow, StepState, WarnRow, Wizard};
-
-fn join(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} y {last}", rest.join(", ")),
-    }
-}
-
-fn key_label(key: &str) -> String {
-    key.split('-')
-        .map(|part| {
-            let mut chars = part.chars();
-            chars
-                .next()
-                .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
-        })
-        .collect::<Vec<_>>()
-        .join("+")
-}
 
 fn flag_code(flag: Flag) -> &'static str {
     match flag {
@@ -111,6 +93,7 @@ impl Choices {
             }
             StepAction::Scoop => ("scoop", "", String::new()),
             StepAction::Install(id) => ("install", id.as_str(), self.name(id)),
+            StepAction::Uninstall(id) => ("uninstall", id.as_str(), self.name(id)),
             StepAction::Config { item, .. } => ("config", item.as_str(), self.name(item)),
             StepAction::Assoc(_) => ("assoc", "", String::new()),
             StepAction::Summary => ("summary", "", String::new()),
@@ -138,6 +121,29 @@ impl Choices {
         }
     }
 
+    pub fn themes(&self, app: &AppWindow) -> Themes {
+        let wizard = app.global::<Wizard>();
+        let pick = |list: &[Theme], index: i32| {
+            usize::try_from(index)
+                .ok()
+                .and_then(|i| list.get(i))
+                .map(|t| t.id.clone())
+        };
+        let themes = &self.cat.themes;
+        let prompt = match self.role_pick("prompt").map(|a| a.id.as_str()) {
+            Some("oh-my-posh") => pick(&themes.omp, wizard.get_omp_theme()).map(Prompt::Omp),
+            Some("starship") => {
+                pick(&themes.starship, wizard.get_starship_theme()).map(Prompt::Starship)
+            }
+            _ => None,
+        };
+        let fastfetch = self
+            .installs("fastfetch")
+            .then(|| pick(&themes.fastfetch, wizard.get_fastfetch_theme()))
+            .flatten();
+        Themes { prompt, fastfetch }
+    }
+
     pub fn step_rows(&self, plan: &Plan) -> Vec<StepRow> {
         let mut last = 0;
         plan.steps
@@ -161,6 +167,7 @@ impl Choices {
             tweak_level: level,
             drivers: self.drivers.iter().cloned().collect(),
             appx_remove: appx,
+            themes: self.themes(app),
             ..self.sel.clone()
         };
         let (resolved, errors) = self.settle(sel);

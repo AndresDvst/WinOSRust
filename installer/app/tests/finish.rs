@@ -7,8 +7,11 @@ use std::time::Duration;
 use slint::language::ColorScheme;
 use slint::platform::Key;
 use slint::{ComponentHandle, Model};
+use winosrust_app::choices::Choices;
 use winosrust_app::ui::{self, Options};
 use winosrust_app::{AppWindow, Palette, StepState, Wizard};
+use winosrust_core::catalog::Catalog;
+use winosrust_core::rules::{Prompt, Themes};
 
 use common::*;
 
@@ -358,4 +361,80 @@ fn about_opens_from_the_rail_and_closes() {
     h.key(Key::Return);
     assert!(!wizard.get_about_open());
     assert_eq!(wizard.get_screen(), 2);
+}
+
+#[test]
+fn terminal_theme_picks_reach_the_selection() {
+    let h = harness();
+    let app = h.open(quiet());
+    let wizard = app.global::<Wizard>();
+    let cat = Catalog::embedded();
+    let mut choices = Choices::new(&app);
+    wizard.set_omp_theme(2);
+    wizard.set_starship_theme(1);
+    wizard.set_fastfetch_theme(3);
+    assert_eq!(
+        choices.themes(&app),
+        Themes {
+            prompt: Some(Prompt::Omp(cat.themes.omp[2].id.clone())),
+            fastfetch: Some(cat.themes.fastfetch[3].id.clone()),
+        }
+    );
+    assert!(choices.pick("prompt", "starship"));
+    choices.refresh(&app);
+    assert_eq!(
+        choices.themes(&app).prompt,
+        Some(Prompt::Starship(cat.themes.starship[1].id.clone()))
+    );
+    assert!(choices.toggle("fastfetch"));
+    assert!(choices.pick("prompt", "prompt-none"));
+    choices.refresh(&app);
+    assert_eq!(choices.themes(&app), Themes::default());
+}
+
+#[test]
+fn options_come_from_the_core_command_line() {
+    let parse =
+        |args: &[&str]| Options::from_args(args.iter().map(|a| std::ffi::OsString::from(*a)));
+    assert!(matches!(parse(&[]), Ok(o) if !o.startup && !o.resume));
+    assert!(matches!(parse(&["--startup"]), Ok(o) if o.startup && !o.resume));
+    assert!(matches!(parse(&["--resume"]), Ok(o) if o.resume && !o.startup));
+    assert!(parse(&["--bogus"]).is_err());
+    assert!(parse(&["--startup", "--resume"]).is_err());
+}
+
+#[test]
+fn a_pending_reboot_holds_the_interface_phases_until_the_rest_is_done() {
+    let h = harness();
+    let app = preview(&h);
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_install();
+    assert_eq!(wizard.get_screen(), ui::PROGRESS);
+    let mut started = Vec::new();
+    for _ in 0..400 {
+        if wizard.get_screen() != ui::PROGRESS {
+            break;
+        }
+        let current = wizard.get_current();
+        if !current.id.is_empty() && started.last() != Some(&current.id) {
+            started.push(current.id.clone());
+        }
+        h.advance(ui::TICK);
+    }
+    let phase = |id: &slint::SharedString| {
+        wizard
+            .get_steps()
+            .iter()
+            .find(|s| s.id == *id)
+            .map(|s| s.phase)
+            .unwrap_or_default()
+    };
+    let phases: Vec<i32> = started.iter().map(phase).collect();
+    let first_held = phases
+        .iter()
+        .position(|p| (7..=8).contains(p))
+        .expect("phases 7 and 8 run");
+    assert!(phases[first_held..].iter().all(|p| *p >= 7), "{phases:?}");
+    assert_eq!(state(&wizard, "drivers"), StepState::RebootNeeded);
+    assert_eq!(wizard.get_screen(), ui::SUMMARY);
 }

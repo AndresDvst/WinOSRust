@@ -89,6 +89,9 @@ export global Steps {
         if row.kind == "config" {
             return @tr("Configurar {}", row.name);
         }
+        if row.kind == "uninstall" {
+            return @tr("Desinstalar {}", row.name);
+        }
         if row.kind == "assoc" {
             return @tr("Asociaciones de archivos");
         }

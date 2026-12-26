@@ -1,9 +1,11 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use slint::{ComponentHandle, Model, ModelRc, PlatformError, Timer, TimerMode, VecModel};
+use winosrust_core::cli::{self, Command};
 use winosrust_core::plan::Plan;
 use winosrust_core::rules::TweakLevel;
 
@@ -22,7 +24,7 @@ pub const SPLASH: Duration = Duration::from_millis(2000);
 pub const TICK: Duration = Duration::from_millis(300);
 pub const RESUME_WAIT: i32 = 10;
 const SPLASH_START: Duration = Duration::from_millis(30);
-const RESUMED_THROUGH: i32 = 6;
+const RESUMED_THROUGH: u8 = 6;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
@@ -32,12 +34,19 @@ pub struct Options {
 }
 
 impl Options {
-    pub fn from_args<I: IntoIterator<Item = String>>(args: I) -> Self {
-        let args: Vec<String> = args.into_iter().collect();
-        Self {
-            startup: args.iter().any(|a| a == "--startup"),
-            reduce_motion: false,
-            resume: args.iter().any(|a| a == "--resume"),
+    pub fn from_args<I: IntoIterator<Item = OsString>>(args: I) -> Result<Self, String> {
+        let wizard = Self::default();
+        match cli::parse(args).map_err(|e| e.to_string())? {
+            Command::Wizard | Command::Once => Ok(wizard),
+            Command::Startup => Ok(Self {
+                startup: true,
+                ..wizard
+            }),
+            Command::Resume => Ok(Self {
+                resume: true,
+                ..wizard
+            }),
+            other => Err(format!("{other:?} is not handled by this build yet")),
         }
     }
 }

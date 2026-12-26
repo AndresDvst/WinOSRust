@@ -2,8 +2,9 @@ use std::collections::BTreeSet;
 
 use slint::{ModelRc, SharedString, VecModel};
 use winosrust_core::catalog::Hardware;
+use winosrust_core::run::StepStatus;
 
-use crate::{Appx, Check, Level, Status, StepState};
+use crate::{Appx, Check, Level, Status};
 
 fn check(status: Status, title: &str, detail: &str, word: &str) -> Check {
     Check {
@@ -227,15 +228,15 @@ pub fn picked() -> BTreeSet<String> {
     .collect()
 }
 
-pub fn outcome(step: &str, retried: bool) -> (StepState, &'static str) {
+pub fn outcome(step: &str, retried: bool) -> (StepStatus, &'static str) {
     match step {
-        "drivers" => (StepState::RebootNeeded, ""),
-        "install:git" => (StepState::AlreadyDone, ""),
+        "drivers" => (StepStatus::RebootNeeded, ""),
+        "install:git" => (StepStatus::AlreadyDone, ""),
         "install:tinycorder" if !retried => (
-            StepState::Failed,
+            StepStatus::Failed,
             "El sha256 no coincide con el del catálogo. No se ha instalado nada.",
         ),
-        _ => (StepState::Ok, ""),
+        _ => (StepStatus::Ok, ""),
     }
 }
 
