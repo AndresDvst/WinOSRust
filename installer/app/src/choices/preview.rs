@@ -173,6 +173,13 @@ impl Choices {
         }
     }
 
+    pub fn resolve(&self, sel: &Selection) -> Option<Plan> {
+        match rules::resolve(&self.cat, sel, &self.env) {
+            Ok(Resolution::Plan(plan)) => Some(plan),
+            _ => None,
+        }
+    }
+
     pub fn preview(
         &self,
         app: &AppWindow,

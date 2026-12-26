@@ -27,7 +27,7 @@ pub enum Peer<'a> {
 
 pub struct UserConfig<'a> {
     pub run_dir: &'a Path,
-    pub worker_events: &'a Path,
+    pub worker_events: Option<&'a Path>,
     pub plan: &'a Plan,
     pub boot: &'a str,
     pub poll: Duration,
@@ -88,6 +88,10 @@ pub fn wait_ready(
     }
 }
 
+fn worker_log(cfg: &UserConfig) -> Result<Vec<Event>, WorkerError> {
+    cfg.worker_events.map_or(Ok(Vec::new()), read_events)
+}
+
 fn run_name(cfg: &UserConfig) -> String {
     cfg.run_dir
         .file_name()
@@ -99,7 +103,7 @@ fn run_name(cfg: &UserConfig) -> String {
 pub fn retry(cfg: &UserConfig, items: &[ItemId]) -> Result<(), WorkerError> {
     let file = cfg.run_dir.join(USER_EVENTS);
     let user = read_events(&file)?;
-    let worker = read_events(cfg.worker_events)?;
+    let worker = worker_log(cfg)?;
     let mut log = Log::from_files(cfg.plan, &user, &worker);
     for e in log.retry(cfg.plan, items, Process::User, cfg.boot, now()) {
         append_line(&file, &e)?;
@@ -133,7 +137,7 @@ pub fn run(
     };
     loop {
         let user = read_events(&file)?;
-        let mut worker = read_events(cfg.worker_events)?;
+        let mut worker = worker_log(cfg)?;
         worker.extend(missing.iter().cloned());
         let log = Log::from_files(cfg.plan, &user, &worker);
         match next_action(cfg.plan, &log, Process::User, cfg.boot) {
@@ -167,7 +171,7 @@ pub fn run(
                 };
                 match gone {
                     Some(text) if missing.is_empty() => {
-                        let worker = read_events(cfg.worker_events)?;
+                        let worker = worker_log(cfg)?;
                         let log = Log::from_files(cfg.plan, &user, &worker);
                         missing = absent(cfg, &log, text);
                         for e in &missing {

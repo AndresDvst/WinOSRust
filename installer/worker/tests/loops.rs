@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::Fake;
 use winosrust_core::catalog::{Catalog, Hardware, Hive, RegType};
@@ -148,7 +148,7 @@ fn user_side(
         let worker_events = machine.join(WORKER_EVENTS);
         let cfg = UserConfig {
             run_dir: &run_dir,
-            worker_events: &worker_events,
+            worker_events: Some(&worker_events),
             plan: &plan,
             boot: &boot,
             poll: POLL,
@@ -358,6 +358,60 @@ fn a_reboot_stops_both_sides_and_the_next_boot_resumes() {
 }
 
 #[test]
+fn a_reboot_with_only_user_steps_held_stops_the_worker_at_once() {
+    let d = dirs("reboot-user-held");
+    let s = selection(&["argus", "zed"]);
+    let plan = plan_of(&s);
+    let held: Vec<&str> = plan
+        .steps
+        .iter()
+        .filter(|st| (7..=8).contains(&st.phase))
+        .map(|st| st.id.as_str())
+        .collect();
+    assert!(held.contains(&"post:zed"), "{held:?}");
+    assert!(
+        plan.steps
+            .iter()
+            .filter(|st| (7..=8).contains(&st.phase))
+            .all(|st| st.process == Process::User)
+    );
+    let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
+    let reboot = Fake::new().on("install:argus", Outcome::new(StepStatus::RebootNeeded));
+    let start = Instant::now();
+    let (report, _, exit, _) = both(&d, "r1", &path, "b1", reboot, Fake::new());
+    assert_eq!(
+        (report.exit, exit),
+        (Exit::NeedReboot, UserExit::NeedReboot)
+    );
+    assert!(start.elapsed() < IDLE / 4, "{:?}", start.elapsed());
+    assert!(state(&d).pending.is_some_and(|p| p.reboot));
+}
+
+#[test]
+fn a_new_boot_with_nothing_left_clears_the_pending_reboot() {
+    let d = dirs("pending-done");
+    let s = selection(&["argus"]);
+    let plan = plan_of(&s);
+    assert!(plan.steps.iter().all(|st| !(7..=8).contains(&st.phase)));
+    let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
+    let reboot = Fake::new().on("install:argus", Outcome::new(StepStatus::RebootNeeded));
+    let (report, _, exit, _) = both(&d, "r1", &path, "b1", reboot, Fake::new());
+    assert_eq!((report.exit, exit), (Exit::Done, UserExit::Done));
+    assert!(
+        state(&d)
+            .pending
+            .is_some_and(|p| p.reboot && p.boot == "b1")
+    );
+    let (report, worker) = worker_side(&d, &path, "b1", Fake::new());
+    assert_eq!(report.expect("same boot").exit, Exit::Done);
+    assert!(state(&d).pending.is_some(), "the same boot keeps it");
+    let (report, worker_b2) = worker_side(&d, &path, "b2", Fake::new());
+    assert_eq!(report.expect("new boot").exit, Exit::Done);
+    assert!(worker.calls().is_empty() && worker_b2.calls().is_empty());
+    assert_eq!(state(&d).pending, None);
+}
+
+#[test]
 fn the_worker_waits_for_slow_user_steps_before_stopping_for_a_reboot() {
     let d = dirs("slow-user");
     let s = selection(&REBOOTING);
@@ -479,7 +533,7 @@ fn resuming_after_a_used_retry_does_not_retry_again() {
     let worker_events = machine.join(WORKER_EVENTS);
     let cfg = UserConfig {
         run_dir: &run_dir,
-        worker_events: &worker_events,
+        worker_events: Some(&worker_events),
         plan: &plan,
         boot: "b1",
         poll: POLL,
@@ -638,7 +692,7 @@ fn retry_reruns_the_failed_item_in_both_processes() {
     let worker_events = machine.join(WORKER_EVENTS);
     let cfg = UserConfig {
         run_dir: &run_dir,
-        worker_events: &worker_events,
+        worker_events: Some(&worker_events),
         plan: &plan,
         boot: "b1",
         poll: POLL,

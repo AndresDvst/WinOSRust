@@ -49,9 +49,9 @@ use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitFo
 use windows_sys::Win32::UI::Shell::{
     FOLDERID_Documents, FOLDERID_LocalAppData, FOLDERID_ProgramData, FOLDERID_ProgramFiles,
     KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS,
-    SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW, ShellExecuteW,
+    SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows_sys::core::{GUID, PWSTR};
 
 use winosrust_core::args::{SystemRoot, WinPath};
@@ -128,35 +128,6 @@ pub fn local_app_data() -> io::Result<PathBuf> {
 
 pub fn documents() -> io::Result<PathBuf> {
     known_folder(&FOLDERID_Documents)
-}
-
-pub fn open_folder(dir: &Path) -> io::Result<()> {
-    if !fs::metadata(dir)?.is_dir() {
-        return Err(io::Error::other(format!(
-            "{} is not a folder",
-            dir.display()
-        )));
-    }
-    let verb = wide("open");
-    let path = wide(dir);
-    let done = unsafe {
-        ShellExecuteW(
-            null_mut(),
-            verb.as_ptr(),
-            path.as_ptr(),
-            null(),
-            null(),
-            SW_SHOWNORMAL,
-        )
-    };
-    if (done as isize) <= 32 {
-        return Err(io::Error::other(format!(
-            "ShellExecute could not open {} (code {})",
-            dir.display(),
-            done as isize
-        )));
-    }
-    Ok(())
 }
 
 pub fn system_root() -> io::Result<SystemRoot> {
@@ -361,6 +332,10 @@ fn create_dir(dir: &Path, sd: &Descriptor) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+pub fn machine_trusted(dir: &Path) -> io::Result<bool> {
+    trusted(dir, &Descriptor::new(MACHINE_SDDL)?)
 }
 
 pub fn secure_machine_dir(dir: &Path) -> io::Result<()> {

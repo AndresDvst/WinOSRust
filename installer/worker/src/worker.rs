@@ -9,7 +9,7 @@ use winosrust_core::catalog::Catalog;
 use winosrust_core::plan::{Plan, Process};
 use winosrust_core::rules::{Env, Resolution, Selection, resolve};
 use winosrust_core::run::{Event, Log, Next, StepStatus, append_line, next_action, owned};
-use winosrust_core::state::{Mode, State, UndoRecord, apply_event};
+use winosrust_core::state::{Mode, Pending, State, UndoRecord, apply_event};
 
 use crate::WorkerError;
 use crate::exec::{Attempt, Executor, Outcome};
@@ -119,13 +119,12 @@ fn other_runs(cfg: &Config, me: &str) -> Result<Vec<Other>, WorkerError> {
     Ok(found)
 }
 
-fn unfinished(cfg: &Config, other: &Other) -> bool {
-    let user =
-        read_events(&user_run(cfg.user_root, &other.name).join(USER_EVENTS)).unwrap_or_default();
+fn unfinished(cfg: &Config, name: &str, plan: &Plan) -> bool {
+    let user = read_events(&user_run(cfg.user_root, name).join(USER_EVENTS)).unwrap_or_default();
     let worker =
-        read_events(&machine_run(cfg.machine, &other.name).join(WORKER_EVENTS)).unwrap_or_default();
-    let log = Log::from_files(&other.plan, &user, &worker);
-    !other.plan.steps.iter().all(|s| finished(&log, &s.id))
+        read_events(&machine_run(cfg.machine, name).join(WORKER_EVENTS)).unwrap_or_default();
+    let log = Log::from_files(plan, &user, &worker);
+    !plan.steps.iter().all(|s| finished(&log, &s.id))
 }
 
 struct Prepared {
@@ -316,6 +315,30 @@ impl Run<'_> {
         Ok(())
     }
 
+    fn settle_pending(&mut self, others: &[Other]) {
+        let Some(p) = self.current.0.pending.clone() else {
+            return;
+        };
+        if p.boot == self.cfg.boot {
+            return;
+        }
+        let open = if p.run == self.id {
+            unfinished(self.cfg, &self.id, &self.plan)
+        } else {
+            others
+                .iter()
+                .find(|o| o.name == p.run)
+                .is_some_and(|o| unfinished(self.cfg, &o.name, &o.plan))
+        };
+        if !open {
+            self.current.0.pending = p.temp_exe.map(|exe| Pending {
+                reboot: false,
+                temp_exe: Some(exe),
+                ..p
+            });
+        }
+    }
+
     fn summary_done(&self, log: &Log) -> bool {
         self.plan
             .steps
@@ -351,7 +374,7 @@ fn execute(cfg: &Config, exec: &mut dyn Executor) -> Result<Report, WorkerError>
         && let Some(newer) = others
             .iter()
             .filter(|o| o.seq > prepared.seq)
-            .find(|o| unfinished(cfg, o))
+            .find(|o| unfinished(cfg, &o.name, &o.plan))
     {
         return Err(WorkerError::Superseded(newer.name.clone()));
     }
@@ -370,6 +393,7 @@ fn execute(cfg: &Config, exec: &mut dyn Executor) -> Result<Report, WorkerError>
         id,
     };
     run.retry()?;
+    run.settle_pending(&others);
     write_atomic(
         &run.dir.join(READY),
         format!("{} {}", std::process::id(), crate::files::new_run_id()).as_bytes(),
@@ -423,6 +447,14 @@ fn execute(cfg: &Config, exec: &mut dyn Executor) -> Result<Report, WorkerError>
                 Exit::NeedReboot
             }
             Next::Done if run.summary_done(&log) => Exit::Done,
+            Next::Done | Next::Wait
+                if matches!(
+                    next_action(&run.plan, &log, Process::User, cfg.boot),
+                    Next::NeedReboot
+                ) =>
+            {
+                Exit::NeedReboot
+            }
             Next::Done | Next::Wait if idle => Exit::UserGone,
             Next::NeedReboot | Next::Done | Next::Wait => {
                 thread::sleep(cfg.poll);

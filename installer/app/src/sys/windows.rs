@@ -8,15 +8,16 @@ use winosrust_core::args::{SystemRoot, WinPath, reboot};
 use winosrust_core::catalog::Catalog;
 use winosrust_worker::exec::Executor;
 use winosrust_worker::process::ProcessRunner;
-use winosrust_worker::system::{System, TAIL};
+use winosrust_worker::system::{INSTALL_TIMEOUT, System, TAIL};
 use winosrust_worker::windows::{
-    LaunchError, boot_id, documents, launch_worker, local_app_data, open_folder, program_data,
+    LaunchError, boot_id, documents, launch_worker, local_app_data, machine_trusted, program_data,
     program_files, system_root, winget_path,
 };
 
 use crate::live::{Host, Launched};
 
 const NO_WINDOW: u32 = 0x0800_0000;
+const QUIET: Duration = Duration::from_secs(INSTALL_TIMEOUT.as_secs() + 5 * 60);
 
 pub struct WindowsHost {
     machine: PathBuf,
@@ -33,14 +34,22 @@ impl WindowsHost {
         })
     }
 
+    fn windows(&self) -> PathBuf {
+        PathBuf::from(self.root.as_str())
+    }
+
     fn system32(&self) -> PathBuf {
-        PathBuf::from(self.root.as_str()).join("System32")
+        self.windows().join("System32")
     }
 }
 
 impl Host for WindowsHost {
     fn machine(&self) -> PathBuf {
         self.machine.clone()
+    }
+
+    fn trusted(&self, machine: &Path) -> bool {
+        machine_trusted(machine).unwrap_or(false)
     }
 
     fn user_root(&self) -> PathBuf {
@@ -53,6 +62,10 @@ impl Host for WindowsHost {
 
     fn poll(&self) -> Duration {
         Duration::from_millis(500)
+    }
+
+    fn quiet(&self) -> Duration {
+        QUIET
     }
 
     fn launch(&self, selection: &Path) -> Launched {
@@ -81,7 +94,16 @@ impl Host for WindowsHost {
     }
 
     fn open_folder(&self, dir: &Path) -> Result<(), String> {
-        open_folder(dir).map_err(|err| err.to_string())
+        let explorer = self.windows().join("explorer.exe");
+        Command::new(&explorer)
+            .raw_arg(format!("\"{}\"", dir.display()))
+            .current_dir(self.windows())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(drop)
+            .map_err(|err| format!("No se pudo abrir {}: {err}", explorer.display()))
     }
 
     fn export_dir(&self) -> Result<PathBuf, String> {

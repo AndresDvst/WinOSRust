@@ -5,16 +5,18 @@ use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use slint::platform::software_renderer::SoftwareRenderer;
 use slint::platform::{
-    Key, Platform, PointerEventButton, Renderer, WindowAdapter, WindowEvent, WindowProperties,
+    EventLoopProxy, Key, Platform, PointerEventButton, Renderer, WindowAdapter, WindowEvent,
+    WindowProperties,
 };
 use slint::{
-    ComponentHandle, LogicalPosition, LogicalSize, Model, ModelRc, PhysicalSize, PlatformError,
-    Rgb8Pixel, Window,
+    ComponentHandle, EventLoopError, LogicalPosition, LogicalSize, Model, ModelRc, PhysicalSize,
+    PlatformError, Rgb8Pixel, Window,
 };
 use winosrust_app::live::Host;
 use winosrust_app::ui::{self, Options};
@@ -59,6 +61,25 @@ impl WindowAdapter for HeadlessWindow {
     }
 }
 
+pub static WAKE: AtomicBool = AtomicBool::new(false);
+
+type Job = Box<dyn FnOnce() + Send>;
+
+static WAKES: Mutex<Vec<Job>> = Mutex::new(Vec::new());
+
+struct Queue;
+
+impl EventLoopProxy for Queue {
+    fn quit_event_loop(&self) -> Result<(), EventLoopError> {
+        Ok(())
+    }
+
+    fn invoke_from_event_loop(&self, event: Job) -> Result<(), EventLoopError> {
+        WAKES.lock().unwrap().push(event);
+        Ok(())
+    }
+}
+
 pub struct Headless {
     window: Rc<HeadlessWindow>,
     clock: Rc<Cell<Duration>>,
@@ -71,6 +92,11 @@ impl Platform for Headless {
 
     fn duration_since_start(&self) -> Duration {
         self.clock.get()
+    }
+
+    fn new_event_loop_proxy(&self) -> Option<Box<dyn EventLoopProxy>> {
+        WAKE.load(Ordering::SeqCst)
+            .then(|| Box::new(Queue) as Box<dyn EventLoopProxy>)
     }
 }
 
@@ -109,6 +135,15 @@ impl Harness {
             .join("snapshots");
         fs::create_dir_all(&dir).unwrap();
         Self { window, clock, dir }
+    }
+
+    pub fn wake(&self) -> usize {
+        let jobs = std::mem::take(&mut *WAKES.lock().unwrap());
+        let count = jobs.len();
+        for job in jobs {
+            job();
+        }
+        count
     }
 
     pub fn advance(&self, by: Duration) {

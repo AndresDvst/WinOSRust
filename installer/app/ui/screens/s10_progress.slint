@@ -107,7 +107,13 @@ export component Progress inherits Rectangle {
             }
         }
         Foot {
-            note: @tr("Un fallo no para lo demás: solo se saltan los pasos que dependen de él. Registro: %ProgramData%\\WinOSRust\\logs\\");
+            note: Wizard.note != "" ? Wizard.note : @tr("Un fallo no para lo demás: solo se saltan los pasos que dependen de él. Registro: {}", Wizard.log-folder);
+            if Wizard.can-cancel: Button {
+                text: @tr("Cancelar espera");
+                clicked => {
+                    Wizard.cancel-wait();
+                }
+            }
             Button {
                 text: @tr("Abrir registro");
                 icon: Icons.folder;

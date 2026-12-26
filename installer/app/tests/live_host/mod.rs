@@ -1,0 +1,275 @@
+#![allow(dead_code)]
+
+#[allow(dead_code)]
+#[path = "../../../worker/tests/common/mod.rs"]
+mod worker_fake;
+
+use std::collections::{BTreeSet, VecDeque};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use slint::{ComponentHandle, Model};
+use winosrust_app::live::{Host, Launched};
+use winosrust_app::sys::fake;
+use winosrust_app::ui::{self, Options};
+use winosrust_app::{AppWindow, StepState, Wizard};
+use winosrust_core::catalog::Catalog;
+use winosrust_core::plan::Plan;
+use winosrust_core::rules::Env;
+use winosrust_core::run::StepStatus;
+use winosrust_worker::exec::{Executor, Outcome};
+use winosrust_worker::files::{ERROR, machine_run};
+use winosrust_worker::worker::{self, Config};
+
+use crate::common::{Harness, ms, quiet};
+pub use worker_fake::Fake;
+
+struct Finished(Arc<AtomicBool>);
+
+impl Drop for Finished {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+pub struct TestHost {
+    pub root: PathBuf,
+    pub boot: Mutex<String>,
+    pub denied: AtomicBool,
+    pub untrusted: AtomicBool,
+    pub hang: bool,
+    pub quiet: Duration,
+    pub workers: Mutex<VecDeque<Fake>>,
+    pub user: Mutex<Option<Fake>>,
+    pub error_line: Mutex<Option<String>>,
+    pub launches: AtomicUsize,
+    pub opened: Mutex<Vec<PathBuf>>,
+    pub reboots: AtomicUsize,
+}
+
+impl TestHost {
+    pub fn new(name: &str, workers: Vec<Fake>) -> TestHost {
+        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join("live")
+            .join(name);
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("Documents")).expect("documents");
+        TestHost {
+            root,
+            boot: Mutex::new("b1".into()),
+            denied: AtomicBool::new(false),
+            untrusted: AtomicBool::new(false),
+            hang: false,
+            quiet: Duration::from_secs(20),
+            workers: Mutex::new(workers.into()),
+            user: Mutex::new(None),
+            error_line: Mutex::new(None),
+            launches: AtomicUsize::new(0),
+            opened: Mutex::new(Vec::new()),
+            reboots: AtomicUsize::new(0),
+        }
+    }
+
+    pub fn runs(&self) -> Vec<String> {
+        let Ok(dir) = fs::read_dir(self.user_root().join("runs")) else {
+            return Vec::new();
+        };
+        dir.map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    pub fn launched(&self) -> usize {
+        self.launches.load(Ordering::SeqCst)
+    }
+
+    fn note_error(&self, selection: &Path) {
+        let Some(line) = self.error_line.lock().expect("error line").take() else {
+            return;
+        };
+        let run = selection
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|n| n.to_str())
+            .expect("run folder");
+        let dir = machine_run(&self.machine(), run);
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join(ERROR))
+            .expect("error.txt");
+        writeln!(file, "{line}").expect("write error.txt");
+    }
+}
+
+impl Host for TestHost {
+    fn machine(&self) -> PathBuf {
+        self.root.join("ProgramData").join("WinOSRust")
+    }
+
+    fn trusted(&self, machine: &Path) -> bool {
+        !self.untrusted.load(Ordering::SeqCst) && machine.is_dir()
+    }
+
+    fn user_root(&self) -> PathBuf {
+        self.root.join("LocalAppData").join("WinOSRust")
+    }
+
+    fn boot(&self) -> Result<String, String> {
+        Ok(self.boot.lock().expect("boot").clone())
+    }
+
+    fn poll(&self) -> Duration {
+        Duration::from_millis(5)
+    }
+
+    fn quiet(&self) -> Duration {
+        self.quiet
+    }
+
+    fn launch(&self, selection: &Path) -> Launched {
+        self.launches.fetch_add(1, Ordering::SeqCst);
+        self.note_error(selection);
+        if self.denied.load(Ordering::SeqCst) {
+            return Launched::Denied;
+        }
+        if self.hang {
+            return Launched::Running(Box::new(|| true));
+        }
+        let mut fake = self
+            .workers
+            .lock()
+            .expect("workers")
+            .pop_front()
+            .unwrap_or_default();
+        let done = Arc::new(AtomicBool::new(false));
+        let finished = Finished(done.clone());
+        let (machine, user_root, selection) =
+            (self.machine(), self.user_root(), selection.to_path_buf());
+        let boot = self.boot().expect("boot");
+        thread::spawn(move || {
+            let _finished = finished;
+            let catalog = Catalog::embedded();
+            let env = Env {
+                vendors: fake::vendors(),
+                appx: BTreeSet::new(),
+            };
+            let cfg = Config {
+                machine: &machine,
+                user_root: &user_root,
+                selection: &selection,
+                catalog: &catalog,
+                env: &env,
+                boot: &boot,
+                poll: Duration::from_millis(5),
+                idle: Duration::from_secs(20),
+            };
+            let _ = worker::run(&cfg, &mut fake);
+        });
+        Launched::Running(Box::new(move || !done.load(Ordering::SeqCst)))
+    }
+
+    fn executor(&self) -> Box<dyn Executor + Send> {
+        Box::new(self.user.lock().expect("user").take().unwrap_or_default())
+    }
+
+    fn open_folder(&self, dir: &Path) -> Result<(), String> {
+        self.opened.lock().expect("opened").push(dir.to_path_buf());
+        Ok(())
+    }
+
+    fn export_dir(&self) -> Result<PathBuf, String> {
+        Ok(self.root.join("Documents"))
+    }
+
+    fn reboot(&self) -> Result<(), String> {
+        self.reboots.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+pub fn open(h: &Harness, host: &Arc<TestHost>, options: Options) -> AppWindow {
+    let app = h.open_with(options, host.clone());
+    h.advance(ms(50));
+    h.advance(ui::SPLASH);
+    h.advance(ms(400));
+    app
+}
+
+pub fn install(h: &Harness, host: &Arc<TestHost>) -> AppWindow {
+    let app = open(h, host, quiet());
+    let wizard = app.global::<Wizard>();
+    assert_eq!(wizard.get_screen(), 1);
+    wizard.invoke_go_to(ui::PREVIEW);
+    assert_eq!(wizard.get_errors().row_count(), 0);
+    wizard.invoke_install();
+    assert_eq!(wizard.get_screen(), ui::PROGRESS);
+    app
+}
+
+pub fn finish(h: &Harness, wizard: &Wizard) {
+    for _ in 0..4000 {
+        if wizard.get_screen() != ui::PROGRESS {
+            break;
+        }
+        h.advance(ui::TICK);
+        thread::sleep(ms(5));
+    }
+    assert_eq!(
+        wizard.get_screen(),
+        ui::SUMMARY,
+        "the run never reached the summary"
+    );
+}
+
+pub fn state(wizard: &Wizard, id: &str) -> StepState {
+    wizard
+        .get_steps()
+        .iter()
+        .find(|s| s.id == id)
+        .unwrap_or_else(|| panic!("no step {id}"))
+        .state
+}
+
+pub fn counted(wizard: &Wizard) -> i32 {
+    wizard.get_ok_count()
+        + wizard.get_fail_count()
+        + wizard.get_skip_count()
+        + wizard.get_reboot_count()
+}
+
+pub fn notes(wizard: &Wizard) -> Vec<String> {
+    wizard
+        .get_worker_notes()
+        .iter()
+        .map(|n| n.to_string())
+        .collect()
+}
+
+pub fn rebooted(h: &Harness, name: &str) -> (Arc<TestHost>, String, Plan) {
+    let reboot = Fake::new().on("drivers", Outcome::new(StepStatus::RebootNeeded));
+    let host = Arc::new(TestHost::new(name, vec![reboot]));
+    let first = install(h, &host);
+    let wizard = first.global::<Wizard>();
+    finish(h, &wizard);
+    assert!(wizard.get_reboot_pending());
+    wizard.invoke_reboot_now();
+    assert_eq!(host.reboots.load(Ordering::SeqCst), 1);
+    drop(first);
+    let run = host.runs()[0].clone();
+    let plan = worker::load_plan(&machine_run(&host.machine(), &run)).expect("plan");
+    *host.boot.lock().expect("boot") = "b2".into();
+    (host, run, plan)
+}
+
+pub fn wait_for(what: &str, done: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(30), "{what}");
+        thread::sleep(ms(10));
+    }
+}

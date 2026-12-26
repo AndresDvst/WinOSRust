@@ -3,27 +3,27 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use slint::{
     ComponentHandle, Model, ModelRc, PlatformError, SharedString, Timer, TimerMode, VecModel,
 };
 use winosrust_core::cli::{self, Command};
-use winosrust_core::plan::{Plan, Process};
+use winosrust_core::plan::Plan;
 use winosrust_core::rules::{Selection, TweakLevel, join};
-use winosrust_core::run::Event;
-use winosrust_worker::files::{WORKER_EVENTS, machine_run, new_run_id, user_run};
-use winosrust_worker::gui::{self, UserConfig};
-use winosrust_worker::worker::load_plan;
 
 use crate::choices::Choices;
-use crate::live::{self, Host, Job, Msg};
+use crate::live::{self, Host};
 use crate::progress::Board;
 use crate::sys::fake;
 #[cfg(not(windows))]
 use crate::sys::fake::Executor;
 use crate::{AppWindow, Appx, Status, Theme, Wizard};
+
+mod live_run;
+mod offline;
+
+use live_run::Live;
 
 pub const QUESTIONS: i32 = 8;
 pub const PREVIEW: i32 = 9;
@@ -62,50 +62,6 @@ impl Options {
 }
 
 pub const LATER: &str = "Llega en una versión posterior.";
-
-struct Live {
-    host: Arc<dyn Host>,
-    run: String,
-    boot: String,
-    plan: Plan,
-    user: Vec<Event>,
-    worker: Vec<Event>,
-    memory: Vec<Event>,
-    notes: Vec<String>,
-    inbox: Option<Receiver<Msg>>,
-}
-
-impl Live {
-    fn new(host: Arc<dyn Host>, run: String, boot: String, plan: Plan) -> Live {
-        Live {
-            host,
-            run,
-            boot,
-            plan,
-            user: Vec::new(),
-            worker: Vec::new(),
-            memory: Vec::new(),
-            notes: Vec::new(),
-            inbox: None,
-        }
-    }
-
-    fn reload(&mut self) {
-        if let Ok(user) = live::user_events(&*self.host, &self.run) {
-            self.user = user;
-        }
-        if let Ok(worker) = live::worker_events(&*self.host, &self.run) {
-            self.worker = worker;
-        }
-    }
-
-    fn worker_step(&self, step: &str) -> bool {
-        self.plan
-            .steps
-            .iter()
-            .any(|s| s.id == step && s.process == Process::Worker)
-    }
-}
 
 #[derive(Default)]
 struct Run {
@@ -162,10 +118,9 @@ pub fn build_with(
 
     let choices = Rc::new(RefCell::new(Choices::new(&app)));
     wire(&app, &choices);
-    let pending = options.startup
-        && host
-            .as_ref()
-            .is_some_and(|h| live::pending_run(&**h).is_ok());
+    let pending = host
+        .as_ref()
+        .is_some_and(|h| live::resumable(&**h).is_some());
     let run: Shared = Rc::new(RefCell::new(Run {
         host,
         ..Run::default()
@@ -244,18 +199,28 @@ pub fn build_with(
                 return;
             }
             if resume {
-                prepare_resume(&app, &picks.borrow(), &later, &packages);
+                prepare_resume(&app, &picks, &later, &packages);
             } else {
                 wizard.set_screen(1);
             }
         }
     });
 
+    let weak = app.as_weak();
+    let closing = run.clone();
+    app.window()
+        .on_close_requested(move || match weak.upgrade() {
+            Some(app) => live_run::close(&app, &closing),
+            None => slint::CloseRequestResponse::HideWindow,
+        });
+
     Ok(app)
 }
 
 pub fn run(options: Options) -> Result<(), PlatformError> {
-    build(options)?.run()
+    build(options)?.run()?;
+    live::wait_all();
+    Ok(())
 }
 
 fn checked(model: &VecModel<Appx>) -> i32 {
@@ -374,10 +339,9 @@ fn go(app: &AppWindow, choices: &Choices, run: &Shared, appx: &VecModel<Appx>, t
 
 fn show(app: &AppWindow, run: &Run) {
     if let (Some(board), Some(live)) = (&run.board, &run.live) {
-        let worker: Vec<Event> = live.worker.iter().chain(&live.memory).cloned().collect();
-        board.show(app, &live.user, &worker, &live.boot);
+        live.show(app, board);
     } else {
-        offline::show(app, run);
+        offline::show_board(app, run);
     }
 }
 
@@ -390,164 +354,12 @@ fn strings(lines: &[String]) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(lines))
 }
 
-fn attach(app: &AppWindow, choices: &Choices, run: &mut Run, live: Live) {
-    let board = Board::new(&live.plan, choices.step_rows(&live.plan));
-    let wizard = app.global::<Wizard>();
-    wizard.set_steps(board.model());
-    let folder = machine_run(&live.host.machine(), &live.run);
-    wizard.set_log_folder(folder.display().to_string().into());
-    wizard.set_worker_notes(strings(&[]));
-    run.board = Some(board);
-    run.live = Some(live);
-}
-
-fn begin(app: &AppWindow, shared: &Shared, plan: Plan, fresh: bool, ready: Option<Option<String>>) {
-    {
-        let mut run = shared.borrow_mut();
-        let Some(live) = run.live.as_mut() else {
-            return;
-        };
-        let (tx, rx) = mpsc::channel();
-        live.inbox = Some(rx);
-        live.memory.clear();
-        live.notes.clear();
-        let weak = app.as_weak();
-        let wake = Box::new(move || {
-            let _ = weak.upgrade_in_event_loop(|app| app.global::<Wizard>().invoke_live_tick());
-        });
-        live::spawn(
-            Job {
-                host: live.host.clone(),
-                run: live.run.clone(),
-                boot: live.boot.clone(),
-                plan,
-                fresh,
-                ready,
-            },
-            tx,
-            wake,
-        );
-        show(app, &run);
-    }
-    start_ticking(app, shared);
-}
-
-fn install_live(app: &AppWindow, choices: &Choices, shared: &Shared) -> Result<(), String> {
-    let (host, plan, selection) = {
-        let run = shared.borrow();
-        let host = run.host.clone().ok_or("no host")?;
-        let plan = run.plan.clone().ok_or("No hay plan que instalar.")?;
-        let selection = run
-            .selection
-            .clone()
-            .ok_or("No hay selección que instalar.")?;
-        (host, plan, selection)
-    };
-    let boot = host.boot()?;
-    let id = new_run_id();
-    gui::write_selection(&host.user_root(), &id, &selection).map_err(|err| err.to_string())?;
-    attach(
-        app,
-        choices,
-        &mut shared.borrow_mut(),
-        Live::new(host, id, boot, plan.clone()),
-    );
-    begin(app, shared, plan, true, None);
-    Ok(())
-}
-
-fn retry_live(app: &AppWindow, shared: &Shared, item: &str) -> Result<(), String> {
-    let (host, id, boot, plan) = {
-        let run = shared.borrow();
-        let live = run
-            .live
-            .as_ref()
-            .ok_or("No hay ninguna instalación que reintentar.")?;
-        (
-            live.host.clone(),
-            live.run.clone(),
-            live.boot.clone(),
-            live.plan.clone(),
-        )
-    };
-    let items: Vec<String> = if item.is_empty() {
-        Vec::new()
-    } else {
-        vec![item.to_owned()]
-    };
-    let mut selection = live::selection(&*host, &id)?;
-    selection.retry = items.clone();
-    gui::write_selection(&host.user_root(), &id, &selection).map_err(|err| err.to_string())?;
-    let machine = machine_run(&host.machine(), &id);
-    let before = gui::ready_token(&machine);
-    let run_dir = user_run(&host.user_root(), &id);
-    let worker_events = machine.join(WORKER_EVENTS);
-    let cfg = UserConfig {
-        run_dir: &run_dir,
-        worker_events: &worker_events,
-        plan: &plan,
-        boot: &boot,
-        poll: host.poll(),
-    };
-    gui::retry(&cfg, &items).map_err(|err| err.to_string())?;
-    begin(app, shared, plan, false, Some(before));
-    Ok(())
-}
-
-fn resume_live(app: &AppWindow, choices: &Choices, shared: &Shared) -> Result<(), String> {
-    let host = shared.borrow().host.clone().ok_or("no host")?;
-    let id = live::pending_run(&*host)?;
-    let plan = load_plan(&machine_run(&host.machine(), &id)).map_err(|err| err.to_string())?;
-    let boot = host.boot()?;
-    let mut live = Live::new(host, id, boot, plan);
-    live.reload();
-    let mut run = shared.borrow_mut();
-    attach(app, choices, &mut run, live);
-    show(app, &run);
-    Ok(())
-}
-
-fn pump(app: &AppWindow, shared: &Shared) {
-    let mut run = shared.borrow_mut();
-    let Some(live) = run.live.as_mut() else {
-        return;
-    };
-    let mut exit = None;
-    if let Some(inbox) = &live.inbox {
-        while let Ok(msg) = inbox.try_recv() {
-            match msg {
-                Msg::Event(e) if live.worker_step(&e.step) => live.memory.push(e),
-                Msg::Event(_) => {}
-                Msg::Note(text) => live.notes.push(text),
-                Msg::Exit(result) => exit = Some(result),
-            }
-        }
-    }
-    live.reload();
-    let Some(result) = exit else {
-        show(app, &run);
-        return;
-    };
-    live.inbox = None;
-    if let Err(text) = result {
-        live.notes.push(text);
-    }
-    let mut lines: Vec<String> = live.notes.iter().map(|n| live::clean(n)).collect();
-    lines.extend(live::notes(&*live.host, &live.run));
-    let wizard = app.global::<Wizard>();
-    wizard.set_worker_notes(strings(&lines));
-    show(app, &run);
-    run.ticker.stop();
-    wizard.set_scroll(0.0);
-    wizard.set_screen(SUMMARY);
-}
-
 fn tick(weak: &slint::Weak<AppWindow>, run: &Weak<RefCell<Run>>) {
     let (Some(app), Some(run)) = (weak.upgrade(), run.upgrade()) else {
         return;
     };
     if run.borrow().live.is_some() {
-        pump(&app, &run);
+        live_run::pump(&app, &run);
     } else {
         offline::tick(&app, &run);
     }
@@ -564,11 +376,16 @@ fn start_ticking(app: &AppWindow, run: &Shared) {
         .start(TimerMode::Repeated, TICK, move || tick(&weak, &shared));
 }
 
-fn prepare_resume(app: &AppWindow, choices: &Choices, run: &Shared, appx: &VecModel<Appx>) {
+fn prepare_resume(
+    app: &AppWindow,
+    choices: &Rc<RefCell<Choices>>,
+    run: &Shared,
+    appx: &VecModel<Appx>,
+) {
     let wizard = app.global::<Wizard>();
     if run.borrow().host.is_some() {
         wizard.set_screen(RESUME);
-        if let Err(text) = resume_live(app, choices, run) {
+        if let Err(text) = live_run::resume(app, choices, run) {
             note(app, &text);
             wizard.set_resume_failed(true);
             return;
@@ -576,7 +393,7 @@ fn prepare_resume(app: &AppWindow, choices: &Choices, run: &Shared, appx: &VecMo
         wizard.set_countdown(RESUME_WAIT);
         start_countdown(app, &Rc::downgrade(run));
     } else {
-        offline::resume(app, choices, run, appx);
+        offline::resume(app, &choices.borrow(), run, appx);
     }
 }
 
@@ -609,18 +426,8 @@ fn resume_now(app: &AppWindow, run: &Shared) {
     if wizard.get_screen() != RESUME {
         return;
     }
-    let plan = run.borrow().live.as_ref().map(|live| live.plan.clone());
-    if let Some(plan) = plan {
-        if run
-            .borrow()
-            .live
-            .as_ref()
-            .is_some_and(|l| l.inbox.is_some())
-        {
-            return;
-        }
-        run.borrow().clock.stop();
-        begin(app, run, plan, false, None);
+    if run.borrow().live.is_some() {
+        live_run::resume_now(app, run);
     } else {
         offline::resume_now(app, run);
     }
@@ -647,7 +454,7 @@ fn wire_run(
         preview(&app, &picks.borrow(), &shared, &packages);
         if shared.borrow().host.is_some() {
             app.global::<Wizard>().set_note(SharedString::new());
-            if let Err(text) = install_live(&app, &picks.borrow(), &shared) {
+            if let Err(text) = live_run::install(&app, &picks, &shared) {
                 note(&app, &text);
             }
         } else {
@@ -662,7 +469,7 @@ fn wire_run(
             return;
         };
         if shared.borrow().live.is_some() {
-            if let Err(text) = retry_live(&app, &shared, &item) {
+            if let Err(text) = live_run::retry(&app, &shared, &item) {
                 note(&app, &text);
             }
         } else {
@@ -682,43 +489,31 @@ fn wire_run(
     let shared = run.clone();
     wizard.on_live_tick(move || {
         if let Some(app) = weak.upgrade() {
-            pump(&app, &shared);
+            live_run::pump(&app, &shared);
+        }
+    });
+
+    let weak = app.as_weak();
+    let shared = run.clone();
+    wizard.on_cancel_wait(move || {
+        if let Some(app) = weak.upgrade() {
+            live_run::cancel(&app, &shared);
         }
     });
 
     let weak = app.as_weak();
     let shared = run.clone();
     wizard.on_open_log(move || {
-        let Some(app) = weak.upgrade() else {
-            return;
-        };
-        let run = shared.borrow();
-        let Some(host) = &run.host else {
-            return;
-        };
-        let dir = match &run.live {
-            Some(live) => machine_run(&host.machine(), &live.run),
-            None => host.machine(),
-        };
-        if let Err(text) = host.open_folder(&dir) {
-            note(&app, &format!("No se pudo abrir el registro: {text}"));
+        if let Some(app) = weak.upgrade() {
+            live_run::open_log(&app, &shared);
         }
     });
 
     let weak = app.as_weak();
     let shared = run.clone();
     wizard.on_export_log(move || {
-        let Some(app) = weak.upgrade() else {
-            return;
-        };
-        let run = shared.borrow();
-        let Some(live) = &run.live else {
-            note(&app, "Todavía no hay registro que exportar.");
-            return;
-        };
-        match live::export(&*live.host, &live.run) {
-            Ok(path) => note(&app, &format!("Registro exportado a {}.", path.display())),
-            Err(text) => note(&app, &format!("No se pudo exportar el registro: {text}")),
+        if let Some(app) = weak.upgrade() {
+            live_run::export_log(&app, &shared);
         }
     });
 
@@ -751,109 +546,4 @@ fn later(app: &AppWindow) -> impl Fn() + 'static {
             note(&app, LATER);
         }
     }
-}
-
-#[cfg(not(windows))]
-mod offline {
-    use super::*;
-
-    pub fn start(app: &AppWindow, choices: &Choices, run: &Shared) -> bool {
-        let mut run = run.borrow_mut();
-        let Some(plan) = run.plan.clone() else {
-            return false;
-        };
-        let board = Board::new(&plan, choices.step_rows(&plan));
-        app.global::<Wizard>().set_steps(board.model());
-        run.board = Some(board);
-        run.executor = Some(Executor::new(&plan));
-        show(app, &run);
-        true
-    }
-
-    pub fn tick(app: &AppWindow, run: &Shared) {
-        let mut run = run.borrow_mut();
-        let Some(executor) = run.executor.as_mut() else {
-            return;
-        };
-        let running = executor.tick();
-        show(app, &run);
-        if !running {
-            run.ticker.stop();
-            let wizard = app.global::<Wizard>();
-            wizard.set_scroll(0.0);
-            wizard.set_screen(SUMMARY);
-        }
-    }
-
-    pub fn resume(app: &AppWindow, choices: &Choices, run: &Shared, appx: &VecModel<Appx>) {
-        preview(app, choices, run, appx);
-        let wizard = app.global::<Wizard>();
-        wizard.set_screen(RESUME);
-        if !start(app, choices, run) {
-            wizard.set_resume_failed(true);
-            return;
-        }
-        {
-            let mut shared = run.borrow_mut();
-            if let Some(executor) = shared.executor.as_mut() {
-                while executor.tick() {}
-                executor.reboot();
-            }
-            show(app, &shared);
-        }
-        wizard.set_countdown(RESUME_WAIT);
-        start_countdown(app, &Rc::downgrade(run));
-    }
-
-    pub fn resume_now(app: &AppWindow, run: &Shared) {
-        if run.borrow().executor.is_some() {
-            run.borrow().clock.stop();
-            start_ticking(app, run);
-        }
-    }
-
-    pub fn show(app: &AppWindow, run: &Run) {
-        if let (Some(board), Some(executor)) = (&run.board, &run.executor) {
-            let (user, worker) = executor.files();
-            board.show(app, &user, &worker, &executor.boot());
-        }
-    }
-
-    pub fn install(app: &AppWindow, choices: &Choices, run: &Shared) {
-        if start(app, choices, run) {
-            start_ticking(app, run);
-        }
-    }
-
-    pub fn retry(app: &AppWindow, shared: &Shared, item: &str) {
-        let retried = {
-            let mut run = shared.borrow_mut();
-            let retried = run
-                .executor
-                .as_mut()
-                .is_some_and(|executor| executor.retry(item));
-            show(app, &run);
-            retried
-        };
-        if retried {
-            start_ticking(app, shared);
-        }
-    }
-}
-
-#[cfg(windows)]
-mod offline {
-    use super::*;
-
-    pub fn show(_: &AppWindow, _: &Run) {}
-
-    pub fn tick(_: &AppWindow, _: &Shared) {}
-
-    pub fn resume(_: &AppWindow, _: &Choices, _: &Shared, _: &VecModel<Appx>) {}
-
-    pub fn resume_now(_: &AppWindow, _: &Shared) {}
-
-    pub fn install(_: &AppWindow, _: &Choices, _: &Shared) {}
-
-    pub fn retry(_: &AppWindow, _: &Shared, _: &str) {}
 }

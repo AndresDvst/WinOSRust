@@ -1,221 +1,55 @@
 mod common;
+mod live_host;
 
-#[allow(dead_code)]
-#[path = "../../worker/tests/common/mod.rs"]
-mod worker_fake;
-
-use std::collections::{BTreeSet, VecDeque};
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
 
+use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Model};
-use winosrust_app::live::{Host, Launched};
-use winosrust_app::sys::fake;
+use winosrust_app::live::Host;
 use winosrust_app::ui::{self, Options};
-use winosrust_app::{AppWindow, StepState, Wizard};
-use winosrust_core::catalog::Catalog;
-use winosrust_core::rules::{Env, Selection};
-use winosrust_core::run::StepStatus;
-use winosrust_core::state::State;
-use winosrust_worker::exec::{Executor, Outcome};
-use winosrust_worker::files::{SELECTION, USER_EVENTS, machine_run, state_path, user_run};
-use winosrust_worker::worker::{self, Config};
+use winosrust_app::{StepState, Wizard};
+use winosrust_core::plan::Process;
+use winosrust_core::rules::Selection;
+use winosrust_core::state::{Pending, State};
+use winosrust_worker::exec::Outcome;
+use winosrust_worker::files::{
+    PLAN, SELECTION, USER_EVENTS, WORKER_EVENTS, machine_run, state_path, user_run,
+};
+use winosrust_worker::worker;
 
 use common::*;
-use worker_fake::Fake;
-
-struct Finished(Arc<AtomicBool>);
-
-impl Drop for Finished {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::SeqCst);
-    }
-}
-
-struct TestHost {
-    root: PathBuf,
-    boot: Mutex<String>,
-    denied: bool,
-    workers: Mutex<VecDeque<Fake>>,
-    launches: AtomicUsize,
-    opened: Mutex<Vec<PathBuf>>,
-    reboots: AtomicUsize,
-}
-
-impl TestHost {
-    fn new(name: &str, denied: bool, workers: Vec<Fake>) -> Arc<TestHost> {
-        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join("live")
-            .join(name);
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("Documents")).expect("documents");
-        Arc::new(TestHost {
-            root,
-            boot: Mutex::new("b1".into()),
-            denied,
-            workers: Mutex::new(workers.into()),
-            launches: AtomicUsize::new(0),
-            opened: Mutex::new(Vec::new()),
-            reboots: AtomicUsize::new(0),
-        })
-    }
-
-    fn runs(&self) -> Vec<String> {
-        let Ok(dir) = fs::read_dir(self.user_root().join("runs")) else {
-            return Vec::new();
-        };
-        dir.map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
-            .collect()
-    }
-}
-
-impl Host for TestHost {
-    fn machine(&self) -> PathBuf {
-        self.root.join("ProgramData").join("WinOSRust")
-    }
-
-    fn user_root(&self) -> PathBuf {
-        self.root.join("LocalAppData").join("WinOSRust")
-    }
-
-    fn boot(&self) -> Result<String, String> {
-        Ok(self.boot.lock().expect("boot").clone())
-    }
-
-    fn poll(&self) -> Duration {
-        Duration::from_millis(5)
-    }
-
-    fn launch(&self, selection: &Path) -> Launched {
-        self.launches.fetch_add(1, Ordering::SeqCst);
-        if self.denied {
-            return Launched::Denied;
-        }
-        let mut fake = self
-            .workers
-            .lock()
-            .expect("workers")
-            .pop_front()
-            .unwrap_or_default();
-        let done = Arc::new(AtomicBool::new(false));
-        let finished = Finished(done.clone());
-        let (machine, user_root, selection) =
-            (self.machine(), self.user_root(), selection.to_path_buf());
-        let boot = self.boot().expect("boot");
-        thread::spawn(move || {
-            let _finished = finished;
-            let catalog = Catalog::embedded();
-            let env = Env {
-                vendors: fake::vendors(),
-                appx: BTreeSet::new(),
-            };
-            let cfg = Config {
-                machine: &machine,
-                user_root: &user_root,
-                selection: &selection,
-                catalog: &catalog,
-                env: &env,
-                boot: &boot,
-                poll: Duration::from_millis(5),
-                idle: Duration::from_secs(20),
-            };
-            let _ = worker::run(&cfg, &mut fake);
-        });
-        Launched::Running(Box::new(move || !done.load(Ordering::SeqCst)))
-    }
-
-    fn executor(&self) -> Box<dyn Executor + Send> {
-        Box::new(Fake::new())
-    }
-
-    fn open_folder(&self, dir: &Path) -> Result<(), String> {
-        self.opened.lock().expect("opened").push(dir.to_path_buf());
-        Ok(())
-    }
-
-    fn export_dir(&self) -> Result<PathBuf, String> {
-        Ok(self.root.join("Documents"))
-    }
-
-    fn reboot(&self) -> Result<(), String> {
-        self.reboots.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }
-}
-
-fn open(h: &Harness, host: &Arc<TestHost>, options: Options) -> AppWindow {
-    let app = h.open_with(options, host.clone());
-    h.advance(ms(50));
-    h.advance(ui::SPLASH);
-    h.advance(ms(400));
-    app
-}
-
-fn install(h: &Harness, host: &Arc<TestHost>) -> AppWindow {
-    let app = open(h, host, quiet());
-    let wizard = app.global::<Wizard>();
-    assert_eq!(wizard.get_screen(), 1);
-    wizard.invoke_go_to(ui::PREVIEW);
-    assert_eq!(wizard.get_errors().row_count(), 0);
-    wizard.invoke_install();
-    assert_eq!(wizard.get_screen(), ui::PROGRESS);
-    app
-}
-
-fn finish(h: &Harness, wizard: &Wizard) {
-    for _ in 0..4000 {
-        if wizard.get_screen() != ui::PROGRESS {
-            break;
-        }
-        h.advance(ui::TICK);
-        thread::sleep(ms(5));
-    }
-    assert_eq!(
-        wizard.get_screen(),
-        ui::SUMMARY,
-        "the run never reached the summary"
-    );
-}
-
-fn state(wizard: &Wizard, id: &str) -> StepState {
-    wizard
-        .get_steps()
-        .iter()
-        .find(|s| s.id == id)
-        .unwrap_or_else(|| panic!("no step {id}"))
-        .state
-}
-
-fn counted(wizard: &Wizard) -> i32 {
-    wizard.get_ok_count()
-        + wizard.get_fail_count()
-        + wizard.get_skip_count()
-        + wizard.get_reboot_count()
-}
+use live_host::*;
 
 #[test]
 fn install_runs_the_real_worker_and_user_loops_into_the_summary() {
     let h = harness();
-    let host = TestHost::new("install", false, vec![]);
+    let host = Arc::new(TestHost::new("install", vec![]));
     let app = install(&h, &host);
     let wizard = app.global::<Wizard>();
+    assert!(wizard.get_can_cancel());
     finish(&h, &wizard);
+    assert!(!wizard.get_can_cancel());
     let total = wizard.get_steps().row_count() as i32;
     assert_eq!(wizard.get_done(), total);
     assert_eq!(wizard.get_fail_count(), 0);
     assert!(!wizard.get_reboot_pending());
     assert_eq!(counted(&wizard), total);
-    assert_eq!(host.launches.load(Ordering::SeqCst), 1);
+    assert_eq!(host.launched(), 1);
     let runs = host.runs();
     assert_eq!(runs.len(), 1, "{runs:?}");
     let run = &runs[0];
     let machine = machine_run(&host.machine(), run);
     let plan = worker::load_plan(&machine).expect("worker plan");
-    assert_eq!(plan.steps.len() as i32, total);
+    let ids: Vec<String> = wizard
+        .get_steps()
+        .iter()
+        .map(|s| s.id.to_string())
+        .collect();
+    let planned: Vec<String> = plan.steps.iter().map(|s| s.id.clone()).collect();
+    assert_eq!(ids, planned);
     let selection = fs::read(user_run(&host.user_root(), run).join(SELECTION)).expect("selection");
     let selection = Selection::from_bytes(&selection).expect("parse");
     let state =
@@ -254,7 +88,10 @@ fn install_runs_the_real_worker_and_user_loops_into_the_summary() {
 #[test]
 fn a_rejected_uac_prompt_fails_the_worker_steps_only_in_the_window() {
     let h = harness();
-    let host = TestHost::new("denied", true, vec![]);
+    let host = Arc::new(TestHost {
+        denied: AtomicBool::new(true),
+        ..TestHost::new("denied", vec![])
+    });
     let app = install(&h, &host);
     let wizard = app.global::<Wizard>();
     finish(&h, &wizard);
@@ -279,10 +116,31 @@ fn a_rejected_uac_prompt_fails_the_worker_steps_only_in_the_window() {
 }
 
 #[test]
+fn a_rejected_uac_prompt_then_retry_installs_everything() {
+    let h = harness();
+    let host = Arc::new(TestHost {
+        denied: AtomicBool::new(true),
+        ..TestHost::new("denied-retry", vec![])
+    });
+    let app = install(&h, &host);
+    let wizard = app.global::<Wizard>();
+    finish(&h, &wizard);
+    assert_eq!(state(&wizard, "install:git"), StepState::Failed);
+    host.denied.store(false, Ordering::SeqCst);
+    wizard.invoke_retry("git".into());
+    assert_eq!(wizard.get_screen(), ui::PROGRESS);
+    finish(&h, &wizard);
+    assert_eq!(host.launched(), 2);
+    assert_eq!(state(&wizard, "install:git"), StepState::Ok);
+    assert_eq!(wizard.get_fail_count(), 0, "{:?}", notes(&wizard));
+    assert_eq!(wizard.get_done(), wizard.get_steps().row_count() as i32);
+}
+
+#[test]
 fn retry_relaunches_the_worker_and_waits_for_it() {
     let h = harness();
     let broken = Fake::new().on("install:git", Outcome::failed("sin red"));
-    let host = TestHost::new("retry", false, vec![broken]);
+    let host = Arc::new(TestHost::new("retry", vec![broken]));
     let app = install(&h, &host);
     let wizard = app.global::<Wizard>();
     finish(&h, &wizard);
@@ -291,7 +149,7 @@ fn retry_relaunches_the_worker_and_waits_for_it() {
     wizard.invoke_retry("git".into());
     assert_eq!(wizard.get_screen(), ui::PROGRESS);
     finish(&h, &wizard);
-    assert_eq!(host.launches.load(Ordering::SeqCst), 2);
+    assert_eq!(host.launched(), 2);
     assert_eq!(state(&wizard, "install:git"), StepState::Ok);
     assert_eq!(wizard.get_fail_count(), 0);
     assert_eq!(wizard.get_done(), wizard.get_steps().row_count() as i32);
@@ -306,21 +164,10 @@ fn retry_relaunches_the_worker_and_waits_for_it() {
 #[test]
 fn resume_reads_the_plan_the_worker_kept() {
     let h = harness();
-    let reboot = Fake::new().on("drivers", Outcome::new(StepStatus::RebootNeeded));
-    let host = TestHost::new("resume", false, vec![reboot]);
-    let first = install(&h, &host);
-    let wizard = first.global::<Wizard>();
-    finish(&h, &wizard);
-    assert!(wizard.get_reboot_pending());
-    wizard.invoke_reboot_now();
-    assert_eq!(host.reboots.load(Ordering::SeqCst), 1);
-    let run = host.runs()[0].clone();
-    let plan = worker::load_plan(&machine_run(&host.machine(), &run)).expect("plan");
-    drop(first);
+    let (host, run, plan) = rebooted(&h, "resume");
     let error = machine_run(&host.machine(), &run).join("error.txt");
-    fs::write(&error, "bad\u{1b}[2Jline\n\n").expect("error.txt");
-
-    *host.boot.lock().expect("boot") = "b2".into();
+    fs::write(&error, "from an earlier attempt\n").expect("error.txt");
+    *host.error_line.lock().expect("error line") = Some("bad\u{1b}[2Jline".into());
     let app = open(
         &h,
         &host,
@@ -347,20 +194,15 @@ fn resume_reads_the_plan_the_worker_kept() {
     assert!(!wizard.get_reboot_pending());
     assert_eq!(wizard.get_done(), total);
     assert_eq!(wizard.get_fail_count(), 0);
-    assert_eq!(host.launches.load(Ordering::SeqCst), 2);
+    assert_eq!(host.launched(), 2);
     assert_eq!(host.runs(), [run]);
-    let notes: Vec<String> = wizard
-        .get_worker_notes()
-        .iter()
-        .map(|n| n.to_string())
-        .collect();
-    assert_eq!(notes, ["bad [2Jline"]);
+    assert_eq!(notes(&wizard), ["bad [2Jline"]);
 }
 
 #[test]
 fn resume_without_a_pending_run_says_so() {
     let h = harness();
-    let host = TestHost::new("resume-none", false, vec![]);
+    let host = Arc::new(TestHost::new("resume-none", vec![]));
     let app = open(
         &h,
         &host,
@@ -372,5 +214,242 @@ fn resume_without_a_pending_run_says_so() {
     let wizard = app.global::<Wizard>();
     assert_eq!(wizard.get_screen(), ui::RESUME);
     assert!(wizard.get_resume_failed());
-    assert_eq!(host.launches.load(Ordering::SeqCst), 0);
+    assert_eq!(host.launched(), 0);
+}
+
+#[test]
+fn opening_by_hand_after_the_reboot_offers_the_resume() {
+    let h = harness();
+    let (host, _, _) = rebooted(&h, "by-hand");
+    *host.boot.lock().expect("boot") = "b1".into();
+    let same_boot = open(&h, &host, quiet());
+    assert_eq!(same_boot.global::<Wizard>().get_screen(), 1);
+    drop(same_boot);
+    *host.boot.lock().expect("boot") = "b2".into();
+    let app = open(&h, &host, quiet());
+    let wizard = app.global::<Wizard>();
+    assert_eq!(wizard.get_screen(), ui::RESUME);
+    assert!(!wizard.get_resume_failed());
+    assert_eq!(host.launched(), 1);
+}
+
+#[test]
+fn startup_with_nothing_left_does_nothing() {
+    let h = harness();
+    let host = Arc::new(TestHost::new("startup-done", vec![]));
+    let app = install(&h, &host);
+    finish(&h, &app.global::<Wizard>());
+    drop(app);
+    let run = host.runs()[0].clone();
+    let path = state_path(&host.machine());
+    let mut state = State::from_bytes(&fs::read(&path).expect("state")).expect("state");
+    state.pending = Some(Pending {
+        run,
+        reboot: true,
+        boot: "b1".into(),
+        temp_exe: None,
+    });
+    fs::write(&path, state.to_bytes().expect("bytes")).expect("write state");
+    *host.boot.lock().expect("boot") = "b2".into();
+    let app = open(
+        &h,
+        &host,
+        Options {
+            startup: true,
+            ..quiet()
+        },
+    );
+    assert_eq!(app.global::<Wizard>().get_screen(), 1);
+    assert_eq!(host.launched(), 1);
+}
+
+#[test]
+fn an_untrusted_machine_folder_is_treated_as_absent() {
+    let h = harness();
+    let (host, run, _) = rebooted(&h, "untrusted");
+    host.untrusted.store(true, Ordering::SeqCst);
+    let events = user_run(&host.user_root(), &run).join(USER_EVENTS);
+    let before = fs::read(&events).ok();
+
+    let by_hand = open(&h, &host, quiet());
+    assert_eq!(by_hand.global::<Wizard>().get_screen(), 1);
+    drop(by_hand);
+
+    let app = open(
+        &h,
+        &host,
+        Options {
+            resume: true,
+            ..quiet()
+        },
+    );
+    let wizard = app.global::<Wizard>();
+    assert_eq!(wizard.get_screen(), ui::RESUME);
+    assert!(wizard.get_resume_failed());
+    wizard.invoke_resume_now();
+    h.advance(ui::TICK);
+    assert_eq!(wizard.get_screen(), ui::RESUME);
+    wizard.invoke_open_log();
+    assert!(host.opened.lock().expect("opened").is_empty());
+    assert!(!wizard.get_note().is_empty());
+    assert_eq!(host.launched(), 1);
+    assert_eq!(fs::read(&events).ok(), before);
+}
+
+#[test]
+fn a_worker_plan_whose_user_steps_differ_from_the_selection_is_refused() {
+    let h = harness();
+    let (host, run, plan) = rebooted(&h, "tampered");
+    let held = plan
+        .steps
+        .iter()
+        .find(|s| s.process == Process::User && (7..=8).contains(&s.phase))
+        .expect("a held user step");
+    let file = machine_run(&host.machine(), &run).join(PLAN);
+    let text = fs::read_to_string(&file).expect("plan.json");
+    let quoted = format!("\"{}\"", held.id);
+    assert!(text.contains(&quoted));
+    fs::write(&file, text.replace(&quoted, "\"post:forged\"")).expect("tamper");
+    let events = user_run(&host.user_root(), &run).join(USER_EVENTS);
+    let before = fs::read(&events).ok();
+
+    let app = open(
+        &h,
+        &host,
+        Options {
+            resume: true,
+            ..quiet()
+        },
+    );
+    let wizard = app.global::<Wizard>();
+    assert!(wizard.get_resume_failed());
+    assert!(
+        wizard.get_note().contains("no coincide"),
+        "{}",
+        wizard.get_note()
+    );
+    assert_eq!(host.launched(), 1);
+    assert_eq!(fs::read(&events).ok(), before);
+}
+
+#[test]
+fn closing_mid_run_asks_first_and_the_install_goes_on() {
+    let h = harness();
+    let slow = Fake::new().slow("install:git", ms(1500));
+    let host = Arc::new(TestHost::new("close", vec![slow]));
+    let app = install(&h, &host);
+    let wizard = app.global::<Wizard>();
+    h.dispatch(WindowEvent::CloseRequested);
+    assert!(app.window().is_visible());
+    assert_eq!(wizard.get_screen(), ui::PROGRESS);
+    assert!(
+        wizard.get_note().contains("segundo plano"),
+        "{}",
+        wizard.get_note()
+    );
+    h.dispatch(WindowEvent::CloseRequested);
+    assert!(!app.window().is_visible());
+    let run = host.runs()[0].clone();
+    let events = user_run(&host.user_root(), &run).join(USER_EVENTS);
+    wait_for("the install did not go on after the window closed", || {
+        fs::read_to_string(&events).is_ok_and(|t| t.contains("\"step\":\"summary\""))
+    });
+}
+
+#[test]
+fn a_worker_that_does_not_respond_is_given_up() {
+    let h = harness();
+    let host = Arc::new(TestHost {
+        hang: true,
+        quiet: ms(300),
+        ..TestHost::new("hang", vec![])
+    });
+    let app = install(&h, &host);
+    let wizard = app.global::<Wizard>();
+    finish(&h, &wizard);
+    assert_eq!(state(&wizard, "install:git"), StepState::Failed);
+    assert!(
+        notes(&wizard).iter().any(|n| n.contains("no dio señales")),
+        "{:?}",
+        notes(&wizard)
+    );
+}
+
+#[test]
+fn cancel_wait_detaches_and_shows_the_summary() {
+    let h = harness();
+    let host = Arc::new(TestHost {
+        hang: true,
+        user: Mutex::new(Some(Fake::new().slow("summary", ms(2000)))),
+        ..TestHost::new("cancel", vec![])
+    });
+    let app = install(&h, &host);
+    let wizard = app.global::<Wizard>();
+    assert!(wizard.get_can_cancel());
+    wizard.invoke_cancel_wait();
+    assert_eq!(wizard.get_screen(), ui::SUMMARY);
+    assert!(!wizard.get_can_cancel());
+    assert!(
+        notes(&wizard)
+            .iter()
+            .any(|n| n.contains("Dejaste de esperar")),
+        "{:?}",
+        notes(&wizard)
+    );
+    wizard.invoke_retry("git".into());
+    assert_eq!(wizard.get_screen(), ui::SUMMARY);
+    assert!(
+        wizard.get_note().contains("segundo plano"),
+        "{}",
+        wizard.get_note()
+    );
+    let run = &host.runs()[0];
+    let selection = fs::read(user_run(&host.user_root(), run).join(SELECTION)).expect("selection");
+    assert!(
+        Selection::from_bytes(&selection)
+            .expect("parse")
+            .retry
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_crashed_session_ends_on_the_summary() {
+    let h = harness();
+    let host = Arc::new(TestHost {
+        user: Mutex::new(Some(Fake::new().crash_on("summary"))),
+        ..TestHost::new("crash", vec![])
+    });
+    let app = install(&h, &host);
+    let wizard = app.global::<Wizard>();
+    finish(&h, &wizard);
+    assert!(
+        notes(&wizard).iter().any(|n| n.contains("se detuvo")),
+        "{:?}",
+        notes(&wizard)
+    );
+}
+
+#[test]
+fn read_errors_show_in_the_notes() {
+    let h = harness();
+    let host = Arc::new(TestHost {
+        hang: true,
+        quiet: ms(300),
+        ..TestHost::new("unreadable", vec![])
+    });
+    let app = install(&h, &host);
+    let wizard = app.global::<Wizard>();
+    let run = host.runs()[0].clone();
+    let dir = machine_run(&host.machine(), &run);
+    fs::create_dir_all(&dir).expect("machine run");
+    fs::write(dir.join(WORKER_EVENTS), "garbage\n").expect("garbage");
+    finish(&h, &wizard);
+    assert!(
+        notes(&wizard)
+            .iter()
+            .any(|n| n.starts_with("No se pudo leer el registro")),
+        "{:?}",
+        notes(&wizard)
+    );
 }
