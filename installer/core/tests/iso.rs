@@ -414,7 +414,7 @@ fn build_iso_marks_the_image_mounted_only_after_it_mounts_and_cleans_up_in_final
         &[
             "if ($Loaded) {",
             "& $Reg unload \"HKLM\\$Hive\"",
-            "if (-not $Mounted -and $Created) {",
+            "if (-not $Mounted -and $Created -and (Test-Path -LiteralPath $Scratch -PathType Container)) {",
             "Get-WindowsImage -Mounted -ScratchDirectory $Scratch",
             "$_.Path.TrimEnd('\\') -eq $Mount",
             "catch { $Mounted = $true }",

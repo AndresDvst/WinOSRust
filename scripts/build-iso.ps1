@@ -135,7 +135,7 @@ try {
         & $Reg unload "HKLM\$Hive" | Out-Null
         if ($LASTEXITCODE -ne 0) { Write-Warning "HKLM\$Hive sigue cargada: descargala con reg unload HKLM\$Hive" }
     }
-    if (-not $Mounted -and $Created) {
+    if (-not $Mounted -and $Created -and (Test-Path -LiteralPath $Scratch -PathType Container)) {
         try { $Mounted = @(Get-WindowsImage -Mounted -ScratchDirectory $Scratch | Where-Object { $_.Path.TrimEnd('\') -eq $Mount }).Count -gt 0 } catch { $Mounted = $true }
     }
     if ($Mounted) {

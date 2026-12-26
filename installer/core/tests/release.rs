@@ -399,6 +399,8 @@ fn the_readme_explains_the_signpath_setup_in_both_languages() {
         "the `release` environment",
         "revisor obligatorio",
         "required reviewer",
+        "aparece en el error de `check-signature.ps1` y en SignPath",
+        "shows in the `check-signature.ps1` error and in SignPath",
     ] {
         assert!(README.contains(needle), "README must say {needle:?}");
     }
