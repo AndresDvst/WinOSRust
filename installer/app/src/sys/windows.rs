@@ -12,6 +12,7 @@ use winosrust_core::hw::Detected;
 use winosrust_core::task::{run_value, schtasks_run};
 use winosrust_worker::exec::Executor;
 use winosrust_worker::files::{READY, machine_run, run_id};
+use winosrust_worker::install::same_bytes;
 use winosrust_worker::process::ProcessRunner;
 use winosrust_worker::system::drivers::{DRIVERS_TIMEOUT, search_drivers};
 use winosrust_worker::system::{INSTALL_TIMEOUT, LIST_TIMEOUT, System, TAIL};
@@ -184,16 +185,25 @@ impl Host for WindowsHost {
             return set_resume_at_logon(None).map_err(|err| err.to_string());
         }
         let exe = installed_exe().map_err(|err| err.to_string())?;
-        let trusted = install_dir()
-            .and_then(|dir| machine_trusted(&dir))
-            .unwrap_or(false);
-        let path = exe.to_str().and_then(|p| WinPath::new(p).ok());
-        match path {
-            Some(path) if trusted && exe.is_file() => {
-                set_resume_at_logon(Some(&run_value(&path))).map_err(|err| err.to_string())
+        let path = exe
+            .to_str()
+            .and_then(|p| WinPath::new(p).ok())
+            .ok_or_else(|| format!("{} no es una ruta válida", exe.display()))?;
+        if exe.exists() {
+            let trusted = install_dir()
+                .and_then(|dir| machine_trusted(&dir))
+                .unwrap_or(false);
+            let same = std::env::current_exe()
+                .and_then(|me| same_bytes(&me, &exe))
+                .unwrap_or(false);
+            if !trusted || !same {
+                return Err(format!(
+                    "{} no es este mismo WinOSRust instalado por un administrador",
+                    exe.display()
+                ));
             }
-            _ => Err(format!("WinOSRust no está instalado en {}", exe.display())),
         }
+        set_resume_at_logon(Some(&run_value(&path))).map_err(|err| err.to_string())
     }
 
     fn hardware(&self, catalog: &Catalog) -> Detected {

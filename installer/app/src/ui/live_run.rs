@@ -132,6 +132,9 @@ fn begin(
         live.memory.clear();
         live.notes.clear();
         live.asked = false;
+        if let Err(text) = live.host.resume_at_logon(true) {
+            live.note(format!("{} ({text}).", live::MANUAL));
+        }
         live.cancel = Arc::new(AtomicBool::new(false));
         live.mark = live::error_mark(&*live.host, &live.run);
         let weak = app.as_weak();
@@ -330,17 +333,14 @@ fn conclude(app: &AppWindow, run: &mut Run, result: Result<UserExit, String>) {
     live.inbox = None;
     match result {
         Err(text) => live.note(text),
-        Ok(exit @ (UserExit::Done | UserExit::NeedReboot)) => {
-            let reboot = exit == UserExit::NeedReboot;
-            if let Err(text) = live.host.resume_at_logon(reboot) {
-                live.note(if reboot {
-                    format!("{} ({text}).", live::MANUAL)
-                } else {
-                    format!("No se pudo quitar la entrada de inicio de sesión: {text}")
-                });
+        Ok(UserExit::Done) => {
+            if let Err(text) = live.host.resume_at_logon(false) {
+                live.note(format!(
+                    "No se pudo quitar la entrada de inicio de sesión: {text}"
+                ));
             }
         }
-        Ok(UserExit::Stopped) => {}
+        Ok(UserExit::NeedReboot | UserExit::Stopped) => {}
     }
     let mut lines = live.notes.clone();
     for line in live::notes(&*live.host, &live.run, live.mark) {
@@ -369,7 +369,7 @@ pub fn cancel(app: &AppWindow, shared: &Shared) {
     }
     live.reload();
     live.note(DETACHED.into());
-    conclude(app, run, Ok(UserExit::Done));
+    conclude(app, run, Ok(UserExit::Stopped));
 }
 
 pub fn close(app: &AppWindow, shared: &Shared) -> CloseRequestResponse {

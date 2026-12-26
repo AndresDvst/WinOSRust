@@ -118,6 +118,31 @@ fn cli_errors_are_std_errors() {
 }
 
 #[test]
+fn the_resume_task_runs_the_worker_in_its_own_mode() {
+    let path = r"C:\Users\a\AppData\Local\WinOSRust\runs\r1\selection.json";
+    for args in [
+        ["--worker", path, "--resume"],
+        ["--resume", "--worker", path],
+    ] {
+        assert_eq!(
+            run(&args),
+            Ok(Command::Worker(WorkerTask::Resume(PathBuf::from(path))))
+        );
+    }
+    assert_eq!(
+        run(&["--worker", "--resume"]),
+        Err(CliError::Conflict("--worker".into(), "--resume".into()))
+    );
+    assert_eq!(
+        run(&["--worker", path, "--resume", "--once"]),
+        Err(CliError::Conflict(
+            "--worker <path> --resume".into(),
+            "--once".into()
+        ))
+    );
+}
+
+#[test]
 fn the_worker_uninstalls_itself_only_when_asked_together_with_the_flag() {
     assert_eq!(
         run(&["--worker", "--uninstall-self"]),

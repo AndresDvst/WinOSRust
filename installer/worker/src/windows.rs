@@ -67,7 +67,9 @@ use windows_sys::Win32::UI::Shell::{
     FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC,
     SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MessageBoxW, SW_HIDE,
+};
 use windows_sys::core::{GUID, PWSTR};
 
 use winosrust_core::args::{SystemRoot, WinPath};
@@ -78,13 +80,13 @@ use winosrust_core::rules::Env;
 use winosrust_core::task::{RUN_KEY, RUN_VALUE};
 
 use crate::WorkerError;
-use crate::files::{empty_dir, ensure_dir, lock_path, note_error, now, plain, run_id};
-use crate::install::{EXE, Install, uninstall_self};
+use crate::files::{ERROR, empty_dir, ensure_dir, lock_path, note_error, now, plain, run_id};
+use crate::install::{EXE, Install, Removal, Removed, same_bytes, uninstall_self};
 use crate::lock::Lock;
 use crate::process::{Folders, ProcessRunner, clean_env};
 use crate::resume::{Target, after_run, remove_task};
 use crate::system::{FAMILY, System, TAIL, pick_winget};
-use crate::worker::{self, Config, Exit};
+use crate::worker::{self, Config};
 
 const MACHINE_SDDL: &str = "O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)";
 const LOCK_SDDL: &str = "O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)";
@@ -803,13 +805,14 @@ pub fn installed_exe() -> io::Result<PathBuf> {
     Ok(install_dir()?.join(EXE))
 }
 
-fn install_target() -> io::Result<Install> {
+fn install_target(held: bool) -> io::Result<Install> {
     Ok(Install {
         source: std::env::current_exe()?,
         dir: install_dir()?,
         shortcut: known_folder(&FOLDERID_CommonPrograms)?.join("WinOSRust.lnk"),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         secure: secure_machine_dir,
+        held,
     })
 }
 
@@ -837,16 +840,32 @@ fn win_path(path: &Path) -> io::Result<WinPath> {
     WinPath::new(&text).map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))
 }
 
-fn resume_target(selection: &Path) -> io::Result<Option<Target>> {
-    let exe = installed_exe()?;
-    if !exe.is_file() || !machine_trusted(&install_dir()?)? {
-        return Ok(None);
+fn resume_target(selection: &Path) -> Result<Option<Target>, String> {
+    let exe = installed_exe().map_err(|err| err.to_string())?;
+    let running = std::env::current_exe().map_err(|err| err.to_string())?;
+    let trusted = install_dir()
+        .and_then(|dir| machine_trusted(&dir))
+        .map_err(|err| err.to_string())?;
+    if !exe.is_file() || !trusted {
+        return Err(format!(
+            "WinOSRust no está instalado en {}, así que no se reanuda solo después de reiniciar",
+            exe.display()
+        ));
     }
-    Ok(Some(Target {
-        exe: win_path(&exe)?,
-        selection: win_path(selection)?,
-        user: user_sid()?,
-    }))
+    if !same_bytes(&running, &exe).map_err(|err| err.to_string())? {
+        return Err(format!(
+            "{} no es este mismo WinOSRust, así que no se reanuda solo después de reiniciar",
+            exe.display()
+        ));
+    }
+    let resume = || -> io::Result<Target> {
+        Ok(Target {
+            exe: win_path(&exe)?,
+            selection: win_path(selection)?,
+            user: user_sid()?,
+        })
+    };
+    resume().map(Some).map_err(|err| err.to_string())
 }
 
 pub fn worker_alive(pid: u32) -> bool {
@@ -890,25 +909,24 @@ pub fn set_resume_at_logon(value: Option<&str>) -> io::Result<()> {
     }
 }
 
-fn remove_now_or_at_boot(path: &Path) -> io::Result<()> {
-    let removed = if path.is_dir() {
-        fs::remove_dir(path)
-    } else {
+struct AtBoot;
+
+impl Removal for AtBoot {
+    fn delete(&mut self, path: &Path) -> io::Result<()> {
         fs::remove_file(path)
-    };
-    match removed {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        Ok(()) => Ok(()),
-        Err(_) => {
-            let name = wide(path);
-            if unsafe { MoveFileExW(name.as_ptr(), null(), MOVEFILE_DELAY_UNTIL_REBOOT) } == 0 {
-                Err(io::Error::last_os_error())
-            } else {
-                Ok(())
-            }
+    }
+
+    fn later(&mut self, path: &Path) -> io::Result<()> {
+        let name = wide(path);
+        if unsafe { MoveFileExW(name.as_ptr(), null(), MOVEFILE_DELAY_UNTIL_REBOOT) } == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
         }
     }
 }
+
+const REMOVED_LATER: u8 = 7;
 
 fn plain_runner(root: &SystemRoot, machine: &Path) -> io::Result<ProcessRunner> {
     Ok(ProcessRunner {
@@ -918,39 +936,63 @@ fn plain_runner(root: &SystemRoot, machine: &Path) -> io::Result<ProcessRunner> 
     })
 }
 
-fn uninstall(machine: &Path) -> Result<(), String> {
+fn uninstall(machine: &Path) -> Result<Removed, String> {
     let _lock = Lock::acquire(&lock_path(machine)).map_err(|err| err.to_string())?;
     let root = system_root().map_err(|err| err.to_string())?;
-    let install = install_target().map_err(|err| err.to_string())?;
+    let install = install_target(true).map_err(|err| err.to_string())?;
     let mut runner = plain_runner(&root, machine).map_err(|err| err.to_string())?;
-    uninstall_self(
-        &mut runner,
-        &root,
-        &install,
-        machine,
-        &mut remove_now_or_at_boot,
-    )
+    uninstall_self(&mut runner, &root, &install, machine, &mut AtBoot)
+}
+
+fn tell(text: &str, failed: bool) {
+    let body = wide(text);
+    let title = wide("WinOSRust");
+    let icon = if failed {
+        MB_ICONERROR
+    } else {
+        MB_ICONINFORMATION
+    };
+    unsafe { MessageBoxW(null_mut(), body.as_ptr(), title.as_ptr(), MB_OK | icon) };
 }
 
 pub fn uninstall_main() -> ExitCode {
-    if let Err(err) = set_resume_at_logon(None) {
-        eprintln!("{err}");
-    }
-    match launch_elevated("--worker --uninstall-self") {
+    let logon = set_resume_at_logon(None).err();
+    let (text, code) = match launch_elevated("--worker --uninstall-self") {
         Ok(worker) => match worker.wait() {
-            Some(0) => ExitCode::SUCCESS,
-            _ => ExitCode::FAILURE,
+            Some(0) => ("WinOSRust se ha desinstalado.".to_owned(), 0),
+            Some(c) if c == u32::from(REMOVED_LATER) => (
+                "WinOSRust se ha desinstalado. El exe estaba en uso: se borra al reiniciar."
+                    .to_owned(),
+                0,
+            ),
+            _ => (
+                format!(
+                    "No se pudo desinstalar WinOSRust. El motivo está en {}.",
+                    program_data()
+                        .map(|p| p.join("WinOSRust").join(ERROR).display().to_string())
+                        .unwrap_or_else(|_| "el registro de errores".to_owned())
+                ),
+                1,
+            ),
         },
-        Err(LaunchError::Denied) => ExitCode::from(4),
-        Err(LaunchError::Failed(err)) => {
-            eprintln!("{err}");
-            ExitCode::FAILURE
-        }
-    }
+        Err(LaunchError::Denied) => (
+            "No se desinstaló: hace falta permiso de administrador.".to_owned(),
+            4,
+        ),
+        Err(LaunchError::Failed(err)) => (
+            format!("No se pudo pedir permiso de administrador: {err}"),
+            1,
+        ),
+    };
+    let text = match logon {
+        Some(err) => format!("{text}\nNo se pudo quitar el inicio automático: {err}"),
+        None => text,
+    };
+    tell(&text, code != 0);
+    ExitCode::from(code)
 }
 
-fn apply(selection: &Path) -> Result<worker::Report, WorkerError> {
-    let _held = std::env::current_exe().and_then(|exe| hold(&exe));
+fn apply(selection: &Path, held: bool, resume: bool) -> Result<worker::Report, WorkerError> {
     let machine = machine_dir()?;
     let setup = || -> Result<_, WorkerError> {
         let root = system_root()?;
@@ -981,6 +1023,7 @@ fn apply(selection: &Path) -> Result<worker::Report, WorkerError> {
         boot: &boot,
         poll: Duration::from_millis(500),
         idle: Duration::from_secs(2 * 60 * 60),
+        resume,
     };
     let runner = ProcessRunner {
         tail: TAIL,
@@ -988,6 +1031,14 @@ fn apply(selection: &Path) -> Result<worker::Report, WorkerError> {
         env: Some(clean),
         kill_on_close: false,
     };
+    let run = run_id(selection).ok();
+    let note = |text: &str| {
+        let _ = note_error(&machine, run.as_deref(), text);
+    };
+    let mut tasks = runner.clone();
+    if resume && let Err(err) = remove_task(&mut tasks, &root, &machine, true) {
+        note(&err);
+    }
     let mut exec = System::new(
         catalog.clone(),
         winget,
@@ -995,24 +1046,28 @@ fn apply(selection: &Path) -> Result<worker::Report, WorkerError> {
         runner,
         machine.clone(),
     );
-    exec.install = install_target().ok();
-    let report = worker::run(&cfg, &mut exec);
-    if let Ok(report) = &report
-        && let Ok(run) = run_id(selection)
-    {
-        let reboot = report.exit == Exit::NeedReboot;
-        let target = resume_target(selection).ok().flatten();
-        if let Err(err) = after_run(
-            &mut exec.runner,
-            &root,
-            &machine,
-            &run,
-            reboot,
-            target.as_ref(),
-        ) {
-            let _ = note_error(&machine, Some(&run), &err);
+    exec.install = match install_target(held) {
+        Ok(install) => Some(install),
+        Err(err) => {
+            note(&format!("No se sabe dónde instalar WinOSRust: {err}"));
+            None
         }
-    }
+    };
+    let report = worker::run_then(&cfg, &mut exec, &mut |report| {
+        let Some(run) = &run else {
+            return;
+        };
+        let target = match report.filter(|r| r.worker_reboot) {
+            None => None,
+            Some(_) => resume_target(selection).unwrap_or_else(|err| {
+                note(&err);
+                None
+            }),
+        };
+        if let Err(err) = after_run(&mut tasks, &root, &machine, run, target.as_ref()) {
+            note(&err);
+        }
+    });
     if let Err(err) = empty_dir(&machine.join(TEMP)) {
         let _ = note_error(
             &machine,
@@ -1024,12 +1079,13 @@ fn apply(selection: &Path) -> Result<worker::Report, WorkerError> {
 }
 
 pub fn worker_main(task: WorkerTask) -> ExitCode {
+    let held = std::env::current_exe().and_then(|exe| hold(&exe));
     match task {
         WorkerTask::Undo => {
             if let Ok(machine) = machine_dir() {
                 if let Ok(root) = system_root()
                     && let Ok(mut runner) = plain_runner(&root, &machine)
-                    && let Err(err) = remove_task(&mut runner, &root, &machine)
+                    && let Err(err) = remove_task(&mut runner, &root, &machine, true)
                 {
                     let _ = note_error(&machine, None, &err);
                 }
@@ -1047,19 +1103,25 @@ pub fn worker_main(task: WorkerTask) -> ExitCode {
                     })
                 });
             match result {
-                Ok(()) => ExitCode::SUCCESS,
+                Ok(Removed::Now) => ExitCode::SUCCESS,
+                Ok(Removed::AtReboot) => ExitCode::from(REMOVED_LATER),
                 Err(err) => {
                     eprintln!("{err}");
                     ExitCode::FAILURE
                 }
             }
         }
-        WorkerTask::Apply(selection) => match apply(&selection) {
-            Ok(report) => ExitCode::from(report.exit.code()),
-            Err(err) => {
-                eprintln!("{err}");
-                ExitCode::FAILURE
-            }
-        },
+        WorkerTask::Apply(selection) => applied(apply(&selection, held.is_ok(), false)),
+        WorkerTask::Resume(selection) => applied(apply(&selection, held.is_ok(), true)),
+    }
+}
+
+fn applied(result: Result<worker::Report, WorkerError>) -> ExitCode {
+    match result {
+        Ok(report) => ExitCode::from(report.exit.code()),
+        Err(err) => {
+            eprintln!("{err}");
+            ExitCode::FAILURE
+        }
     }
 }

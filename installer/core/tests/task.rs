@@ -1,7 +1,7 @@
 use winosrust_core::args::{SystemRoot, WinPath};
 use winosrust_core::task::{
     RESUME_TASK, SELF_INSTALL_SCRIPT, UNINSTALL_KEY, resume_task_xml, run_value, schtasks_create,
-    schtasks_delete, schtasks_run, utf16,
+    schtasks_delete, schtasks_query, schtasks_run, utf16,
 };
 
 fn root() -> SystemRoot {
@@ -27,7 +27,8 @@ fn the_resume_task_runs_the_installed_copy_elevated_only_on_demand() {
         "<AllowStartOnDemand>true</AllowStartOnDemand>",
         "<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
         r"<Command>C:\Program Files\WinOSRust\winosrust.exe</Command>",
-        r#"<Arguments>--worker "C:\Users\Ana &amp; Luis\AppData\Local\WinOSRust\runs\r1\selection.json"</Arguments>"#,
+        r#"<Arguments>--worker "C:\Users\Ana &amp; Luis\AppData\Local\WinOSRust\runs\r1\selection.json" --resume</Arguments>"#,
+        "<Priority>4</Priority>",
         r"<WorkingDirectory>C:\Program Files\WinOSRust</WorkingDirectory>",
     ] {
         assert!(xml.contains(part), "{part} not in {xml}");
@@ -46,6 +47,7 @@ fn schtasks_is_called_by_its_full_path_with_the_fixed_task_name() {
         ["/Create", "/TN", RESUME_TASK, "/XML", xml.as_str(), "/F"]
     );
     assert_eq!(schtasks_run(&root()).args, ["/Run", "/TN", RESUME_TASK]);
+    assert_eq!(schtasks_query(&root()).args, ["/Query", "/TN", RESUME_TASK]);
     assert_eq!(
         schtasks_delete(&root()).args,
         ["/Delete", "/TN", RESUME_TASK, "/F"]

@@ -90,6 +90,18 @@ fn worker_env(
     env: &Env,
     idle: Duration,
 ) -> (Result<Report, WorkerError>, Fake) {
+    worker_mode(d, selection, boot, fake, env, idle, false)
+}
+
+fn worker_mode(
+    d: &Dirs,
+    selection: &Path,
+    boot: &str,
+    fake: Fake,
+    env: &Env,
+    idle: Duration,
+    resume: bool,
+) -> (Result<Report, WorkerError>, Fake) {
     let cat = Catalog::embedded();
     let cfg = Config {
         machine: &d.machine,
@@ -100,10 +112,28 @@ fn worker_env(
         boot,
         poll: POLL,
         idle,
+        resume,
     };
     let mut fake = fake;
     let report = worker::run(&cfg, &mut fake);
     (report, fake)
+}
+
+fn resumed(
+    d: &Dirs,
+    selection: &Path,
+    boot: &str,
+    fake: Fake,
+) -> (Result<Report, WorkerError>, Fake) {
+    worker_mode(
+        d,
+        selection,
+        boot,
+        fake,
+        &Env::default(),
+        Duration::from_millis(150),
+        true,
+    )
 }
 
 fn worker_side(
@@ -1088,4 +1118,124 @@ fn a_plan_from_another_schema_is_refused() {
         matches!(report, Err(WorkerError::PlanSchema(99))),
         "{report:?}"
     );
+}
+
+#[test]
+fn the_resume_mode_needs_a_kept_plan_and_a_reboot_from_an_earlier_boot() {
+    let d = dirs("resume-mode");
+    let s = selection(&REBOOTING);
+    let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
+    let (report, fake) = resumed(&d, &path, "b1", Fake::new());
+    assert!(
+        matches!(report, Err(WorkerError::NotResumable(_))),
+        "{report:?}"
+    );
+    assert!(fake.calls().is_empty());
+    assert!(!machine_run(&d.machine, "r1").join(PLAN).exists());
+    let reboot = Fake::new().on("install:argus", Outcome::new(StepStatus::RebootNeeded));
+    let (report, _, _, _) = both(&d, "r1", &path, "b1", reboot, Fake::new());
+    assert_eq!(report.exit, Exit::NeedReboot);
+    let (report, fake) = resumed(&d, &path, "b1", Fake::new());
+    assert!(
+        matches!(report, Err(WorkerError::NotResumable(_))),
+        "{report:?}"
+    );
+    assert!(fake.calls().is_empty());
+    let (report, fake) = resumed(&d, &path, "b2", Fake::new());
+    report.expect("a new boot resumes");
+    assert!(!fake.calls().is_empty());
+}
+
+#[test]
+fn a_finished_run_is_not_resumed_by_the_task() {
+    let d = dirs("resume-finished");
+    let s = selection(&["argus"]);
+    let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
+    let (report, _, _, _) = both(&d, "r1", &path, "b1", Fake::new(), Fake::new());
+    assert_eq!(report.exit, Exit::Done);
+    let (report, fake) = resumed(&d, &path, "b2", Fake::new());
+    assert!(
+        matches!(report, Err(WorkerError::NotResumable(_))),
+        "{report:?}"
+    );
+    assert!(fake.calls().is_empty());
+}
+
+#[test]
+fn the_resume_mode_ignores_retry_requests_in_the_user_selection() {
+    for (name, resume) in [("retry-normal", false), ("retry-resume", true)] {
+        let d = dirs(name);
+        let mut s = selection(&REBOOTING);
+        let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
+        let first = Fake::new()
+            .on("install:argus", Outcome::new(StepStatus::RebootNeeded))
+            .on("install:git", Outcome::failed("sin red"));
+        let (report, _, _, _) = both(&d, "r1", &path, "b1", first, Fake::new());
+        assert_eq!(report.exit, Exit::NeedReboot);
+        s.retry = vec!["kopuz".into()];
+        gui::write_selection(&d.user, "r1", &s).expect("retry");
+        let (report, fake) = worker_mode(
+            &d,
+            &path,
+            "b2",
+            Fake::new(),
+            &Env::default(),
+            Duration::from_millis(150),
+            resume,
+        );
+        report.expect("worker");
+        assert_eq!(
+            fake.calls().contains(&"install:git".to_string()),
+            !resume,
+            "{name}: {:?}",
+            fake.calls()
+        );
+    }
+}
+
+#[test]
+fn only_a_worker_step_that_needs_a_reboot_asks_for_the_task() {
+    let d = dirs("worker-reboot");
+    let s = selection(&REBOOTING);
+    let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
+    let reboot = Fake::new().on("install:argus", Outcome::new(StepStatus::RebootNeeded));
+    let (report, _, _, _) = both(&d, "r1", &path, "b1", reboot, Fake::new());
+    assert_eq!(report.exit, Exit::NeedReboot);
+    assert!(report.worker_reboot);
+    let d = dirs("user-reboot");
+    let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
+    let user = Fake::new().on("install:kopuz", Outcome::new(StepStatus::RebootNeeded));
+    let (report, _, _, _) = both(&d, "r1", &path, "b1", Fake::new(), user);
+    assert_eq!(report.exit, Exit::NeedReboot);
+    assert!(!report.worker_reboot);
+}
+
+#[test]
+fn the_finishing_hook_runs_while_the_lock_is_held_even_on_errors() {
+    let d = dirs("hook");
+    let s = selection(&["argus"]);
+    let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
+    let cat = Catalog::embedded();
+    let env = Env::default();
+    let cfg = Config {
+        machine: &d.machine,
+        user_root: &d.user,
+        selection: &path,
+        catalog: &cat,
+        env: &env,
+        boot: "b1",
+        poll: POLL,
+        idle: Duration::from_millis(150),
+        resume: true,
+    };
+    let mut seen = Vec::new();
+    let lock = d.machine.join("lock");
+    let report = worker::run_then(&cfg, &mut Fake::new(), &mut |report| {
+        seen.push((
+            report.is_some(),
+            matches!(Lock::acquire(&lock), Err(WorkerError::Locked)),
+        ));
+    });
+    assert!(report.is_err());
+    assert_eq!(seen, [(false, true)]);
 }

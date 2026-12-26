@@ -433,8 +433,12 @@ fn prepare_resume(
             let host = run.borrow().host.clone();
             if text == live::ABSENT
                 && let Some(host) = host
+                && let Err(err) = host.resume_at_logon(false)
             {
-                let _ = host.resume_at_logon(false);
+                note(
+                    app,
+                    &format!("{text}\nNo se pudo quitar la entrada de inicio de sesión: {err}"),
+                );
             }
             if explicit {
                 wizard.set_resume_failed(true);

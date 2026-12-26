@@ -108,6 +108,7 @@ pub struct TestHost {
     pub hardware_error: Mutex<Option<String>>,
     pub relaunches: AtomicUsize,
     pub no_task: AtomicBool,
+    pub task_dead: AtomicBool,
     pub logon: Mutex<Vec<bool>>,
     pub no_installed_copy: AtomicBool,
 }
@@ -144,6 +145,7 @@ impl TestHost {
             hardware_error: Mutex::new(None),
             relaunches: AtomicUsize::new(0),
             no_task: AtomicBool::new(false),
+            task_dead: AtomicBool::new(false),
             logon: Mutex::new(Vec::new()),
             no_installed_copy: AtomicBool::new(false),
         }
@@ -264,6 +266,7 @@ impl Host for TestHost {
                 appx: BTreeSet::new(),
             };
             let cfg = Config {
+                resume: false,
                 machine: &machine,
                 user_root: &user_root,
                 selection: &selection,
@@ -329,6 +332,9 @@ impl Host for TestHost {
         self.relaunches.fetch_add(1, Ordering::SeqCst);
         if self.no_task.load(Ordering::SeqCst) {
             return Launched::Failed("the task does not exist".into());
+        }
+        if self.task_dead.load(Ordering::SeqCst) {
+            return Launched::Running(Box::new(|| false));
         }
         self.launch(selection)
     }

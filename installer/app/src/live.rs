@@ -182,7 +182,7 @@ fn session(job: &Job, tx: &Sender<Msg>, wake: &dyn Fn()) -> Result<UserExit, Str
         wake();
     };
     let selection = user.join(SELECTION);
-    let started = match job.relaunch.then(|| host.relaunch(&selection)) {
+    let mut started = match job.relaunch.then(|| host.relaunch(&selection)) {
         Some(Launched::Failed(text)) => {
             note(format!("{NO_TASK} ({text})."));
             host.launch(&selection)
@@ -190,6 +190,23 @@ fn session(job: &Job, tx: &Sender<Msg>, wake: &dyn Fn()) -> Result<UserExit, Str
         Some(started) => started,
         None => host.launch(&selection),
     };
+    let dead = match (&started, &job.ready) {
+        (Launched::Running(alive), Some(before)) if job.relaunch => {
+            let up = || !job.cancel.load(Ordering::SeqCst) && alive();
+            wait(job, &up, |dir| {
+                gui::ready_token(dir).filter(|t| before.as_deref() != Some(t.as_str()))
+            })
+            .is_none()
+                && !job.cancel.load(Ordering::SeqCst)
+        }
+        _ => false,
+    };
+    if dead {
+        note(format!(
+            "{NO_TASK} (el proceso de administrador no respondió)."
+        ));
+        started = host.launch(&selection);
+    }
     let launched: Box<dyn Fn() -> bool + Send> = match started {
         Launched::Running(alive) => alive,
         Launched::Denied if job.ready.is_some() => {

@@ -32,6 +32,7 @@ pub struct Config<'a> {
     pub boot: &'a str,
     pub poll: Duration,
     pub idle: Duration,
+    pub resume: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +56,7 @@ impl Exit {
 pub struct Report {
     pub exit: Exit,
     pub rejected: usize,
+    pub worker_reboot: bool,
 }
 
 fn bad_plan(err: impl ToString) -> WorkerError {
@@ -350,7 +352,15 @@ impl Run<'_> {
 }
 
 pub fn run(cfg: &Config, exec: &mut dyn Executor) -> Result<Report, WorkerError> {
-    let result = execute(cfg, exec);
+    run_then(cfg, exec, &mut |_| {})
+}
+
+pub fn run_then(
+    cfg: &Config,
+    exec: &mut dyn Executor,
+    after: &mut dyn FnMut(Option<&Report>),
+) -> Result<Report, WorkerError> {
+    let result = execute(cfg, exec, after);
     if let Err(err) = &result {
         let run = crate::files::run_id(cfg.selection).ok();
         let _ = note_error(cfg.machine, run.as_deref(), &err.to_string());
@@ -358,18 +368,33 @@ pub fn run(cfg: &Config, exec: &mut dyn Executor) -> Result<Report, WorkerError>
     result
 }
 
-fn execute(cfg: &Config, exec: &mut dyn Executor) -> Result<Report, WorkerError> {
+fn execute(
+    cfg: &Config,
+    exec: &mut dyn Executor,
+    after: &mut dyn FnMut(Option<&Report>),
+) -> Result<Report, WorkerError> {
     if !cfg.machine.exists() {
         fs::create_dir_all(cfg.machine)?;
     }
     plain(cfg.machine)?;
     let id = user_selection(cfg.user_root, cfg.selection)?;
     let _lock = Lock::acquire(&lock_path(cfg.machine))?;
+    let result = locked(cfg, exec, id);
+    after(result.as_ref().ok());
+    result
+}
+
+fn locked(cfg: &Config, exec: &mut dyn Executor, id: String) -> Result<Report, WorkerError> {
     ensure_dir(&cfg.machine.join("undo"))?;
     ensure_dir(&cfg.machine.join("runs"))?;
     let dir = machine_run(cfg.machine, &id);
     ensure_dir(&dir)?;
     let others = other_runs(cfg, &id)?;
+    if cfg.resume && read_plan(&dir)?.is_none() {
+        return Err(WorkerError::NotResumable(format!(
+            "la instalación {id} no tiene plan guardado"
+        )));
+    }
     let prepared = prepare(cfg, &dir, &others)?;
     if prepared.resumed
         && let Some(newer) = others
@@ -380,6 +405,17 @@ fn execute(cfg: &Config, exec: &mut dyn Executor) -> Result<Report, WorkerError>
         return Err(WorkerError::Superseded(newer.name.clone()));
     }
     let (current, applied) = load(cfg.machine, &dir, &prepared.selection)?;
+    if cfg.resume
+        && !current
+            .0
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.reboot && p.run == id && p.boot != cfg.boot)
+    {
+        return Err(WorkerError::NotResumable(format!(
+            "la instalación {id} no espera un reinicio de un arranque anterior"
+        )));
+    }
     let mut run = Run {
         cfg,
         newest: others.iter().all(|o| o.seq < prepared.seq),
@@ -394,7 +430,9 @@ fn execute(cfg: &Config, exec: &mut dyn Executor) -> Result<Report, WorkerError>
         dir,
         id,
     };
-    run.retry()?;
+    if !cfg.resume {
+        run.retry()?;
+    }
     run.settle_pending(&others);
     write_atomic(
         &run.dir.join(READY),
@@ -466,6 +504,17 @@ fn execute(cfg: &Config, exec: &mut dyn Executor) -> Result<Report, WorkerError>
         let user = read_events(&run.user_events)?;
         let worker = read_events(&run.worker_events)?;
         rejected += run.persist(&user, &worker)?;
-        return Ok(Report { exit, rejected });
+        let log = Log::from_files(&run.plan, &user, &worker);
+        let worker_reboot = run
+            .plan
+            .steps
+            .iter()
+            .filter(|s| s.process == Process::Worker)
+            .any(|s| log.status(&s.id) == Some(StepStatus::RebootNeeded));
+        return Ok(Report {
+            exit,
+            rejected,
+            worker_reboot,
+        });
     }
 }

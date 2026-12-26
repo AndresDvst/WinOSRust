@@ -7,6 +7,7 @@ use crate::args::WinPath;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerTask {
     Apply(PathBuf),
+    Resume(PathBuf),
     Undo,
     UninstallSelf,
 }
@@ -93,6 +94,25 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, CliEr
         }
         _ => None,
     };
+    if path.is_some()
+        && flags.len() >= 2
+        && flags[..2].contains(&"--worker")
+        && flags[..2].contains(&"--resume")
+    {
+        if let Some(other) = flags.get(2) {
+            return Err(CliError::Conflict(
+                "--worker <path> --resume".to_owned(),
+                name(other),
+            ));
+        }
+        let text = path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        return WinPath::new(&text)
+            .map(|_| Command::Worker(WorkerTask::Resume(PathBuf::from(&text))))
+            .map_err(|_| CliError::NotAbsolute(text));
+    }
     if let Some((flag, task)) = paired {
         return match flags.get(2) {
             None => Ok(Command::Worker(task)),

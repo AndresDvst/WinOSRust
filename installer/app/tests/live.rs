@@ -41,6 +41,7 @@ fn install_runs_the_real_worker_and_user_loops_into_the_summary() {
     assert!(!wizard.get_reboot_pending());
     assert_eq!(counted(&wizard), total);
     assert_eq!(host.launched(), 1);
+    assert_eq!(host.logon(), [true, false]);
     let runs = host.runs();
     assert_eq!(runs.len(), 1, "{runs:?}");
     let run = &runs[0];
@@ -199,7 +200,7 @@ fn resume_reads_the_plan_the_worker_kept() {
     assert_eq!(wizard.get_fail_count(), 0);
     assert_eq!(host.launched(), 2);
     assert_eq!(host.relaunched(), 1);
-    assert_eq!(host.logon(), [true, false]);
+    assert_eq!(host.logon(), [true, true, false]);
     assert_eq!(host.runs(), [run]);
     assert_eq!(notes(&wizard), ["bad [2Jline"]);
 }
@@ -209,6 +210,34 @@ fn without_the_resume_task_the_resume_asks_for_admin_again() {
     let h = harness();
     let (host, run, _) = rebooted(&h, "no-task");
     host.no_task.store(true, Ordering::SeqCst);
+    let app = open(
+        &h,
+        &host,
+        Options {
+            resume: true,
+            ..quiet()
+        },
+    );
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_resume_now();
+    finish(&h, &wizard);
+    assert_eq!(wizard.get_fail_count(), 0, "{:?}", notes(&wizard));
+    assert_eq!((host.relaunched(), host.launched()), (1, 2));
+    assert_eq!(host.runs(), [run]);
+    assert!(
+        notes(&wizard)
+            .iter()
+            .any(|n| n.contains("tarea de reanudación")),
+        "{:?}",
+        notes(&wizard)
+    );
+}
+
+#[test]
+fn a_task_that_starts_but_never_gets_ready_falls_back_to_admin() {
+    let h = harness();
+    let (host, run, _) = rebooted(&h, "task-dead");
+    host.task_dead.store(true, Ordering::SeqCst);
     let app = open(
         &h,
         &host,
@@ -554,6 +583,7 @@ fn cancel_wait_detaches_and_only_keeps_the_running_step() {
     wizard.invoke_cancel_wait();
     assert_eq!(wizard.get_screen(), ui::SUMMARY);
     assert!(!wizard.get_can_cancel());
+    assert_eq!(host.logon(), [true]);
     assert!(
         notes(&wizard)
             .iter()

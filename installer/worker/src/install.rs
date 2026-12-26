@@ -10,12 +10,14 @@ use winosrust_core::state::UndoEntry;
 use winosrust_core::task::{SELF_INSTALL_SCRIPT, UNINSTALL_KEY};
 
 use crate::exec::Outcome;
-use crate::files::{ensure_dir, machine_run};
+use crate::files::{ensure_dir, machine_run, now};
 use crate::process::{CmdResult, Runner};
 use crate::resume::remove_task;
 use crate::system::SCRIPTS;
 
 pub const EXE: &str = "winosrust.exe";
+pub const VERSION_FILE: &str = "version";
+const OLD: &str = "winosrust.exe.old-";
 const SCRIPT: &str = "selfinstall.ps1";
 const TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
@@ -32,6 +34,18 @@ pub struct Install {
     pub shortcut: PathBuf,
     pub version: String,
     pub secure: fn(&Path) -> io::Result<()>,
+    pub held: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removed {
+    Now,
+    AtReboot,
+}
+
+pub trait Removal {
+    fn delete(&mut self, path: &Path) -> io::Result<()>;
+    fn later(&mut self, path: &Path) -> io::Result<()>;
 }
 
 impl Install {
@@ -40,12 +54,25 @@ impl Install {
     }
 }
 
+pub fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
+    let first = fs::read(a)?;
+    Ok(fs::read(b).is_ok_and(|other| other == first))
+}
+
 pub fn copy_verified(source: &Path, dest: &Path) -> io::Result<Copied> {
+    copy_with(source, dest, &mut |path, bytes| write_atomic(path, bytes))
+}
+
+pub fn copy_with(
+    source: &Path,
+    dest: &Path,
+    write: &mut dyn FnMut(&Path, &[u8]) -> io::Result<()>,
+) -> io::Result<Copied> {
     let bytes = fs::read(source)?;
     if fs::read(dest).is_ok_and(|old| old == bytes) {
         return Ok(Copied::Same);
     }
-    write_atomic(dest, &bytes)?;
+    write(dest, &bytes)?;
     if fs::read(dest)? != bytes {
         let _ = fs::remove_file(dest);
         return Err(io::Error::new(
@@ -116,8 +143,25 @@ pub fn self_install(
     let Some(install) = install else {
         return Outcome::failed("No se sabe dónde instalar WinOSRust en este equipo.");
     };
+    if !install.held {
+        return Outcome::failed(
+            "No se pudo bloquear el propio exe mientras se copia, así que no se instala en Program Files.",
+        );
+    }
     let exe = install.exe();
-    let copied = (install.secure)(&install.dir).and_then(|()| copy_verified(&install.source, &exe));
+    let copied = (install.secure)(&install.dir).and_then(|()| {
+        if !same_bytes(&install.source, &exe)?
+            && let Some(found) = newer(&install.dir.join(VERSION_FILE), &install.version)
+        {
+            return Err(io::Error::other(format!(
+                "ya está instalada la versión {found}, más nueva que esta ({}); abre esa",
+                install.version
+            )));
+        }
+        let copied = copy_verified(&install.source, &exe)?;
+        write_atomic(&install.dir.join(VERSION_FILE), install.version.as_bytes())?;
+        Ok(copied)
+    });
     let copied = match copied {
         Ok(copied) => copied,
         Err(err) => {
@@ -154,17 +198,64 @@ pub fn self_install(
     }
 }
 
+fn numbers(text: &str) -> Option<Vec<u64>> {
+    text.trim().split('.').map(|n| n.parse().ok()).collect()
+}
+
+fn newer(file: &Path, ours: &str) -> Option<String> {
+    let found = fs::read_to_string(file).ok()?;
+    (numbers(&found)? > numbers(ours)?).then(|| found.trim().to_owned())
+}
+
+fn ours_only(dir: &Path) -> io::Result<bool> {
+    for entry in fs::read_dir(dir)? {
+        let name = entry?.file_name();
+        if !name.to_str().is_some_and(|n| n.starts_with(OLD)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 pub fn uninstall_self(
     runner: &mut dyn Runner,
     root: &SystemRoot,
     install: &Install,
     machine: &Path,
-    remove: &mut dyn FnMut(&Path) -> io::Result<()>,
-) -> Result<(), String> {
+    files: &mut dyn Removal,
+) -> Result<Removed, String> {
+    let failed =
+        |path: &Path, err: io::Error| format!("No se pudo borrar {}: {err}", path.display());
     register(runner, root, install, &machine.join(SCRIPTS), true)?;
-    remove_task(runner, root, machine)?;
-    for path in [install.exe(), install.dir.clone()] {
-        remove(&path).map_err(|err| format!("No se pudo borrar {}: {err}", path.display()))?;
+    remove_task(runner, root, machine, true)?;
+    let version = install.dir.join(VERSION_FILE);
+    match fs::remove_file(&version) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(failed(&version, err)),
+        _ => {}
     }
-    Ok(())
+    let exe = install.exe();
+    let mut removed = Removed::Now;
+    if exe.exists() && files.delete(&exe).is_err() {
+        let old = install
+            .dir
+            .join(format!("{OLD}{}-{}", now(), std::process::id()));
+        fs::rename(&exe, &old).map_err(|err| failed(&exe, err))?;
+        files.later(&old).map_err(|err| failed(&old, err))?;
+        removed = Removed::AtReboot;
+    }
+    if !install.dir.exists() {
+        return Ok(removed);
+    }
+    let empty = fs::read_dir(&install.dir)
+        .map_err(|err| failed(&install.dir, err))?
+        .next()
+        .is_none();
+    if empty {
+        fs::remove_dir(&install.dir).map_err(|err| failed(&install.dir, err))?;
+    } else if ours_only(&install.dir).map_err(|err| failed(&install.dir, err))? {
+        files
+            .later(&install.dir)
+            .map_err(|err| failed(&install.dir, err))?;
+    }
+    Ok(removed)
 }

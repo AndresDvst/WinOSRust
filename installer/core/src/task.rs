@@ -42,12 +42,12 @@ pub fn resume_task_xml(user_sid: &str, exe: &WinPath, selection: &WinPath) -> St
     <Enabled>true</Enabled>
     <Hidden>false</Hidden>
     <ExecutionTimeLimit>PT8H</ExecutionTimeLimit>
-    <Priority>7</Priority>
+    <Priority>4</Priority>
   </Settings>
   <Actions Context="Author">
     <Exec>
       <Command>{exe}</Command>
-      <Arguments>--worker "{selection}"</Arguments>
+      <Arguments>--worker "{selection}" --resume</Arguments>
       <WorkingDirectory>{dir}</WorkingDirectory>
     </Exec>
   </Actions>
@@ -72,6 +72,10 @@ fn schtasks(root: &SystemRoot, args: &[&str]) -> Cmd {
 
 pub fn schtasks_create(root: &SystemRoot, xml: &str) -> Cmd {
     schtasks(root, &["/Create", "/TN", RESUME_TASK, "/XML", xml, "/F"])
+}
+
+pub fn schtasks_query(root: &SystemRoot) -> Cmd {
+    schtasks(root, &["/Query", "/TN", RESUME_TASK])
 }
 
 pub fn schtasks_run(root: &SystemRoot) -> Cmd {

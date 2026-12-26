@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use winosrust_core::args::{Cmd, SystemRoot, WinPath};
 use winosrust_core::atomic::write_atomic;
-use winosrust_core::task::{resume_task_xml, schtasks_create, schtasks_delete, utf16};
+use winosrust_core::task::{
+    resume_task_xml, schtasks_create, schtasks_delete, schtasks_query, utf16,
+};
 
 use crate::files::machine_run;
 use crate::process::Runner;
@@ -36,23 +38,30 @@ fn schtasks(runner: &mut dyn Runner, cmd: &Cmd) -> Result<(), String> {
     }
 }
 
+fn drop_task(runner: &mut dyn Runner, root: &SystemRoot) -> Result<(), String> {
+    if schtasks(runner, &schtasks_query(root)).is_ok() {
+        schtasks(runner, &schtasks_delete(root))?;
+    }
+    Ok(())
+}
+
 pub fn remove_task(
     runner: &mut dyn Runner,
     root: &SystemRoot,
     machine: &Path,
+    force: bool,
 ) -> Result<(), String> {
     let mark = machine.join(TASK_MARK);
-    if !mark.exists() {
+    if !force && !mark.exists() {
         return Ok(());
     }
-    let deleted = schtasks(runner, &schtasks_delete(root));
+    drop_task(runner, root)?;
     match fs::remove_file(&mark) {
         Err(err) if err.kind() != io::ErrorKind::NotFound => {
-            return Err(format!("No se pudo borrar {}: {err}", mark.display()));
+            Err(format!("No se pudo borrar {}: {err}", mark.display()))
         }
-        _ => {}
+        _ => Ok(()),
     }
-    deleted
 }
 
 pub fn after_run(
@@ -60,11 +69,10 @@ pub fn after_run(
     root: &SystemRoot,
     machine: &Path,
     run: &str,
-    reboot: bool,
     target: Option<&Target>,
 ) -> Result<(), String> {
-    let Some(target) = target.filter(|_| reboot) else {
-        return remove_task(runner, root, machine);
+    let Some(target) = target else {
+        return remove_task(runner, root, machine, false);
     };
     let xml = machine_run(machine, run).join(TASK_XML);
     let text = resume_task_xml(&target.user, &target.exe, &target.selection);
@@ -73,7 +81,8 @@ pub fn after_run(
     let path = xml
         .to_str()
         .ok_or_else(|| format!("{} is not valid Unicode", xml.display()))?;
-    schtasks(runner, &schtasks_create(root, path))?;
     write_atomic(&machine.join(TASK_MARK), b"")
-        .map_err(|err| format!("No se pudo apuntar la tarea: {err}"))
+        .map_err(|err| format!("No se pudo apuntar la tarea: {err}"))?;
+    drop_task(runner, root)?;
+    schtasks(runner, &schtasks_create(root, path))
 }

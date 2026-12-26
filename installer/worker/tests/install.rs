@@ -12,9 +12,10 @@ use winosrust_core::run::StepStatus;
 use winosrust_core::state::UndoEntry;
 use winosrust_core::task::{RESUME_TASK, SELF_INSTALL_SCRIPT, UNINSTALL_KEY};
 use winosrust_worker::exec::{Attempt, Executor};
-use winosrust_worker::install::{Copied, Install, copy_verified, uninstall_self};
+use winosrust_worker::install::{
+    Copied, Install, Removal, Removed, VERSION_FILE, copy_verified, copy_with, uninstall_self,
+};
 use winosrust_worker::process::{CmdResult, Runner};
-use winosrust_worker::resume::TASK_MARK;
 use winosrust_worker::system::{SCRIPTS, System};
 
 #[derive(Default)]
@@ -60,6 +61,7 @@ fn install_in(dir: &Path) -> Install {
         shortcut: dir.join("Start Menu").join("WinOSRust.lnk"),
         version: "0.1.0".into(),
         secure: |dir| fs::create_dir_all(dir),
+        held: true,
     }
 }
 
@@ -203,49 +205,186 @@ fn a_missing_source_fails_before_touching_program_files() {
 }
 
 #[test]
-fn uninstalling_removes_the_entries_the_task_and_the_exe() {
-    let dir = folder("uninstall");
+fn a_copy_that_reads_back_wrong_is_refused_and_removed() {
+    let dir = folder("corrupt");
+    let source = dir.join("a.exe");
+    let dest = dir.join("winosrust.exe");
+    fs::write(&source, b"MZ right").expect("source");
+    let mut corrupt = |path: &Path, _: &[u8]| fs::write(path, b"MZ wrong");
+    assert!(copy_with(&source, &dest, &mut corrupt).is_err());
+    assert!(!dest.exists());
+}
+
+#[test]
+fn a_newer_installed_copy_is_never_replaced() {
+    let dir = folder("newer");
+    let install = install_in(&dir);
+    let exe = install.dir.join("winosrust.exe");
+    fs::create_dir_all(&install.dir).expect("pf");
+    fs::write(&exe, b"MZ newer build").expect("exe");
+    fs::write(install.dir.join(VERSION_FILE), "0.10.0").expect("version");
+    let mut s = system(&dir, &[], Some(install.clone()));
+    let out = run(&mut s, &dir);
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(
+        out.tail.iter().any(|l| l.contains("0.10.0")),
+        "{:?}",
+        out.tail
+    );
+    assert_eq!(fs::read(&exe).expect("kept"), b"MZ newer build");
+    assert!(s.runner.seen.is_empty() && out.undo.is_empty());
+    fs::write(install.dir.join(VERSION_FILE), "0.0.9").expect("older");
+    let mut s = system(&dir, &[0], Some(install.clone()));
+    assert_eq!(run(&mut s, &dir).status, StepStatus::Ok);
+    assert_eq!(fs::read(&exe).expect("replaced"), b"MZ the exe");
+    assert_eq!(
+        fs::read_to_string(install.dir.join(VERSION_FILE)).expect("version"),
+        "0.1.0"
+    );
+    fs::write(install.dir.join(VERSION_FILE), "0.10.0").expect("same bytes");
+    let mut s = system(&dir, &[0], Some(install));
+    assert_eq!(run(&mut s, &dir).status, StepStatus::Ok);
+}
+
+#[test]
+fn without_a_hold_on_its_own_exe_the_step_fails() {
+    let dir = folder("unheld");
+    let mut install = install_in(&dir);
+    install.held = false;
+    let mut s = system(&dir, &[], Some(install.clone()));
+    let out = run(&mut s, &dir);
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(!install.dir.exists());
+    assert!(s.runner.seen.is_empty());
+}
+
+#[derive(Default)]
+struct Files {
+    busy: bool,
+    later: Vec<PathBuf>,
+}
+
+impl Removal for Files {
+    fn delete(&mut self, path: &Path) -> io::Result<()> {
+        if self.busy {
+            return Err(io::Error::other("in use"));
+        }
+        fs::remove_file(path)
+    }
+
+    fn later(&mut self, path: &Path) -> io::Result<()> {
+        self.later.push(path.to_path_buf());
+        Ok(())
+    }
+}
+
+fn installed(name: &str) -> (PathBuf, Install, PathBuf) {
+    let dir = folder(name);
     let install = install_in(&dir);
     let machine = dir.join("machine");
     fs::create_dir_all(&machine).expect("machine");
     fs::create_dir_all(&install.dir).expect("pf");
     fs::write(install.dir.join("winosrust.exe"), b"MZ").expect("exe");
-    fs::write(machine.join(TASK_MARK), b"").expect("mark");
+    fs::write(install.dir.join(VERSION_FILE), "0.1.0").expect("version");
+    (dir, install, machine)
+}
+
+#[test]
+fn uninstalling_unregisters_drops_the_task_even_without_a_mark_and_removes_the_files() {
+    let (_, install, machine) = installed("uninstall");
     let mut runner = Script::default();
-    let mut removed = Vec::new();
-    uninstall_self(&mut runner, &root(), &install, &machine, &mut |p: &Path| {
-        removed.push(p.to_path_buf());
-        Ok(())
-    })
-    .expect("uninstall");
-    let [script, delete] = runner.seen.as_slice() else {
+    let mut files = Files::default();
+    let removed =
+        uninstall_self(&mut runner, &root(), &install, &machine, &mut files).expect("uninstall");
+    assert_eq!(removed, Removed::Now);
+    let [script, query, delete] = runner.seen.as_slice() else {
         panic!("{:?}", runner.seen);
     };
     assert!(script.args.iter().any(|a| a == "-Remove"), "{script:?}");
     assert_eq!(arg(script, "-Shortcut"), install.shortcut.to_str());
+    assert_eq!(query.args, ["/Query", "/TN", RESUME_TASK]);
     assert_eq!(delete.args, ["/Delete", "/TN", RESUME_TASK, "/F"]);
-    assert!(!machine.join(TASK_MARK).exists());
-    assert_eq!(
-        removed,
-        [install.dir.join("winosrust.exe"), install.dir.clone()]
+    assert!(!install.dir.exists());
+    assert!(files.later.is_empty());
+}
+
+#[test]
+fn an_exe_in_use_is_renamed_and_queued_so_a_reinstall_survives_the_reboot() {
+    let (_, install, machine) = installed("in-use");
+    let mut files = Files {
+        busy: true,
+        ..Files::default()
+    };
+    let removed = uninstall_self(
+        &mut Script::default(),
+        &root(),
+        &install,
+        &machine,
+        &mut files,
+    )
+    .expect("uninstall");
+    assert_eq!(removed, Removed::AtReboot);
+    let exe = install.dir.join("winosrust.exe");
+    assert!(!exe.exists());
+    let [old, folder] = files.later.as_slice() else {
+        panic!("{:?}", files.later);
+    };
+    assert_ne!(old, &exe);
+    assert!(
+        old.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("winosrust.exe.old-")),
+        "{old:?}"
     );
+    assert!(old.exists());
+    assert_eq!(folder, &install.dir);
+    fs::write(&exe, b"MZ reinstalled").expect("reinstall");
+    assert!(!files.later.contains(&exe));
+}
+
+#[test]
+fn a_folder_that_holds_more_than_us_is_left_in_place() {
+    let (_, install, machine) = installed("apps");
+    fs::create_dir_all(install.dir.join("apps").join("argus")).expect("apps");
+    let mut files = Files {
+        busy: true,
+        ..Files::default()
+    };
+    uninstall_self(
+        &mut Script::default(),
+        &root(),
+        &install,
+        &machine,
+        &mut files,
+    )
+    .expect("uninstall");
+    assert_eq!(files.later.len(), 1);
+    assert!(install.dir.join("apps").join("argus").exists());
+    let mut files = Files::default();
+    let (_, install, machine) = installed("apps-free");
+    fs::create_dir_all(install.dir.join("apps")).expect("apps");
+    uninstall_self(
+        &mut Script::default(),
+        &root(),
+        &install,
+        &machine,
+        &mut files,
+    )
+    .expect("uninstall");
+    assert!(install.dir.join("apps").exists());
+    assert!(!install.dir.join("winosrust.exe").exists());
+    assert!(files.later.is_empty());
 }
 
 #[test]
 fn a_failed_unregistration_keeps_the_exe() {
-    let dir = folder("uninstall-fails");
-    let install = install_in(&dir);
-    let machine = dir.join("machine");
-    fs::create_dir_all(&machine).expect("machine");
+    let (_, install, machine) = installed("uninstall-fails");
     let mut runner = Script {
         codes: VecDeque::from([1]),
         seen: Vec::new(),
     };
-    let mut removed = Vec::new();
-    let result = uninstall_self(&mut runner, &root(), &install, &machine, &mut |p: &Path| {
-        removed.push(p.to_path_buf());
-        Ok(())
-    });
+    let mut files = Files::default();
+    let result = uninstall_self(&mut runner, &root(), &install, &machine, &mut files);
     assert!(result.is_err());
-    assert!(removed.is_empty());
+    assert!(install.dir.join("winosrust.exe").exists());
 }

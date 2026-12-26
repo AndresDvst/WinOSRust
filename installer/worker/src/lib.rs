@@ -33,6 +33,7 @@ pub enum WorkerError {
     PlanSchema(u32),
     Superseded(String),
     Boot(io::Error),
+    NotResumable(String),
 }
 
 pub const LOCKED: &str = "La instalación anterior sigue en marcha en segundo plano. Espera a que termine y vuelve a intentarlo.";
@@ -66,6 +67,12 @@ impl fmt::Display for WorkerError {
                 "La instalación más reciente ({run}) no ha terminado. Termina o deshaz la instalación más reciente antes de reanudar esta."
             ),
             WorkerError::Boot(err) => write!(f, "could not read the boot id: {err}"),
+            WorkerError::NotResumable(why) => {
+                write!(
+                    f,
+                    "La tarea de reanudación no tiene nada que seguir: {why}."
+                )
+            }
         }
     }
 }

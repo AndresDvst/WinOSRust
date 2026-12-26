@@ -5,21 +5,54 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use winosrust_core::args::{Cmd, SystemRoot, WinPath};
-use winosrust_core::task::{RESUME_TASK, resume_task_xml, utf16};
+use winosrust_core::task::{resume_task_xml, utf16};
 use winosrust_worker::process::{CmdResult, Runner};
-use winosrust_worker::resume::{TASK_MARK, TASK_XML, Target, after_run};
+use winosrust_worker::resume::{TASK_MARK, TASK_XML, Target, after_run, remove_task};
 
-#[derive(Default)]
-struct Script {
-    code: i32,
-    seen: Vec<Cmd>,
+struct Schtasks {
+    exists: bool,
+    create: i32,
+    delete: i32,
+    mark: PathBuf,
+    seen: Vec<(String, bool)>,
 }
 
-impl Runner for Script {
+impl Schtasks {
+    fn new(machine: &std::path::Path, exists: bool) -> Schtasks {
+        Schtasks {
+            exists,
+            create: 0,
+            delete: 0,
+            mark: machine.join(TASK_MARK),
+            seen: Vec::new(),
+        }
+    }
+
+    fn verbs(&self) -> Vec<&str> {
+        self.seen.iter().map(|(v, _)| v.as_str()).collect()
+    }
+}
+
+impl Runner for Schtasks {
     fn run(&mut self, cmd: &Cmd, _timeout: Duration) -> io::Result<CmdResult> {
-        self.seen.push(cmd.clone());
+        let verb = cmd.args.first().cloned().unwrap_or_default();
+        self.seen.push((verb.clone(), self.mark.exists()));
+        let code = match verb.as_str() {
+            "/Query" => i32::from(!self.exists),
+            "/Delete" if self.delete == 0 => {
+                self.exists = false;
+                0
+            }
+            "/Delete" => self.delete,
+            "/Create" if self.create == 0 => {
+                self.exists = true;
+                0
+            }
+            "/Create" => self.create,
+            _ => 0,
+        };
         Ok(CmdResult {
-            code: Some(self.code),
+            code: Some(code),
             tail: vec!["schtasks said no".into()],
             timed_out: false,
         })
@@ -52,70 +85,78 @@ fn target() -> Target {
 }
 
 #[test]
-fn a_pending_reboot_registers_the_task_from_a_protected_xml() {
+fn a_worker_reboot_marks_first_then_replaces_any_old_task_from_a_protected_xml() {
     let machine = folder();
-    let mut runner = Script::default();
-    after_run(&mut runner, &root(), &machine, "r1", true, Some(&target())).expect("task");
+    let mut runner = Schtasks::new(&machine, true);
+    after_run(&mut runner, &root(), &machine, "r1", Some(&target())).expect("task");
+    assert_eq!(runner.verbs(), ["/Query", "/Delete", "/Create"]);
+    assert!(runner.seen[2].1, "the mark is written before /Create");
     let xml = machine.join("runs").join("r1").join(TASK_XML);
     let t = target();
     assert_eq!(
         fs::read(&xml).expect("xml"),
         utf16(&resume_task_xml(&t.user, &t.exe, &t.selection))
     );
-    let [create] = runner.seen.as_slice() else {
-        panic!("{:?}", runner.seen);
-    };
-    assert_eq!(create.program, r"C:\Windows\System32\schtasks.exe");
-    assert_eq!(
-        create.args,
-        [
-            "/Create",
-            "/TN",
-            RESUME_TASK,
-            "/XML",
-            xml.to_str().expect("utf-8"),
-            "/F"
-        ]
-    );
+    assert!(machine.join(TASK_MARK).exists());
+    assert!(runner.exists);
+}
+
+#[test]
+fn a_finished_run_removes_the_task_and_only_then_the_mark() {
+    let machine = folder();
+    let mut runner = Schtasks::new(&machine, false);
+    after_run(&mut runner, &root(), &machine, "r1", Some(&target())).expect("task");
+    after_run(&mut runner, &root(), &machine, "r1", None).expect("done");
+    assert_eq!(runner.verbs(), ["/Query", "/Create", "/Query", "/Delete"]);
+    assert!(!runner.exists);
+    assert!(!machine.join(TASK_MARK).exists());
+    after_run(&mut runner, &root(), &machine, "r1", None).expect("nothing");
+    assert_eq!(runner.seen.len(), 4);
+}
+
+#[test]
+fn a_failed_delete_keeps_the_mark_so_the_next_run_tries_again() {
+    let machine = folder();
+    fs::write(machine.join(TASK_MARK), b"").expect("mark");
+    let mut runner = Schtasks::new(&machine, true);
+    runner.delete = 1;
+    let err = after_run(&mut runner, &root(), &machine, "r1", None).expect_err("kept");
+    assert!(err.contains("schtasks said no"), "{err}");
+    assert!(machine.join(TASK_MARK).exists());
+    runner.delete = 0;
+    after_run(&mut runner, &root(), &machine, "r1", None).expect("again");
+    assert!(!machine.join(TASK_MARK).exists() && !runner.exists);
+}
+
+#[test]
+fn a_mark_without_a_task_is_just_dropped() {
+    let machine = folder();
+    fs::write(machine.join(TASK_MARK), b"").expect("mark");
+    let mut runner = Schtasks::new(&machine, false);
+    after_run(&mut runner, &root(), &machine, "r1", None).expect("gone");
+    assert_eq!(runner.verbs(), ["/Query"]);
+    assert!(!machine.join(TASK_MARK).exists());
+}
+
+#[test]
+fn a_refused_task_is_reported_and_its_mark_stays_for_the_cleanup() {
+    let machine = folder();
+    let mut runner = Schtasks::new(&machine, false);
+    runner.create = 1;
+    let err =
+        after_run(&mut runner, &root(), &machine, "r1", Some(&target())).expect_err("refused");
+    assert!(err.contains("schtasks said no"), "{err}");
     assert!(machine.join(TASK_MARK).exists());
 }
 
 #[test]
-fn a_finished_run_removes_the_task_it_registered() {
+fn forced_removal_ignores_the_mark() {
     let machine = folder();
-    let mut runner = Script::default();
-    after_run(&mut runner, &root(), &machine, "r1", true, Some(&target())).expect("task");
-    after_run(&mut runner, &root(), &machine, "r1", false, Some(&target())).expect("done");
-    assert_eq!(runner.seen.len(), 2);
-    assert_eq!(runner.seen[1].args, ["/Delete", "/TN", RESUME_TASK, "/F"]);
-    assert!(!machine.join(TASK_MARK).exists());
-    after_run(&mut runner, &root(), &machine, "r1", false, None).expect("nothing");
-    assert_eq!(runner.seen.len(), 2);
-}
-
-#[test]
-fn without_the_installed_copy_no_task_is_made_and_an_old_one_goes() {
-    let machine = folder();
-    fs::write(machine.join(TASK_MARK), b"").expect("mark");
-    let mut runner = Script::default();
-    after_run(&mut runner, &root(), &machine, "r1", true, None).expect("no target");
-    let [delete] = runner.seen.as_slice() else {
-        panic!("{:?}", runner.seen);
-    };
-    assert_eq!(delete.args, ["/Delete", "/TN", RESUME_TASK, "/F"]);
-    assert!(!machine.join(TASK_MARK).exists());
-    assert!(!machine.join("runs").join("r1").join(TASK_XML).exists());
-}
-
-#[test]
-fn a_refused_task_is_reported_and_leaves_no_mark() {
-    let machine = folder();
-    let mut runner = Script {
-        code: 1,
-        ..Script::default()
-    };
-    let err = after_run(&mut runner, &root(), &machine, "r1", true, Some(&target()))
-        .expect_err("refused");
-    assert!(err.contains("schtasks said no"), "{err}");
-    assert!(!machine.join(TASK_MARK).exists());
+    let mut runner = Schtasks::new(&machine, true);
+    remove_task(&mut runner, &root(), &machine, true).expect("forced");
+    assert_eq!(runner.verbs(), ["/Query", "/Delete"]);
+    assert!(!runner.exists);
+    let mut absent = Schtasks::new(&machine, false);
+    remove_task(&mut absent, &root(), &machine, false).expect("no mark");
+    assert!(absent.seen.is_empty());
 }
