@@ -1,102 +1,106 @@
 <div align="center">
 
-<img src="installer/app/assets/winosrust.png" width="120" alt="WinOSRust icon">
+<img src="installer/app/assets/winosrust.png" width="120" alt="Icono de WinOSRust">
 
 # WinOSRust
 
-**Windows 11, trimmed down. Your call on every change, and an undo button for most of them.**
+**Windows 11, a dieta. Tú decides cada cambio, y casi todos se pueden deshacer.**
 
-[![License: MIT](https://img.shields.io/github/license/AndresDvst/WinOSRust)](LICENSE)
+[![Licencia: MIT](https://img.shields.io/github/license/AndresDvst/WinOSRust)](LICENSE)
 [![CI](https://github.com/AndresDvst/WinOSRust/actions/workflows/ci.yml/badge.svg)](https://github.com/AndresDvst/WinOSRust/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/AndresDvst/WinOSRust?include_prereleases&label=release)](https://github.com/AndresDvst/WinOSRust/releases)
-![Made with Rust](https://img.shields.io/badge/made%20with-Rust-dea584?logo=rust&logoColor=white)
+[![Última versión](https://img.shields.io/github/v/release/AndresDvst/WinOSRust?include_prereleases&label=versi%C3%B3n)](https://github.com/AndresDvst/WinOSRust/releases)
+![Hecho con Rust](https://img.shields.io/badge/hecho%20con-Rust-dea584?logo=rust&logoColor=white)
 
-**[🇪🇸 Leer en español](docs/README.es.md)**
+**[🇬🇧 Read in English](docs/README.en.md)**
 
 </div>
 
-WinOSRust is a graphical installer, written in Rust, that gets a fresh Windows 11 ready to use with lighter programs. It swaps heavy Windows programs for lighter alternatives (most of them Rust apps), applies privacy tweaks and updates your drivers. It shows you everything first and changes nothing until you say so.
+WinOSRust es un instalador gráfico, escrito en Rust, que deja Windows 11 listo para usar con programas más ligeros. Cambia programas pesados de Windows por alternativas que consumen menos (la mayoría son apps en Rust), aplica ajustes de privacidad y actualiza los drivers. Te enseña todo antes y no cambia nada hasta que lo confirmas.
 
-> **Status:** the first beta (0.1.0) is about to ship. It is unsigned, and real-Windows testing is still going on. Read [Get it](#get-it) before you run anything.
-
-<p align="center">
-  <img src="docs/images/welcome.png" width="720" alt="WinOSRust welcome screen">
-</p>
-
-## What makes it different
-
-- **Optional, all the way down.** Nothing is installed or changed until you confirm it in the preview.
-- **Mostly Rust.** Most of the replacement programs are Rust apps.
-- **Undoable.** WinOSRust records what it changes, and the Undo screen reverts most of it. The restore point and apps from winget or the Microsoft Store stay put.
-- **Three levels of system tweaks:** basic, medium and extreme, based on [WinUtil](https://github.com/ChrisTitusTech/winutil) (MIT).
-- **Drivers from Windows Update,** plus the app from your graphics or processor maker, if you want it.
-- **No telemetry.** It sends nothing to the project. See [privacy](docs/privacy.md).
-
-## Screens
+> **Estado:** la primera beta (0.1.0) está a punto de salir. No va firmada y todavía se están haciendo pruebas en Windows real. Lee [Descargar](#descargar) antes de ejecutar nada.
 
 <p align="center">
-  <img src="docs/images/tweak-levels.png" width="300" alt="System tweaks in three levels">
-  <img src="docs/images/personalization.png" width="300" alt="Personalization with program logos">
-  <img src="docs/images/optional-apps.png" width="300" alt="Optional apps list">
+  <img src="docs/images/welcome.png" width="720" alt="Pantalla de bienvenida de WinOSRust">
 </p>
 
-## A taste of the catalog
+## Qué lo hace distinto
 
-- **Interface and files:** WinRust, Smooth, Norbanner, Glint, RustyFiles
-- **Task manager, clipboard, screen recording:** Argus, HyperTask, Beetroot, Cap
-- **Music, PDF, notes:** Aeri, Kopuz, Paperbat, Rnote
-- **Terminal:** Alacritty, WezTerm, Rio, Windows Terminal, Starship, Nushell, plus ripgrep, bat, eza, zoxide and friends
-- **Browsers:** Brave, Firefox, Chrome, Vivaldi, Opera (Edge always stays)
+- **Todo es opcional.** No se instala ni se cambia nada hasta que lo confirmas en la vista previa.
+- **Sobre todo en Rust.** La mayoría de los programas que sustituye son apps en Rust.
+- **Se puede deshacer.** WinOSRust registra lo que cambia, y la pantalla Deshacer revierte casi todo. El punto de restauración y las apps de winget o de la Microsoft Store se quedan.
+- **Ajustes del sistema en tres niveles:** básico, medio y extremo, basados en [WinUtil](https://github.com/ChrisTitusTech/winutil) (MIT).
+- **Drivers desde Windows Update,** y la app del fabricante de tu gráfica o procesador, si la quieres.
+- **Sin telemetría.** No envía nada al proyecto. Mira [privacidad](docs/privacy.md).
 
-The full list is in [docs/catalog.md](docs/catalog.md). Some programs are still being tracked and will arrive later.
+## Capturas
 
-## Get it
+<p align="center">
+  <img src="docs/images/tweak-levels.png" width="300" alt="Ajustes del sistema en tres niveles">
+  <img src="docs/images/personalization.png" width="300" alt="Personalización con logotipos de los programas">
+  <img src="docs/images/optional-apps.png" width="300" alt="Lista de apps opcionales">
+</p>
 
-- **Beta (unsigned):** download it from [Releases](https://github.com/AndresDvst/WinOSRust/releases). Because it is not signed yet, Windows SmartScreen will warn you when you open it. Only continue if you trust where you got it.
-- **Check the download:** compare the file's SHA-256 with the value in `SHA256SUMS`:
+## Un vistazo al catálogo
+
+- **Interfaz y archivos:** WinRust, Smooth, Norbanner, Glint, RustyFiles
+- **Administrador de tareas, portapapeles, grabación de pantalla:** Argus, HyperTask, Beetroot, Cap
+- **Música, PDF, notas:** Aeri, Kopuz, Paperbat, Rnote
+- **Terminal:** Alacritty, WezTerm, Rio, Windows Terminal, Starship, Nushell, más ripgrep, bat, eza, zoxide y compañía
+- **Navegadores:** Brave, Firefox, Chrome, Vivaldi, Opera (Edge se queda siempre)
+
+La lista completa está en [docs/catalog.md](docs/catalog.md). Algunos programas siguen en seguimiento y entrarán más adelante.
+
+## Descargar
+
+- **Beta (sin firmar):** descárgala desde [Releases](https://github.com/AndresDvst/WinOSRust/releases). Como todavía no va firmada, Windows SmartScreen avisará al abrirla. Continúa solo si confías en el origen.
+- **Comprobar la descarga:** compara el SHA-256 del archivo con el valor de `SHA256SUMS`:
 
   ```powershell
   Get-FileHash .\winosrust.exe -Algorithm SHA256
   ```
 
-- **One-line command:** coming soon. Details in [docs/usage.md](docs/usage.md).
-- **Personal ISO (advanced):** coming soon, and not tested on real hardware yet. Details in [docs/usage.md](docs/usage.md).
+- **Comando de una línea:** próximamente. Detalles en [docs/usage.md](docs/usage.md).
+- **ISO personal (avanzado):** próximamente, y todavía no probada en hardware real. Detalles en [docs/usage.md](docs/usage.md).
 
-## Build from source
+## Compilar desde el código
 
-You need Windows 11, the Rust version pinned in [`rust-toolchain.toml`](rust-toolchain.toml) (rustup fetches it for you) and the Visual Studio Build Tools with the C++ desktop workload.
+Necesitas Windows 11, la versión de Rust fijada en [`rust-toolchain.toml`](rust-toolchain.toml) (rustup la descarga por ti) y Visual Studio Build Tools con la carga de trabajo de C++ para escritorio.
 
 ```powershell
 cargo build --release --locked -p winosrust-app
 ```
 
-The exe ends up in `target\release\winosrust.exe`. Tests, Linux dependencies and the CI setup are in [docs/building.md](docs/building.md).
+El exe queda en `target\release\winosrust.exe`. Las pruebas, las dependencias de Linux y la configuración del CI están en [docs/building.md](docs/building.md).
 
-## Undo
+## Deshacer
 
-Most changes WinOSRust makes can be reverted from its **Undo** screen. It lists what it will revert and what it cannot, and it changes nothing until you confirm. Details in [docs/usage.md](docs/usage.md#undo).
+La mayoría de los cambios se pueden revertir desde la pantalla **Deshacer**. Lista lo que va a revertir y lo que no puede, y no cambia nada hasta que confirmas. Detalles en [docs/usage.md](docs/usage.md#deshacer).
 
 ## Code signing policy
 
+*Política de firma de código*
+
 Free code signing provided by SignPath.io, certificate by SignPath Foundation ([about.signpath.io](https://about.signpath.io) · [signpath.org](https://signpath.org)).
 
-Signed releases will start once the project is accepted into the SignPath Foundation programme. Until then, releases are unsigned betas (the first one is a beta) and Windows SmartScreen may warn when they are opened.
+Las versiones firmadas empezarán cuando el proyecto sea aceptado en el programa de SignPath Foundation. Hasta entonces, las versiones son betas sin firmar (la primera es una beta) y Windows SmartScreen puede avisar al abrirlas.
 
 Roles:
 
-- **Committers and reviewers** (write and review the code): the repository owner, [AndresDvst](https://github.com/AndresDvst).
-- **Approvers** (approve the signing): the repository owner, [AndresDvst](https://github.com/AndresDvst).
+- **Committers and reviewers** (escriben y revisan el código): el dueño del repositorio, [AndresDvst](https://github.com/AndresDvst).
+- **Approvers** (aprueban la firma): el dueño del repositorio, [AndresDvst](https://github.com/AndresDvst).
 
-Each signing request is approved manually. Only builds from this repository's GitHub Actions on GitHub-hosted runners are signed. Outside contributions are reviewed before they are merged.
+Cada solicitud de firma se aprueba a mano. Solo se firman los builds de las GitHub Actions de este repositorio, en runners alojados por GitHub. Las contribuciones externas se revisan antes de fusionarlas.
 
-## Privacy
+<a id="privacy"></a>
 
-WinOSRust has no telemetry and sends nothing to the project. It only connects to the official sources of the programs you pick, to driver and Windows Update services when you use them, and to the logos of the apps when you open those screens. Full details in [docs/privacy.md](docs/privacy.md).
+## Privacidad
 
-## License
+WinOSRust no tiene telemetría y no envía nada al proyecto. Solo se conecta a las fuentes oficiales de los programas que eliges, a los servicios de drivers y Windows Update cuando los usas, y a los logotipos de las apps cuando abres esas pantallas. Detalles completos en [docs/privacy.md](docs/privacy.md).
 
-The source code is MIT ([LICENSE](LICENSE)). The compiled `winosrust.exe` includes artwork under GPL-3.0, AGPL-3.0, GPL-2.0-or-later and EUPL-1.2, and it uses the Slint UI toolkit under GPL-3.0, so the exe is distributed under GPL-3.0. Source code: <https://github.com/AndresDvst/WinOSRust>. Full notices in [NOTICES](NOTICES).
+## Licencia
 
-## Security
+El código fuente es MIT ([LICENSE](LICENSE)). El `winosrust.exe` compilado incluye ilustraciones bajo GPL-3.0, AGPL-3.0, GPL-2.0-or-later y EUPL-1.2, y usa el toolkit de interfaz Slint bajo GPL-3.0, así que el exe se distribuye bajo GPL-3.0. Código fuente: <https://github.com/AndresDvst/WinOSRust>. Avisos completos en [NOTICES](NOTICES).
 
-Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
+## Seguridad
+
+Reporta las vulnerabilidades en privado, como explica [SECURITY.md](SECURITY.md).

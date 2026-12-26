@@ -2,7 +2,7 @@
 
 Idioma: español (los nombres de los programas son los del catálogo). Los datos de origen están en [`catalog/`](../catalog/).
 
-Volver: [README](../README.md) · [README en español](README.es.md)
+Volver: [README](../README.md) · [README in English](README.en.md)
 
 **Siempre:** Git.
 

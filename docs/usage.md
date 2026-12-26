@@ -2,7 +2,7 @@
 
 Idiomas: [Español](#uso) · [English](#usage)
 
-Volver: [README](../README.md) · [README en español](README.es.md)
+Volver: [README](../README.md) · [README in English](README.en.md)
 
 ## Uso
 

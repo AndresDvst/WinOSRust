@@ -2,7 +2,7 @@
 
 Idiomas: [Español](#compilar-desde-el-código) · [English](#build-from-source)
 
-Volver: [README](../README.md) · [README en español](README.es.md)
+Volver: [README](../README.md) · [README in English](README.en.md)
 
 ## Compilar desde el código
 

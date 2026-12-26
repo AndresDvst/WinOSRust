@@ -5,6 +5,9 @@ use winosrust_core::cli::{Command, parse};
 const RUN: &str = include_str!("../../../scripts/run.ps1");
 const REVERT: &str = include_str!("../../../scripts/revert.ps1");
 const README: &str = include_str!("../../../README.md");
+const README_EN: &str = include_str!("../../../docs/README.en.md");
+const USAGE: &str = include_str!("../../../docs/usage.md");
+const RELEASING: &str = include_str!("../../../docs/releasing.md");
 const RELEASE: &str = "https://github.com/AndresDvst/WinOSRust/releases/latest/download";
 
 type Check = fn(&str, &str, &Command);
@@ -398,24 +401,31 @@ fn the_readme_commands_point_at_the_release_scripts() {
     for name in ["run.ps1", "revert.ps1"] {
         let command = format!("irm {RELEASE}/{name} | iex");
         assert!(
-            README.matches(&command).count() >= 2,
-            "README needs {command} in Spanish and English"
+            USAGE.matches(&command).count() >= 2,
+            "docs/usage.md needs {command} in Spanish and English"
         );
     }
 }
 
 #[test]
 fn the_readme_promises_only_what_is_built_and_names_the_release_gate() {
-    assert!(!README.contains("SmartScreen"));
+    let docs = [README, README_EN, USAGE, RELEASING];
+    assert!(!USAGE.contains("SmartScreen") && !RELEASING.contains("SmartScreen"));
+    for page in [README, README_EN] {
+        for line in page.lines().filter(|l| l.contains("SmartScreen")) {
+            assert!(line.contains("avis") || line.contains("warn"), "{line}");
+        }
+    }
     assert!(
-        README
+        RELEASING
             .matches("cargo test -p winosrust-core --test bootstrap -- --ignored")
             .count()
             >= 2
     );
-    assert!(README.matches("powershell -File run.ps1 -From").count() >= 2);
-    assert!(!README.contains("solo con `-File`") && !README.contains("only with `-File`"));
+    assert!(RELEASING.matches("powershell -File run.ps1 -From").count() >= 2);
     for gone in [
+        "solo con `-File`",
+        "only with `-File`",
         "llega en M8",
         "coming in M8",
         "código 2",
@@ -423,20 +433,31 @@ fn the_readme_promises_only_what_is_built_and_names_the_release_gate() {
         "las apps y el punto de restauración se quedan",
         "apps and the restore point stay",
     ] {
-        assert!(!README.contains(gone), "README still says {gone:?}");
+        for doc in docs {
+            assert!(!doc.contains(gone), "the docs still say {gone:?}");
+        }
     }
     for promise in [
-        "llega en M5",
-        "coming in M5",
+        "seguir después de los reinicios y borrarse al terminar",
+        "carrying on after reboots and deleting itself when done",
+        "todavía no está hecho",
+        "is not done yet",
         "no toca nada hasta que confirmas",
         "changes nothing until you confirm",
         "nunca se ejecuta como administrador",
         "never runs as administrator",
         "otra cuenta de Windows",
         "another Windows account",
-        "versiones inmutables",
-        "immutable releases",
     ] {
-        assert!(README.contains(promise), "README must say {promise:?}");
+        assert!(
+            USAGE.contains(promise),
+            "docs/usage.md must say {promise:?}"
+        );
+    }
+    for promise in ["versiones inmutables", "immutable releases"] {
+        assert!(
+            RELEASING.contains(promise),
+            "docs/releasing.md must say {promise:?}"
+        );
     }
 }

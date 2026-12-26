@@ -2,7 +2,7 @@
 
 Idiomas: [Español](#privacidad) · [English](#privacy)
 
-Volver: [README](../README.md) · [README en español](README.es.md)
+Volver: [README](../README.md) · [README in English](README.en.md)
 
 ## Privacidad
 

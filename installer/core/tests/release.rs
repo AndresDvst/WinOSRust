@@ -3,6 +3,8 @@ const CI: &str = include_str!("../../../.github/workflows/ci.yml");
 const RUN: &str = include_str!("../../../scripts/run.ps1");
 const CHECK: &str = include_str!("../../../scripts/check-signature.ps1");
 const README: &str = include_str!("../../../README.md");
+const README_EN: &str = include_str!("../../../docs/README.en.md");
+const RELEASING: &str = include_str!("../../../docs/releasing.md");
 const SUMS: &str = include_str!("fixtures/SHA256SUMS");
 
 const SIGNPATH: &str = "uses: signpath/github-action-submit-signing-request@";
@@ -235,7 +237,7 @@ fn the_build_runs_the_ci_checks_and_the_release_gate_first() {
     );
     assert!(last < gate && gate < compile);
     assert!(build[..gate].contains("if: github.event_name == 'push'\n"));
-    assert!(README.contains("cargo test -p winosrust-core --test bootstrap -- --ignored"));
+    assert!(RELEASING.contains("cargo test -p winosrust-core --test bootstrap -- --ignored"));
     let tag = position("build", &build, "\"v$Version\"");
     assert!(tag < position("build", &build, "run: cargo fmt --all --check"));
     assert!(!release.contains("rust-cache"));
@@ -305,9 +307,9 @@ fn readme_signer_examples() -> Vec<&'static str> {
     ]
     .into_iter()
     .map(|(step, lead)| {
-        let at = README.find(step).expect(step);
-        let start = README[at..].find(lead).expect(lead) + at + lead.len();
-        &README[start..start + README[start..].find('`').expect("closing tick")]
+        let at = RELEASING.find(step).expect(step);
+        let start = RELEASING[at..].find(lead).expect(lead) + at + lead.len();
+        &RELEASING[start..start + RELEASING[start..].find('`').expect("closing tick")]
     })
     .collect()
 }
@@ -390,8 +392,8 @@ fn the_readme_explains_the_signpath_setup_in_both_languages() {
         "git tag v",
     ] {
         assert!(
-            README.matches(needle).count() >= 2,
-            "README needs {needle} in Spanish and English"
+            RELEASING.matches(needle).count() >= 2,
+            "docs/releasing.md needs {needle} in Spanish and English"
         );
     }
     for needle in [
@@ -402,9 +404,20 @@ fn the_readme_explains_the_signpath_setup_in_both_languages() {
         "aparece en el error de `check-signature.ps1` y en SignPath",
         "shows in the `check-signature.ps1` error and in SignPath",
     ] {
-        assert!(README.contains(needle), "README must say {needle:?}");
+        assert!(
+            RELEASING.contains(needle),
+            "docs/releasing.md must say {needle:?}"
+        );
     }
-    assert!(!README.contains("release.yml` (M11) lo ejecutará"));
-    assert!(!README.contains("release.yml` (M11) will run it"));
-    assert!(!README.contains("se compara con `-like`") && !README.contains("matched with `-like`"));
+    for doc in [README, README_EN, RELEASING] {
+        assert!(!doc.contains("release.yml` (M11) lo ejecutará"));
+        assert!(!doc.contains("release.yml` (M11) will run it"));
+        assert!(!doc.contains("se compara con `-like`") && !doc.contains("matched with `-like`"));
+    }
+    for page in [README, README_EN] {
+        assert!(page.contains("\n## Code signing policy\n"));
+        assert!(page.contains(
+            "Free code signing provided by SignPath.io, certificate by SignPath Foundation"
+        ));
+    }
 }

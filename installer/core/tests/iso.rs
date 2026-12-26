@@ -4,7 +4,7 @@ use winosrust_core::cli::{Command, parse};
 
 const BUILD: &str = include_str!("../../../scripts/build-iso.ps1");
 const ANSWER: &str = include_str!("../../../iso/autounattend.xml");
-const README: &str = include_str!("../../../README.md");
+const USAGE: &str = include_str!("../../../docs/usage.md");
 
 const STARTUP: &str = "$Startup = '\"%ProgramFiles%\\WinOSRust\\winosrust.exe\" --startup'";
 const ADK: &str = "winget install --id Microsoft.WindowsADK -e --override \"/quiet /features OptionId.DeploymentTools\"";
@@ -441,15 +441,15 @@ fn the_readme_has_the_personal_iso_section_and_says_it_is_untested() {
         "todavía no se ha probado en hardware real",
         "has not been tested on real hardware yet",
     ] {
-        assert!(README.contains(needle), "README must say {needle:?}");
+        assert!(USAGE.contains(needle), "docs/usage.md must say {needle:?}");
     }
-    assert!(README.matches("scripts/build-iso.ps1").count() >= 2);
+    assert!(USAGE.matches("scripts/build-iso.ps1").count() >= 2);
     assert!(
-        README
+        USAGE
             .matches("powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\build-iso.ps1")
             .count()
             >= 2
     );
-    assert!(README.matches("-ExeSha256 <SHA-256").count() >= 2);
-    assert!(README.matches("WinOSRustStartup").count() >= 2);
+    assert!(USAGE.matches("-ExeSha256 <SHA-256").count() >= 2);
+    assert!(USAGE.matches("WinOSRustStartup").count() >= 2);
 }
