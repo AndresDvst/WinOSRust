@@ -5,11 +5,11 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
+use std::time::Duration;
 
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Model};
-use winosrust_app::live::{self, Host};
+use winosrust_app::live::Host;
 use winosrust_app::ui::{self, Options};
 use winosrust_app::{StepState, Wizard};
 use winosrust_core::rules::Selection;
@@ -33,7 +33,7 @@ fn install_runs_the_real_worker_and_user_loops_into_the_summary() {
     let app = install(&h, &host);
     let wizard = app.global::<Wizard>();
     assert!(wizard.get_can_cancel());
-    finish(&h, &wizard);
+    finish(&h, &host, &wizard);
     assert!(!wizard.get_can_cancel());
     let total = wizard.get_steps().row_count() as i32;
     assert_eq!(wizard.get_done(), total);
@@ -98,7 +98,7 @@ fn a_rejected_uac_prompt_fails_the_worker_steps_only_in_the_window() {
     });
     let app = install(&h, &host);
     let wizard = app.global::<Wizard>();
-    finish(&h, &wizard);
+    finish(&h, &host, &wizard);
     assert!(wizard.get_fail_count() > 0);
     let denied: Vec<String> = wizard
         .get_steps()
@@ -128,12 +128,12 @@ fn a_rejected_uac_prompt_then_retry_installs_everything() {
     });
     let app = install(&h, &host);
     let wizard = app.global::<Wizard>();
-    finish(&h, &wizard);
+    finish(&h, &host, &wizard);
     assert_eq!(state(&wizard, "install:git"), StepState::Failed);
     host.denied.store(false, Ordering::SeqCst);
     wizard.invoke_retry("git".into());
     assert_eq!(wizard.get_screen(), ui::PROGRESS);
-    finish(&h, &wizard);
+    finish(&h, &host, &wizard);
     assert_eq!(host.launched(), 2);
     assert_eq!(state(&wizard, "install:git"), StepState::Ok);
     assert_eq!(wizard.get_fail_count(), 0, "{:?}", notes(&wizard));
@@ -147,12 +147,12 @@ fn retry_relaunches_the_worker_and_waits_for_it() {
     let host = Arc::new(TestHost::new("retry", vec![broken]));
     let app = install(&h, &host);
     let wizard = app.global::<Wizard>();
-    finish(&h, &wizard);
+    finish(&h, &host, &wizard);
     assert_eq!(state(&wizard, "install:git"), StepState::Failed);
     assert!(wizard.get_fail_count() >= 1);
     wizard.invoke_retry("git".into());
     assert_eq!(wizard.get_screen(), ui::PROGRESS);
-    finish(&h, &wizard);
+    finish(&h, &host, &wizard);
     assert_eq!(host.launched(), 2);
     assert_eq!(state(&wizard, "install:git"), StepState::Ok);
     assert_eq!(wizard.get_fail_count(), 0);
@@ -194,7 +194,7 @@ fn resume_reads_the_plan_the_worker_kept() {
     assert!(wizard.get_done() > 0 && wizard.get_done() < total);
     wizard.invoke_resume_now();
     assert_eq!(wizard.get_screen(), ui::PROGRESS);
-    finish(&h, &wizard);
+    finish(&h, &host, &wizard);
     assert!(!wizard.get_reboot_pending());
     assert_eq!(wizard.get_done(), total);
     assert_eq!(wizard.get_fail_count(), 0);
@@ -220,7 +220,7 @@ fn without_the_resume_task_the_resume_asks_for_admin_again() {
     );
     let wizard = app.global::<Wizard>();
     wizard.invoke_resume_now();
-    finish(&h, &wizard);
+    finish(&h, &host, &wizard);
     assert_eq!(wizard.get_fail_count(), 0, "{:?}", notes(&wizard));
     assert_eq!((host.relaunched(), host.launched()), (1, 2));
     assert_eq!(host.runs(), [run]);
@@ -248,7 +248,7 @@ fn a_task_that_starts_but_never_gets_ready_falls_back_to_admin() {
     );
     let wizard = app.global::<Wizard>();
     wizard.invoke_resume_now();
-    finish(&h, &wizard);
+    finish(&h, &host, &wizard);
     assert_eq!(wizard.get_fail_count(), 0, "{:?}", notes(&wizard));
     assert_eq!((host.relaunched(), host.launched()), (1, 2));
     assert_eq!(host.runs(), [run]);
@@ -269,7 +269,7 @@ fn a_reboot_without_the_installed_copy_says_to_reopen_by_hand() {
     host.no_installed_copy.store(true, Ordering::SeqCst);
     let app = install(&h, &host);
     let wizard = app.global::<Wizard>();
-    finish(&h, &wizard);
+    finish(&h, &host, &wizard);
     assert!(wizard.get_reboot_pending());
     assert!(host.logon().is_empty());
     assert!(
@@ -319,7 +319,7 @@ fn startup_with_nothing_left_does_nothing() {
     let h = harness();
     let host = Arc::new(TestHost::new("startup-done", vec![]));
     let app = install(&h, &host);
-    finish(&h, &app.global::<Wizard>());
+    finish(&h, &host, &app.global::<Wizard>());
     drop(app);
     let run = host.runs()[0].clone();
     let path = state_path(&host.machine());
@@ -497,17 +497,18 @@ fn an_elevated_window_refuses_to_install_or_resume() {
 #[test]
 fn slow_steps_shorter_than_quiet_do_not_trip_the_watchdog() {
     let h = harness();
-    let slow = Fake::new()
-        .slow("tweaks", ms(700))
-        .slow("drivers", ms(700))
-        .slow("install:git", ms(700));
     let host = Arc::new(TestHost {
         quiet: ms(1500),
-        ..TestHost::new("slow", vec![slow])
+        slow: vec![
+            ("tweaks", ms(700)),
+            ("drivers", ms(700)),
+            ("install:git", ms(700)),
+        ],
+        ..TestHost::new("slow", vec![])
     });
     let app = install(&h, &host);
     let wizard = app.global::<Wizard>();
-    finish(&h, &wizard);
+    finish(&h, &host, &wizard);
     assert_eq!(wizard.get_fail_count(), 0, "{:?}", notes(&wizard));
     assert_eq!(wizard.get_done(), wizard.get_steps().row_count() as i32);
     assert!(notes(&wizard).is_empty(), "{:?}", notes(&wizard));
@@ -542,19 +543,19 @@ fn a_worker_that_does_not_respond_is_given_up() {
     let h = harness();
     let host = Arc::new(TestHost {
         hang: AtomicBool::new(true),
-        quiet: ms(300),
+        quiet: Duration::from_secs(60 * 60),
         ..TestHost::new("hang", vec![])
     });
+    host.clock.drift(Duration::from_secs(30 * 60));
     let app = install(&h, &host);
     let wizard = app.global::<Wizard>();
-    finish(&h, &wizard);
+    finish(&h, &host, &wizard);
     assert_eq!(state(&wizard, "install:git"), StepState::Failed);
     assert!(
         notes(&wizard).iter().any(|n| n.contains("no dio señales")),
         "{:?}",
         notes(&wizard)
     );
-    live::wait_all();
     let written = user_events(&host, &host.runs()[0]);
     assert!(!written.contains("skipped"), "{written}");
     assert!(!written.contains("\"step\":\"summary\""), "{written}");
@@ -576,7 +577,7 @@ fn cancel_wait_detaches_and_only_keeps_the_running_step() {
     let app = install(&h, &host);
     let wizard = app.global::<Wizard>();
     assert!(wizard.get_can_cancel());
-    wait_for("no user step started", || gate.entered());
+    gate.wait_entered();
     let run = host.runs()[0].clone();
     let before = user_events(&host, &run);
     assert!(before.contains("install:norbanner"), "{before}");
@@ -615,10 +616,7 @@ fn cancel_wait_detaches_and_only_keeps_the_running_step() {
     );
     assert!(user_run(&host.user_root(), &run).join(DETACHED).is_file());
     gate.open();
-    wait_for("the running step was not kept", || {
-        user_events(&host, &run).len() > before.len()
-    });
-    thread::sleep(ms(500));
+    host.wait_sessions();
     let after = user_events(&host, &run);
     let added = after.strip_prefix(before.as_str()).expect("only appended");
     assert_eq!(added.lines().count(), 1, "{added}");
@@ -631,24 +629,23 @@ fn cancel_wait_detaches_and_only_keeps_the_running_step() {
 #[test]
 fn retry_while_the_previous_worker_still_runs_writes_nothing() {
     let h = harness();
-    let slow = Fake::new().slow("install:git", ms(4000));
-    let host = Arc::new(TestHost::new("retry-busy", vec![slow]));
+    let gate = Gate::new();
+    let host = Arc::new(TestHost {
+        held: Mutex::new(Some(("install:git", gate.clone()))),
+        ..TestHost::new("retry-busy", vec![])
+    });
     let app = install(&h, &host);
     let wizard = app.global::<Wizard>();
     let run = host.runs()[0].clone();
-    let machine = machine_run(&host.machine(), &run);
-    wait_for("git never started", || {
-        fs::read_to_string(machine.join(WORKER_EVENTS))
-            .is_ok_and(|t| t.contains("\"step\":\"install:git\""))
-    });
+    gate.wait_entered();
     wizard.invoke_cancel_wait();
     assert_eq!(wizard.get_screen(), ui::SUMMARY);
     let before = user_events(&host, &run);
-    wait_for("retry was never accepted", || {
-        wizard.invoke_retry("git".into());
-        wizard.get_screen() == ui::PROGRESS
-    });
-    finish(&h, &wizard);
+    host.wait_sessions();
+    h.advance(ui::TICK);
+    wizard.invoke_retry("git".into());
+    assert_eq!(wizard.get_screen(), ui::PROGRESS, "{}", wizard.get_note());
+    finish(&h, &host, &wizard);
     assert_eq!(host.launched(), 2);
     assert_eq!(user_events(&host, &run), before);
     assert!(
@@ -663,29 +660,29 @@ fn retry_while_the_previous_worker_still_runs_writes_nothing() {
         "{:?}",
         notes(&wizard)
     );
+    gate.open();
 }
 
 #[test]
 fn a_denied_retry_while_the_previous_worker_still_runs_writes_nothing() {
     let h = harness();
-    let slow = Fake::new().slow("install:git", ms(4000));
-    let host = Arc::new(TestHost::new("retry-denied", vec![slow]));
+    let gate = Gate::new();
+    let host = Arc::new(TestHost {
+        held: Mutex::new(Some(("install:git", gate.clone()))),
+        ..TestHost::new("retry-denied", vec![])
+    });
     let app = install(&h, &host);
     let wizard = app.global::<Wizard>();
     let run = host.runs()[0].clone();
-    let machine = machine_run(&host.machine(), &run);
-    wait_for("git never started", || {
-        fs::read_to_string(machine.join(WORKER_EVENTS))
-            .is_ok_and(|t| t.contains("\"step\":\"install:git\""))
-    });
+    gate.wait_entered();
     wizard.invoke_cancel_wait();
     let before = user_events(&host, &run);
     host.denied.store(true, Ordering::SeqCst);
-    wait_for("retry was never accepted", || {
-        wizard.invoke_retry("git".into());
-        wizard.get_screen() == ui::PROGRESS
-    });
-    finish(&h, &wizard);
+    host.wait_sessions();
+    h.advance(ui::TICK);
+    wizard.invoke_retry("git".into());
+    assert_eq!(wizard.get_screen(), ui::PROGRESS, "{}", wizard.get_note());
+    finish(&h, &host, &wizard);
     assert_eq!(host.launched(), 2);
     assert_eq!(user_events(&host, &run), before);
     assert!(
@@ -695,6 +692,7 @@ fn a_denied_retry_while_the_previous_worker_still_runs_writes_nothing() {
         "{:?}",
         notes(&wizard)
     );
+    gate.open();
 }
 
 #[test]
@@ -713,11 +711,11 @@ fn a_retry_clears_the_detached_marker_before_it_launches() {
     let marker = user_run(&host.user_root(), &run).join(DETACHED);
     assert!(marker.is_file());
     host.hang.store(false, Ordering::SeqCst);
-    wait_for("retry was never accepted", || {
-        wizard.invoke_retry("git".into());
-        wizard.get_screen() == ui::PROGRESS
-    });
-    finish(&h, &wizard);
+    host.wait_sessions();
+    h.advance(ui::TICK);
+    wizard.invoke_retry("git".into());
+    assert_eq!(wizard.get_screen(), ui::PROGRESS, "{}", wizard.get_note());
+    finish(&h, &host, &wizard);
     assert_eq!(wizard.get_fail_count(), 0, "{:?}", notes(&wizard));
     assert!(!marker.exists());
 }
@@ -736,7 +734,7 @@ fn the_window_lock_is_checked_again_on_install() {
     wizard.invoke_go_to(ui::PREVIEW);
     wizard.invoke_install();
     assert_eq!(wizard.get_screen(), ui::PROGRESS, "{}", wizard.get_note());
-    finish(&h, &wizard);
+    finish(&h, &host, &wizard);
     assert_eq!(wizard.get_fail_count(), 0);
 }
 
@@ -769,7 +767,7 @@ fn a_crashed_session_ends_on_the_summary() {
     });
     let app = install(&h, &host);
     let wizard = app.global::<Wizard>();
-    finish(&h, &wizard);
+    finish(&h, &host, &wizard);
     assert!(
         notes(&wizard).iter().any(|n| n.contains("se detuvo")),
         "{:?}",
@@ -791,7 +789,8 @@ fn read_errors_show_in_the_notes() {
     let dir = machine_run(&host.machine(), &run);
     fs::create_dir_all(&dir).expect("machine run");
     fs::write(dir.join(WORKER_EVENTS), "garbage\n").expect("garbage");
-    finish(&h, &wizard);
+    host.clock.drift(ms(100));
+    finish(&h, &host, &wizard);
     assert!(
         notes(&wizard)
             .iter()

@@ -118,7 +118,7 @@ fn the_screen_says_searching_until_the_search_ends() {
     h.render();
     assert_eq!(wizard.get_driver_scan(), DriverScan::Searching);
     assert_eq!(wizard.get_updates().row_count(), 0);
-    wait_for("the search to start", || gate.entered());
+    gate.wait_entered();
     wizard.invoke_rescan();
     gate.open();
     searched(&h, &wizard);
@@ -344,7 +344,7 @@ fn the_summary_says_which_drivers_went_in() {
     let host = Arc::new(TestHost::new("hw-summary", vec![worker]));
     let app = install(&h, &host);
     let wizard = app.global::<Wizard>();
-    finish(&h, &wizard);
+    finish(&h, &host, &wizard);
     let row = wizard
         .get_steps()
         .iter()

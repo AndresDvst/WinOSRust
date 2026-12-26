@@ -65,6 +65,11 @@ pub trait Host: Send + Sync {
     fn search_drivers(&self) -> Search;
     fn relaunch(&self, selection: &Path) -> Launched;
     fn resume_at_logon(&self, on: bool) -> Result<(), String>;
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+    fn session_started(&self) {}
+    fn session_ended(&self) {}
 }
 
 pub fn machine_root(host: &dyn Host) -> Option<PathBuf> {
@@ -101,12 +106,24 @@ impl Drop for Busy {
     }
 }
 
+struct Ended(Arc<dyn Host>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        self.0.session_ended();
+    }
+}
+
 static SESSIONS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
 pub fn spawn(job: Job, tx: Sender<Msg>, wake: Box<dyn Fn() + Send>) -> Arc<AtomicBool> {
     let busy = Arc::new(AtomicBool::new(true));
     let guard = Busy(busy.clone());
+    job.host.session_started();
+    let ended = Ended(job.host.clone());
     let handle = thread::spawn(move || {
+        let _ended = ended;
+        let tx = tx;
         let guard = guard;
         let mut exit = session(&job, &tx, &*wake);
         if !matches!(exit, Ok(UserExit::Done | UserExit::NeedReboot))
@@ -158,10 +175,10 @@ impl Watch<'_> {
         );
         if now != self.seen.get() {
             self.seen.set(now);
-            self.since.set(Instant::now());
+            self.since.set(host.now());
             return true;
         }
-        if self.since.get().elapsed() < host.quiet() {
+        if host.now().saturating_duration_since(self.since.get()) < host.quiet() {
             return true;
         }
         self.gone.set(true);
@@ -230,7 +247,7 @@ fn session(job: &Job, tx: &Sender<Msg>, wake: &dyn Fn()) -> Result<UserExit, Str
         job,
         user: user.join(USER_EVENTS),
         seen: Cell::new((u64::MAX, u64::MAX)),
-        since: Cell::new(Instant::now()),
+        since: Cell::new(host.now()),
         gone: Cell::new(false),
     };
     let alive = || !job.cancel.load(Ordering::SeqCst) && launched() && watch.alive(&note);

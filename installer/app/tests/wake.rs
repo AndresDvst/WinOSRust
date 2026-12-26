@@ -3,7 +3,6 @@ mod live_host;
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::thread;
 
 use slint::{ComponentHandle, Model};
 use winosrust_app::{Wizard, ui};
@@ -18,13 +17,13 @@ fn the_session_wakes_the_window_without_the_timer() {
     let host = Arc::new(TestHost::new("wake", vec![]));
     let app = install(&h, &host);
     let wizard = app.global::<Wizard>();
+    host.wait_sessions();
     let mut woken = 0;
-    for _ in 0..4000 {
+    for _ in 0..20 {
         if wizard.get_screen() != ui::PROGRESS {
             break;
         }
         woken += h.wake();
-        thread::sleep(ms(5));
     }
     assert_eq!(wizard.get_screen(), ui::SUMMARY);
     assert!(woken > 0);

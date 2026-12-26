@@ -39,11 +39,12 @@ impl Drop for Finished {
     }
 }
 
+pub const SAFETY: Duration = Duration::from_secs(120);
+
 #[derive(Default)]
 pub struct Gate {
-    entered: AtomicBool,
-    open: Mutex<bool>,
-    opened: Condvar,
+    state: Mutex<(bool, bool)>,
+    changed: Condvar,
 }
 
 impl Gate {
@@ -51,21 +52,88 @@ impl Gate {
         Arc::new(Gate::default())
     }
 
-    pub fn entered(&self) -> bool {
-        self.entered.load(Ordering::SeqCst)
+    pub fn wait_entered(&self) {
+        let state = self.state.lock().expect("gate");
+        let timeout = self
+            .changed
+            .wait_timeout_while(state, SAFETY, |(entered, _)| !*entered)
+            .expect("gate")
+            .1;
+        assert!(!timeout.timed_out(), "nothing reached the gate");
     }
 
     pub fn open(&self) {
-        *self.open.lock().expect("gate") = true;
-        self.opened.notify_all();
+        self.state.lock().expect("gate").1 = true;
+        self.changed.notify_all();
     }
 
     fn pass(&self) {
-        self.entered.store(true, Ordering::SeqCst);
-        let mut open = self.open.lock().expect("gate");
-        while !*open {
-            open = self.opened.wait(open).expect("gate");
+        let mut state = self.state.lock().expect("gate");
+        state.0 = true;
+        self.changed.notify_all();
+        while !state.1 {
+            state = self.changed.wait(state).expect("gate");
         }
+    }
+}
+
+pub struct Clock {
+    epoch: Instant,
+    state: Mutex<(Duration, Duration, u64)>,
+    read: Condvar,
+}
+
+impl Clock {
+    fn new() -> Arc<Clock> {
+        Arc::new(Clock {
+            epoch: Instant::now(),
+            state: Mutex::new((Duration::ZERO, Duration::ZERO, 0)),
+            read: Condvar::new(),
+        })
+    }
+
+    fn now(&self) -> Instant {
+        let mut guard = self.state.lock().expect("clock");
+        let state = &mut *guard;
+        state.0 += state.1;
+        state.2 += 1;
+        self.read.notify_all();
+        self.epoch + state.0
+    }
+
+    pub fn drift(&self, per_read: Duration) {
+        self.state.lock().expect("clock").1 = per_read;
+    }
+
+    pub fn pass(&self, by: Duration) {
+        let mut state = self.state.lock().expect("clock");
+        state.0 += by;
+        let seen = state.2;
+        let timeout = self
+            .read
+            .wait_timeout_while(state, SAFETY, |s| s.2 <= seen)
+            .expect("clock")
+            .1;
+        assert!(!timeout.timed_out(), "the watchdog never read the clock");
+    }
+}
+
+struct Paced {
+    fake: Fake,
+    clock: Arc<Clock>,
+    slow: Vec<(&'static str, Duration)>,
+    held: Option<(&'static str, Arc<Gate>)>,
+}
+
+impl Executor for Paced {
+    fn run(&mut self, run: &str, step: &Step, attempt: &Attempt) -> Outcome {
+        if let Some((_, by)) = self.slow.iter().find(|(id, _)| *id == step.id) {
+            self.clock.pass(*by);
+        }
+        if let Some((_, gate)) = self.held.as_ref().filter(|(id, _)| *id == step.id) {
+            gate.pass();
+        }
+        self.fake.run(run, step, attempt)
     }
 }
 
@@ -98,6 +166,11 @@ pub struct TestHost {
     pub launches: AtomicUsize,
     pub decided: Mutex<usize>,
     pub decision: Condvar,
+    pub clock: Arc<Clock>,
+    pub slow: Vec<(&'static str, Duration)>,
+    pub held: Mutex<Option<(&'static str, Arc<Gate>)>>,
+    pub sessions: Mutex<(usize, usize)>,
+    pub settled: Condvar,
     pub opened: Mutex<Vec<PathBuf>>,
     pub reboots: AtomicUsize,
     pub devices: Mutex<Vec<Device>>,
@@ -135,6 +208,11 @@ impl TestHost {
             launches: AtomicUsize::new(0),
             decided: Mutex::new(0),
             decision: Condvar::new(),
+            clock: Clock::new(),
+            slow: Vec::new(),
+            held: Mutex::new(None),
+            sessions: Mutex::new((0, 0)),
+            settled: Condvar::new(),
             opened: Mutex::new(Vec::new()),
             reboots: AtomicUsize::new(0),
             devices: Mutex::new(fake::devices()),
@@ -163,9 +241,23 @@ impl TestHost {
         let decided = self.decided.lock().expect("decided");
         let (decided, timeout) = self
             .decision
-            .wait_timeout_while(decided, Duration::from_secs(30), |n| *n < launches)
+            .wait_timeout_while(decided, SAFETY, |n| *n < launches)
             .expect("decided");
         assert!(!timeout.timed_out(), "only {} launches decided", *decided);
+    }
+
+    pub fn wait_sessions(&self) {
+        let sessions = self.sessions.lock().expect("sessions");
+        let (sessions, timeout) = self
+            .settled
+            .wait_timeout_while(sessions, SAFETY, |(started, ended)| ended < started)
+            .expect("sessions");
+        assert!(
+            !timeout.timed_out(),
+            "{} of {} sessions ended",
+            sessions.1,
+            sessions.0
+        );
     }
 
     fn decide(&self) {
@@ -233,6 +325,19 @@ impl Host for TestHost {
         self.quiet
     }
 
+    fn now(&self) -> Instant {
+        self.clock.now()
+    }
+
+    fn session_started(&self) {
+        self.sessions.lock().expect("sessions").0 += 1;
+    }
+
+    fn session_ended(&self) {
+        self.sessions.lock().expect("sessions").1 += 1;
+        self.settled.notify_all();
+    }
+
     fn launch(&self, selection: &Path) -> Launched {
         self.launches.fetch_add(1, Ordering::SeqCst);
         self.note_error(selection);
@@ -247,12 +352,17 @@ impl Host for TestHost {
         if hang {
             return Launched::Running(Box::new(|| true));
         }
-        let mut fake = self
-            .workers
-            .lock()
-            .expect("workers")
-            .pop_front()
-            .unwrap_or_default();
+        let mut worker = Paced {
+            fake: self
+                .workers
+                .lock()
+                .expect("workers")
+                .pop_front()
+                .unwrap_or_default(),
+            clock: self.clock.clone(),
+            slow: self.slow.clone(),
+            held: self.held.lock().expect("held").take(),
+        };
         let done = Arc::new(AtomicBool::new(false));
         let finished = Finished(done.clone());
         let (machine, user_root, selection) =
@@ -274,9 +384,9 @@ impl Host for TestHost {
                 env: &env,
                 boot: &boot,
                 poll: Duration::from_millis(5),
-                idle: Duration::from_secs(20),
+                idle: SAFETY,
             };
-            let _ = worker::run(&cfg, &mut fake);
+            let _ = worker::run(&cfg, &mut worker);
         });
         Launched::Running(Box::new(move || !done.load(Ordering::SeqCst)))
     }
@@ -377,13 +487,13 @@ pub fn install(h: &Harness, host: &Arc<TestHost>) -> AppWindow {
     app
 }
 
-pub fn finish(h: &Harness, wizard: &Wizard) {
-    for _ in 0..4000 {
+pub fn finish(h: &Harness, host: &TestHost, wizard: &Wizard) {
+    host.wait_sessions();
+    for _ in 0..20 {
         if wizard.get_screen() != ui::PROGRESS {
             break;
         }
         h.advance(ui::TICK);
-        thread::sleep(ms(5));
     }
     assert_eq!(
         wizard.get_screen(),
@@ -421,7 +531,7 @@ pub fn rebooted(h: &Harness, name: &str) -> (Arc<TestHost>, String, Plan) {
     let host = Arc::new(TestHost::new(name, vec![reboot]));
     let first = install(h, &host);
     let wizard = first.global::<Wizard>();
-    finish(h, &wizard);
+    finish(h, &host, &wizard);
     assert!(wizard.get_reboot_pending());
     assert_eq!(host.logon(), [true]);
     assert_eq!(host.relaunched(), 0);
@@ -437,7 +547,7 @@ pub fn rebooted(h: &Harness, name: &str) -> (Arc<TestHost>, String, Plan) {
 pub fn wait_for(what: &str, done: impl Fn() -> bool) {
     let start = Instant::now();
     while !done() {
-        assert!(start.elapsed() < Duration::from_secs(30), "{what}");
+        assert!(start.elapsed() < SAFETY, "{what}");
         thread::sleep(ms(10));
     }
 }
