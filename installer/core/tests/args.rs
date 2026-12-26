@@ -1,6 +1,6 @@
 use winosrust_core::args::{
-    ArgError, Cmd, SystemRoot, WinPath, msiexec, plugin_launcher, powershell, winget_install,
-    winget_list, winget_source_update,
+    ArgError, Cmd, SystemRoot, WinPath, msiexec, plugin_launcher, powershell, reboot,
+    winget_install, winget_list, winget_source_update,
 };
 use winosrust_core::catalog::{Catalog, Format, Source, WinrustComponent};
 
@@ -250,6 +250,17 @@ fn winget_sources_are_refreshed_without_prompts() {
         Cmd {
             program: WINGET.into(),
             args: strings(&["source", "update", "--disable-interactivity"]),
+        }
+    );
+}
+
+#[test]
+fn reboot_runs_shutdown_from_system32_at_once() {
+    assert_eq!(
+        reboot(&root()),
+        Cmd {
+            program: r"C:\Windows\System32\shutdown.exe".into(),
+            args: strings(&["/r", "/t", "0"]),
         }
     );
 }

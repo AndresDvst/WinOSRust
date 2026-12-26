@@ -175,6 +175,25 @@ export component Summary inherits Rectangle {
                         }
                     }
                 }
+                if Wizard.worker-notes.length > 0: VerticalLayout {
+                    padding-top: 14px;
+                    CatHeader {
+                        key: "failed";
+                        title: @tr("Avisos del proceso de administrador");
+                    }
+                    Box {
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 4px;
+                            for line in Wizard.worker-notes: Text {
+                                text: line;
+                                font-size: 12px;
+                                color: Theme.text2;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
                 if root.held > 0: VerticalLayout {
                     padding-top: 14px;
                     CatHeader {
@@ -231,7 +250,7 @@ export component Summary inherits Rectangle {
                 }
                 InfoBar {
                     icon: Icons.folder;
-                    text: @tr("Registro: %ProgramData%\\WinOSRust\\logs\\");
+                    text: @tr("Registro: {}", Wizard.log-folder);
                     VerticalLayout {
                         alignment: center;
                         Button {
@@ -274,6 +293,7 @@ export component Summary inherits Rectangle {
             }
         }
         Foot {
+            note: Wizard.note;
             Button {
                 text: @tr("Exportar perfil");
                 icon: Icons.down;

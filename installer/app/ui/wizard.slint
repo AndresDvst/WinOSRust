@@ -213,6 +213,9 @@ export global Wizard {
     in-out property <length> about-scroll;
     in property <[PhaseCount]> pending;
     in-out property <bool> undo-open;
+    in property <string> log-folder: "%ProgramData%\\WinOSRust\\logs\\";
+    in property <[string]> worker-notes;
+    in-out property <string> note;
 
     callback next();
     callback back();
@@ -241,6 +244,7 @@ export global Wizard {
     callback reboot-now();
     callback reboot-later();
     callback resume-now();
+    callback live-tick();
 
     public function reveal(y: length, h: length) {
         if y < self.view-top {

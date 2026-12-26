@@ -128,6 +128,19 @@ fn update(model: &VecModel<Card>, cards: Vec<Card>) {
     }
 }
 
+#[cfg(windows)]
+fn hardware(cat: &Catalog) -> Env {
+    winosrust_worker::windows::detect_env(cat)
+}
+
+#[cfg(not(windows))]
+fn hardware(_: &Catalog) -> Env {
+    Env {
+        vendors: fake::vendors(),
+        appx: BTreeSet::new(),
+    }
+}
+
 impl Choices {
     pub fn new(app: &AppWindow) -> Self {
         let cat = Catalog::embedded();
@@ -138,13 +151,11 @@ impl Choices {
             .zip(logos.get_images().iter())
             .map(|(name, image)| (name.to_string(), image))
             .collect();
+        let env = hardware(&cat);
         let mut this = Self {
             cat,
             icons,
-            env: Env {
-                vendors: fake::vendors(),
-                appx: BTreeSet::new(),
-            },
+            env,
             sel: Selection {
                 picked: fake::picked(),
                 ..Selection::default()
@@ -869,7 +880,7 @@ impl Choices {
     }
 
     pub fn rescan(&mut self, app: &AppWindow) {
-        self.env.vendors = fake::vendors();
+        self.env = hardware(&self.cat);
         app.global::<Wizard>()
             .set_hardware(ModelRc::new(VecModel::from(fake::detected())));
         let found: Vec<&str> = fake::updates().iter().map(|u| u.id).collect();

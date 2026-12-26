@@ -131,6 +131,13 @@ pub fn msiexec(system_root: &SystemRoot, msi: &str, log: &str) -> Cmd {
     }
 }
 
+pub fn reboot(system_root: &SystemRoot) -> Cmd {
+    Cmd {
+        program: format!(r"{}\System32\shutdown.exe", system_root.base()),
+        args: strings(&["/r", "/t", "0"]),
+    }
+}
+
 pub fn powershell(system_root: &SystemRoot, script: &str, args: &[String]) -> Cmd {
     let mut all = strings(&[
         "-NoProfile",

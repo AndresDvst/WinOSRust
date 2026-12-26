@@ -158,19 +158,28 @@ impl Choices {
             .collect()
     }
 
+    pub fn selection(
+        &self,
+        app: &AppWindow,
+        level: Option<TweakLevel>,
+        appx: BTreeSet<String>,
+    ) -> Selection {
+        Selection {
+            tweak_level: level,
+            drivers: self.drivers.iter().cloned().collect(),
+            appx_remove: appx,
+            themes: self.themes(app),
+            ..self.sel.clone()
+        }
+    }
+
     pub fn preview(
         &self,
         app: &AppWindow,
         level: Option<TweakLevel>,
         appx: BTreeSet<String>,
     ) -> Option<Plan> {
-        let sel = Selection {
-            tweak_level: level,
-            drivers: self.drivers.iter().cloned().collect(),
-            appx_remove: appx,
-            themes: self.themes(app),
-            ..self.sel.clone()
-        };
+        let sel = self.selection(app, level, appx);
         let (resolved, errors) = self.settle(sel);
         let plan = match resolved {
             Some(Resolution::Plan(plan)) => plan,

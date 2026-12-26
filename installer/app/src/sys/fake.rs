@@ -5,8 +5,10 @@ use winosrust_core::catalog::Hardware;
 
 use crate::{Appx, Check, Level, Status};
 
+#[cfg(not(windows))]
 mod executor;
 
+#[cfg(not(windows))]
 pub use executor::Executor;
 
 fn check(status: Status, title: &str, detail: &str, word: &str) -> Check {

@@ -47,11 +47,11 @@ use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD,
 use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_LocalAppData, FOLDERID_ProgramData, FOLDERID_ProgramFiles, KF_FLAG_DEFAULT,
-    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
-    SHGetKnownFolderPath, ShellExecuteExW,
+    FOLDERID_Documents, FOLDERID_LocalAppData, FOLDERID_ProgramData, FOLDERID_ProgramFiles,
+    KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS,
+    SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW, ShellExecuteW,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
+use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
 use windows_sys::core::{GUID, PWSTR};
 
 use winosrust_core::args::{SystemRoot, WinPath};
@@ -124,6 +124,39 @@ pub fn program_files() -> io::Result<PathBuf> {
 
 pub fn local_app_data() -> io::Result<PathBuf> {
     known_folder(&FOLDERID_LocalAppData)
+}
+
+pub fn documents() -> io::Result<PathBuf> {
+    known_folder(&FOLDERID_Documents)
+}
+
+pub fn open_folder(dir: &Path) -> io::Result<()> {
+    if !fs::metadata(dir)?.is_dir() {
+        return Err(io::Error::other(format!(
+            "{} is not a folder",
+            dir.display()
+        )));
+    }
+    let verb = wide("open");
+    let path = wide(dir);
+    let done = unsafe {
+        ShellExecuteW(
+            null_mut(),
+            verb.as_ptr(),
+            path.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (done as isize) <= 32 {
+        return Err(io::Error::other(format!(
+            "ShellExecute could not open {} (code {})",
+            dir.display(),
+            done as isize
+        )));
+    }
+    Ok(())
 }
 
 pub fn system_root() -> io::Result<SystemRoot> {

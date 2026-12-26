@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use slint::platform::software_renderer::SoftwareRenderer;
@@ -15,6 +16,7 @@ use slint::{
     ComponentHandle, LogicalPosition, LogicalSize, Model, ModelRc, PhysicalSize, PlatformError,
     Rgb8Pixel, Window,
 };
+use winosrust_app::live::Host;
 use winosrust_app::ui::{self, Options};
 use winosrust_app::{AppWindow, Card, Wizard};
 
@@ -178,8 +180,15 @@ impl Harness {
     }
 
     pub fn open(&self, options: Options) -> AppWindow {
+        self.show(ui::build(options).unwrap())
+    }
+
+    pub fn open_with(&self, options: Options, host: Arc<dyn Host>) -> AppWindow {
+        self.show(ui::build_with(options, Some(host)).unwrap())
+    }
+
+    fn show(&self, app: AppWindow) -> AppWindow {
         self.window.resized.set(false);
-        let app = ui::build(options).unwrap();
         app.show().unwrap();
         assert_eq!(
             app.window().size().to_logical(app.window().scale_factor()),

@@ -331,7 +331,7 @@ export component Preview inherits Rectangle {
             }
         }
         Foot {
-            note: root.blocked ? @tr("Arregla lo de arriba para poder instalar.") : @tr("{n} paso · Windows pedirá permiso de administrador una vez" | "{n} pasos · Windows pedirá permiso de administrador una vez" % Wizard.plan-total);
+            note: Wizard.note != "" ? Wizard.note : root.blocked ? @tr("Arregla lo de arriba para poder instalar.") : @tr("{n} paso · Windows pedirá permiso de administrador una vez" | "{n} pasos · Windows pedirá permiso de administrador una vez" % Wizard.plan-total);
             if root.roomy: Profile { }
             Button {
                 text: @tr("Atrás");
