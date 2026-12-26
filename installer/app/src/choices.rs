@@ -1,20 +1,28 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread;
 
-use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
+use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, Timer, VecModel};
 use winosrust_core::catalog::{
     App, Catalog, Flag, RoleMode, Savings, Screen, Source, Status as Waiting, Theme,
 };
+use winosrust_core::drivers::{DriverUpdate, Search, card_detail, card_name, chosen_found, mono};
+use winosrust_core::hw::{Device, DeviceKind, vendors_of};
 use winosrust_core::rules::{self, Avail, Env, Reason, Resolution, RuleError, Selection};
 use winosrust_core::text::fold;
 
 mod preview;
 
+use crate::live::Host;
 use crate::sys::fake;
 use crate::{
-    AppWindow, Card, CardState, ChipData, ChipKind, LogoKind, Logos, PromptTheme, Question,
-    Section, SectionLive, Wizard,
+    AppWindow, Card, CardState, ChipData, ChipKind, DriverScan, LogoKind, Logos, PromptTheme,
+    Question, Section, SectionLive, Wizard,
 };
+
+pub const SEARCH_CRASHED: &str = "La búsqueda se detuvo por un fallo interno.";
 
 const INK: [&str; 1] = ["norbanner.png"];
 const SUMMARY: [&str; 6] = ["browser", "pdf", "mail", "music", "archive", "notes"];
@@ -53,6 +61,11 @@ pub struct Choices {
     asked: Vec<rules::Question>,
     questions: Rc<VecModel<Question>>,
     question_cards: Vec<Rc<VecModel<Card>>>,
+    host: Option<Arc<dyn Host>>,
+    found: Vec<DriverUpdate>,
+    searched: bool,
+    inbox: Option<Receiver<Search>>,
+    pub poll: Timer,
 }
 
 fn is_winrust(app: &App) -> bool {
@@ -127,21 +140,23 @@ fn update(model: &VecModel<Card>, cards: Vec<Card>) {
     }
 }
 
-#[cfg(windows)]
-fn hardware(cat: &Catalog) -> Env {
-    winosrust_worker::windows::detect_env(cat)
-}
-
-#[cfg(not(windows))]
-fn hardware(_: &Catalog) -> Env {
-    Env {
-        vendors: fake::vendors(),
-        appx: BTreeSet::new(),
+fn hardware_card(device: &Device) -> crate::Hardware {
+    crate::Hardware {
+        kind: match device.kind {
+            DeviceKind::Gpu => "gpu".into(),
+            DeviceKind::Cpu => "cpu".into(),
+        },
+        name: device.name.as_str().into(),
+        mono: mono(&device.name).into(),
     }
 }
 
 impl Choices {
     pub fn new(app: &AppWindow) -> Self {
+        Self::with_host(app, None)
+    }
+
+    pub fn with_host(app: &AppWindow, host: Option<Arc<dyn Host>>) -> Self {
         let cat = Catalog::embedded();
         let logos = app.global::<Logos>();
         let icons = logos
@@ -150,16 +165,15 @@ impl Choices {
             .zip(logos.get_images().iter())
             .map(|(name, image)| (name.to_string(), image))
             .collect();
-        let env = hardware(&cat);
         let mut this = Self {
             cat,
             icons,
-            env,
+            env: Env::default(),
             sel: Selection {
                 picked: fake::picked(),
                 ..Selection::default()
             },
-            drivers: fake::updates().iter().map(|u| u.id.to_owned()).collect(),
+            drivers: BTreeSet::new(),
             query: String::new(),
             avail: BTreeMap::new(),
             replaced: BTreeSet::new(),
@@ -172,10 +186,92 @@ impl Choices {
             asked: Vec::new(),
             questions: Rc::new(VecModel::default()),
             question_cards: Vec::new(),
+            host,
+            found: Vec::new(),
+            searched: false,
+            inbox: None,
+            poll: Timer::default(),
         };
+        this.detect(app);
         this.build(app);
+        this.scan_drivers(app);
         this.refresh(app);
         this
+    }
+
+    fn detect(&mut self, app: &AppWindow) {
+        let (devices, env) = match &self.host {
+            Some(host) => host.hardware(&self.cat),
+            None => {
+                let devices = fake::devices();
+                let env = Env {
+                    vendors: vendors_of(&devices),
+                    appx: BTreeSet::new(),
+                };
+                (devices, env)
+            }
+        };
+        self.env = env;
+        let cards: Vec<crate::Hardware> = devices.iter().map(hardware_card).collect();
+        app.global::<Wizard>()
+            .set_hardware(ModelRc::new(VecModel::from(cards)));
+    }
+
+    fn scan_drivers(&mut self, app: &AppWindow) {
+        let Some(host) = self.host.clone() else {
+            self.drivers_found(app, Search::Found(fake::updates()));
+            return;
+        };
+        let (tx, rx) = mpsc::channel();
+        self.inbox = Some(rx);
+        thread::spawn(move || {
+            let _ = tx.send(host.search_drivers());
+        });
+        app.global::<Wizard>()
+            .set_driver_scan(DriverScan::Searching);
+        self.poll.restart();
+    }
+
+    pub fn poll_drivers(&mut self, app: &AppWindow) {
+        let got = match &self.inbox {
+            Some(rx) => rx.try_recv(),
+            None => Err(TryRecvError::Disconnected),
+        };
+        let search = match got {
+            Err(TryRecvError::Empty) => return,
+            Ok(search) => search,
+            Err(TryRecvError::Disconnected) if self.inbox.is_some() => {
+                Search::Failed(SEARCH_CRASHED.into())
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.poll.stop();
+                return;
+            }
+        };
+        self.inbox = None;
+        self.poll.stop();
+        self.drivers_found(app, search);
+    }
+
+    fn drivers_found(&mut self, app: &AppWindow, search: Search) {
+        let wizard = app.global::<Wizard>();
+        let (scan, list, error) = match search {
+            Search::Found(list) => (DriverScan::Found, list, String::new()),
+            Search::NeedsAdmin => (DriverScan::Later, Vec::new(), String::new()),
+            Search::Failed(error) => (DriverScan::Failed, Vec::new(), error),
+        };
+        let ids: Vec<String> = list.iter().map(|u| u.id.clone()).collect();
+        let kept: Vec<String> = self.drivers.iter().cloned().collect();
+        self.drivers = if self.searched {
+            chosen_found(&kept, &ids).into_iter().collect()
+        } else {
+            ids.into_iter().collect()
+        };
+        self.searched |= scan == DriverScan::Found;
+        self.found = list;
+        wizard.set_driver_scan(scan);
+        wizard.set_driver_error(error.into());
+        self.drivers_refresh();
     }
 
     fn app(&self, id: &str) -> Option<&App> {
@@ -224,7 +320,6 @@ impl Choices {
     fn build(&mut self, app: &AppWindow) {
         let wizard = app.global::<Wizard>();
 
-        wizard.set_hardware(ModelRc::new(VecModel::from(fake::detected())));
         wizard.set_updates(ModelRc::from(self.updates.clone()));
         let vendor = self.ids(|a| a.screen == Screen::Drivers);
         let vendor = self.slot(vendor, None, Look::Plain);
@@ -680,15 +775,16 @@ impl Choices {
     }
 
     fn drivers_refresh(&self) {
-        let cards: Vec<Card> = fake::updates()
-            .into_iter()
+        let cards: Vec<Card> = self
+            .found
+            .iter()
             .map(|u| Card {
-                id: u.id.into(),
-                name: u.name.into(),
-                desc: u.detail.into(),
-                mono: u.mono.into(),
+                id: u.id.as_str().into(),
+                name: card_name(u).into(),
+                desc: card_detail(u).into(),
+                mono: mono(&u.manufacturer).into(),
                 logo: LogoKind::Mono,
-                checked: self.drivers.contains(u.id),
+                checked: self.drivers.contains(&u.id),
                 ..Default::default()
             })
             .collect();
@@ -855,12 +951,11 @@ impl Choices {
     }
 
     pub fn rescan(&mut self, app: &AppWindow) {
-        self.env = hardware(&self.cat);
-        app.global::<Wizard>()
-            .set_hardware(ModelRc::new(VecModel::from(fake::detected())));
-        let found: Vec<&str> = fake::updates().iter().map(|u| u.id).collect();
-        self.drivers.retain(|id| found.contains(&id.as_str()));
+        self.detect(app);
         self.refresh(app);
+        if self.inbox.is_none() {
+            self.scan_drivers(app);
+        }
     }
 
     pub fn toggle_driver(&mut self, id: &str) {

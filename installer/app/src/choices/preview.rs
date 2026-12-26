@@ -2,13 +2,13 @@ use std::collections::BTreeSet;
 
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use winosrust_core::catalog::{Flag, Theme};
+use winosrust_core::drivers::card_name;
 use winosrust_core::plan::{Plan, Step, StepAction, key_label};
 use winosrust_core::rules::{
     self, Prompt, Resolution, RuleError, Selection, Themes, TweakLevel, join,
 };
 
 use super::Choices;
-use crate::sys::fake;
 use crate::{AppWindow, LogoKind, MapRow, PlanPhase, StepRow, StepState, WarnRow, Wizard};
 
 fn flag_code(flag: Flag) -> &'static str {
@@ -85,10 +85,11 @@ impl Choices {
             StepAction::TweaksUser(_) => ("tweaks-user", "", String::new()),
             StepAction::AppxRemove(names) => ("appx", "", names.len().to_string()),
             StepAction::Drivers(ids) => {
-                let names: Vec<String> = fake::updates()
-                    .into_iter()
-                    .filter(|u| ids.iter().any(|id| id == u.id))
-                    .map(|u| u.name.to_owned())
+                let names: Vec<String> = self
+                    .found
+                    .iter()
+                    .filter(|u| ids.contains(&u.id))
+                    .map(card_name)
                     .collect();
                 ("drivers", "", join(&names))
             }

@@ -1,5 +1,5 @@
 import { Theme, Status } from "../theme.slint";
-import { Wizard, Hardware, LogoKind } from "../wizard.slint";
+import { Wizard, Hardware, LogoKind, DriverScan } from "../wizard.slint";
 import { Icons } from "../components/icons.slint";
 import { Button, ButtonKind, ButtonSize } from "../components/button.slint";
 import { Foot } from "../components/foot.slint";
@@ -96,13 +96,14 @@ export component Drivers inherits Rectangle {
                         spacing: 12px;
                         StatusLabel {
                             horizontal-stretch: 1;
-                            status: Status.ok;
-                            word: @tr("Búsqueda hecha: {n} driver disponible" | "Búsqueda hecha: {n} drivers disponibles" % root.found);
+                            status: Wizard.driver-scan == DriverScan.searching ? Status.run : Wizard.driver-scan == DriverScan.found ? Status.ok : Status.warn;
+                            word: Wizard.driver-scan == DriverScan.searching ? @tr("Buscando drivers en Windows Update…") : Wizard.driver-scan == DriverScan.later ? @tr("Se buscarán al instalar") : Wizard.driver-scan == DriverScan.failed ? @tr("No se pudo buscar: {}", Wizard.driver-error) : @tr("Búsqueda hecha: {n} driver disponible" | "Búsqueda hecha: {n} drivers disponibles" % root.found);
                         }
                         VerticalLayout {
                             alignment: center;
                             Button {
                                 in-content: true;
+                                enabled: Wizard.driver-scan != DriverScan.searching;
                                 text: @tr("Buscar otra vez");
                                 size: ButtonSize.small;
                                 clicked => {

@@ -17,8 +17,10 @@ use slint::{ComponentHandle, Model};
 use winosrust_app::live::{Host, Launched};
 use winosrust_app::sys::fake;
 use winosrust_app::ui::{self, Options};
-use winosrust_app::{AppWindow, StepState, Wizard};
+use winosrust_app::{AppWindow, DriverScan, StepState, Wizard};
 use winosrust_core::catalog::Catalog;
+use winosrust_core::drivers::Search;
+use winosrust_core::hw::{Device, vendors_of};
 use winosrust_core::plan::{Plan, Step};
 use winosrust_core::rules::Env;
 use winosrust_core::run::StepStatus;
@@ -98,6 +100,10 @@ pub struct TestHost {
     pub decision: Condvar,
     pub opened: Mutex<Vec<PathBuf>>,
     pub reboots: AtomicUsize,
+    pub devices: Mutex<Vec<Device>>,
+    pub search: Mutex<Search>,
+    pub searches: AtomicUsize,
+    pub search_gate: Option<Arc<Gate>>,
 }
 
 impl TestHost {
@@ -124,6 +130,10 @@ impl TestHost {
             decision: Condvar::new(),
             opened: Mutex::new(Vec::new()),
             reboots: AtomicUsize::new(0),
+            devices: Mutex::new(fake::devices()),
+            search: Mutex::new(Search::Found(fake::updates())),
+            searches: AtomicUsize::new(0),
+            search_gate: None,
         }
     }
 
@@ -272,6 +282,23 @@ impl Host for TestHost {
         self.reboots.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
+
+    fn hardware(&self, _: &Catalog) -> (Vec<Device>, Env) {
+        let devices = self.devices.lock().expect("devices").clone();
+        let env = Env {
+            vendors: vendors_of(&devices),
+            appx: BTreeSet::new(),
+        };
+        (devices, env)
+    }
+
+    fn search_drivers(&self) -> Search {
+        if let Some(gate) = &self.search_gate {
+            gate.pass();
+        }
+        self.searches.fetch_add(1, Ordering::SeqCst);
+        self.search.lock().expect("search").clone()
+    }
 }
 
 pub fn open(h: &Harness, host: &Arc<TestHost>, options: Options) -> AppWindow {
@@ -279,7 +306,17 @@ pub fn open(h: &Harness, host: &Arc<TestHost>, options: Options) -> AppWindow {
     h.advance(ms(50));
     h.advance(ui::SPLASH);
     h.advance(ms(400));
+    if host.search_gate.is_none() {
+        searched(h, &app.global::<Wizard>());
+    }
     app
+}
+
+pub fn searched(h: &Harness, wizard: &Wizard) {
+    wait_for("the driver search", || {
+        h.advance(ui::DRIVER_POLL);
+        wizard.get_driver_scan() != DriverScan::Searching
+    });
 }
 
 pub fn install(h: &Harness, host: &Arc<TestHost>) -> AppWindow {

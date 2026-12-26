@@ -26,6 +26,8 @@ export enum CardState { on, off, forced, replacing }
 
 export enum LogoKind { mono, image, ink, windows }
 
+export enum DriverScan { searching, found, later, failed }
+
 export struct ChipData {
     text: string,
     kind: ChipKind,
@@ -143,6 +145,8 @@ export global Wizard {
 
     in property <[Hardware]> hardware;
     in property <[Card]> updates;
+    in property <DriverScan> driver-scan: DriverScan.found;
+    in property <string> driver-error;
     in property <[Card]> vendor-apps;
 
     in property <[Section]> personal;

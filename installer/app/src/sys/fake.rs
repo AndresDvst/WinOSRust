@@ -2,6 +2,8 @@ use std::collections::BTreeSet;
 
 use slint::{ModelRc, SharedString, VecModel};
 use winosrust_core::catalog::Hardware;
+use winosrust_core::drivers::DriverUpdate;
+use winosrust_core::hw::{Device, devices as devices_from, vendors_of};
 
 use crate::{Appx, Check, Level, Status};
 
@@ -148,52 +150,49 @@ pub fn appx() -> Vec<Appx> {
     .collect()
 }
 
-pub fn detected() -> Vec<crate::Hardware> {
-    [
-        ("gpu", "NVIDIA GeForce RTX 3060", "Nv"),
-        ("cpu", "Intel Core i5-12400", "In"),
-    ]
-    .into_iter()
-    .map(|(kind, name, mono)| crate::Hardware {
-        kind: kind.into(),
-        name: name.into(),
-        mono: mono.into(),
-    })
-    .collect()
+pub fn devices() -> Vec<Device> {
+    devices_from(
+        &[(
+            "NVIDIA GeForce RTX 3060".into(),
+            r"PCI\VEN_10DE&DEV_2504".into(),
+        )],
+        Some(("GenuineIntel".into(), "Intel Core i5-12400".into())),
+    )
 }
 
 pub fn vendors() -> BTreeSet<Hardware> {
-    BTreeSet::from([Hardware::Nvidia, Hardware::Intel])
+    vendors_of(&devices())
 }
 
-pub struct Update {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub detail: &'static str,
-    pub mono: &'static str,
-}
-
-pub fn updates() -> Vec<Update> {
-    vec![
-        Update {
-            id: "nvidia-display",
-            name: "NVIDIA · Display",
-            detail: "Gráfica · 32.0.15.6094",
-            mono: "Nv",
-        },
-        Update {
-            id: "intel-system",
-            name: "Intel · System",
-            detail: "Chipset · 10.1.19.5",
-            mono: "In",
-        },
-        Update {
-            id: "realtek-media",
-            name: "Realtek · Media",
-            detail: "Audio · 6.0.9600.1",
-            mono: "Re",
-        },
+pub fn updates() -> Vec<DriverUpdate> {
+    [
+        (
+            "3f8d5c1a-6b2e-4c7d-9a10-2b3c4d5e6f70",
+            "NVIDIA - Display - 32.0.15.6094",
+            "Display",
+            "NVIDIA",
+        ),
+        (
+            "5a6b7c8d-1e2f-4a3b-8c4d-5e6f7a8b9c0d",
+            "Intel - System - 10.1.19.5",
+            "System",
+            "Intel",
+        ),
+        (
+            "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b",
+            "Realtek - Media - 6.0.9600.1",
+            "MEDIA",
+            "Realtek",
+        ),
     ]
+    .into_iter()
+    .map(|(id, title, class, manufacturer)| DriverUpdate {
+        id: id.into(),
+        title: title.into(),
+        class: class.into(),
+        manufacturer: manufacturer.into(),
+    })
+    .collect()
 }
 
 pub fn picked() -> BTreeSet<String> {

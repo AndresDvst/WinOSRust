@@ -455,7 +455,7 @@ fn summary_without_a_reboot_is_all_done() {
     let app = h.open_past_splash(quiet());
     let wizard = app.global::<Wizard>();
     for update in fake::updates() {
-        wizard.invoke_driver_toggled(update.id.into());
+        wizard.invoke_driver_toggled(update.id.as_str().into());
     }
     wizard.invoke_go_to(ui::PREVIEW);
     let total = wizard.get_plan_total();

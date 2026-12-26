@@ -62,6 +62,7 @@ impl Options {
 }
 
 pub const LATER: &str = "Llega en una versión posterior.";
+pub const DRIVER_POLL: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
 struct Run {
@@ -117,8 +118,18 @@ pub fn build_with(
     wizard.set_appx(ModelRc::from(appx.clone()));
     wizard.set_appx_checked(checked(&appx));
 
-    let choices = Rc::new(RefCell::new(Choices::new(&app)));
+    let choices = Rc::new(RefCell::new(Choices::with_host(&app, host.clone())));
     wire(&app, &choices);
+    let weak = app.as_weak();
+    let polled = Rc::downgrade(&choices);
+    choices
+        .borrow()
+        .poll
+        .start(TimerMode::Repeated, DRIVER_POLL, move || {
+            if let (Some(app), Some(choices)) = (weak.upgrade(), polled.upgrade()) {
+                choices.borrow_mut().poll_drivers(&app);
+            }
+        });
     let blocked = host
         .as_deref()
         .is_some_and(|h| h.elevated())

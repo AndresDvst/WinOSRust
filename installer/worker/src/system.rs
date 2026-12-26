@@ -23,6 +23,8 @@ use crate::exec::{Attempt, Executor, Outcome};
 use crate::files::{FILE_CAP, ensure_dir, machine_run, read_optional};
 use crate::process::{CmdResult, Runner};
 
+pub mod drivers;
+
 pub const TAIL: usize = 3;
 pub const LIST_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 pub const INSTALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -479,6 +481,7 @@ impl<R: Runner> Executor for System<R> {
             }
             StepAction::TweaksUser(level) => return self.tweaks(run, &step.id, *level, Pass::User),
             StepAction::Install(id) => id,
+            StepAction::Drivers(ids) => return self.drivers(run, ids),
             _ => {
                 return Outcome::failed("Este paso llega en una versión posterior de WinOSRust.");
             }

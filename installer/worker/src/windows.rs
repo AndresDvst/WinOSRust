@@ -9,12 +9,16 @@ use std::process::{Child, ExitCode};
 use std::ptr::{null, null_mut};
 use std::time::Duration;
 
+use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+    DIGCF_PRESENT, GUID_DEVCLASS_DISPLAY, HDEVINFO, SETUP_DI_REGISTRY_PROPERTY, SP_DEVINFO_DATA,
+    SPDRP_DEVICEDESC, SPDRP_HARDWAREID, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo,
+    SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW,
+};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CANCELLED, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS,
     GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
     WAIT_TIMEOUT,
 };
-use windows_sys::Win32::Graphics::Gdi::{DISPLAY_DEVICEW, EnumDisplayDevicesW};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW,
     ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
@@ -44,7 +48,9 @@ use windows_sys::Win32::System::JobObjects::{
 use windows_sys::Win32::System::LibraryLoader::{
     LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
 };
-use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
+use windows_sys::Win32::System::Registry::{
+    HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+};
 use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken, WaitForSingleObject,
@@ -63,7 +69,7 @@ use windows_sys::core::{GUID, PWSTR};
 use winosrust_core::args::{SystemRoot, WinPath};
 use winosrust_core::catalog::Catalog;
 use winosrust_core::cli::WorkerTask;
-use winosrust_core::hw::vendors;
+use winosrust_core::hw::{Device, devices, vendors_of};
 use winosrust_core::rules::Env;
 
 use crate::WorkerError;
@@ -490,28 +496,96 @@ pub fn winget_path(program_files: &Path) -> Option<WinPath> {
     pick_winget(&found, program_files.to_str()?)
 }
 
-pub fn detect_env(catalog: &Catalog) -> Env {
-    let mut ids = Vec::new();
+const CPU_KEY: &str = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0";
+
+fn device_text(
+    set: HDEVINFO,
+    info: &SP_DEVINFO_DATA,
+    property: SETUP_DI_REGISTRY_PROPERTY,
+) -> Option<String> {
+    let mut buf = [0u16; 1024];
+    let ok = unsafe {
+        SetupDiGetDeviceRegistryPropertyW(
+            set,
+            info,
+            property,
+            null_mut(),
+            buf.as_mut_ptr().cast(),
+            size_of_val(&buf) as u32,
+            null_mut(),
+        )
+    };
+    (ok != 0).then(|| until_nul(&buf))
+}
+
+fn display_adapters() -> Vec<(String, String)> {
+    let set =
+        unsafe { SetupDiGetClassDevsW(&GUID_DEVCLASS_DISPLAY, null(), null_mut(), DIGCF_PRESENT) };
+    if set == -1 {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
     for index in 0u32.. {
-        let mut device = DISPLAY_DEVICEW {
-            cb: size_of::<DISPLAY_DEVICEW>() as u32,
+        let mut info = SP_DEVINFO_DATA {
+            cbSize: size_of::<SP_DEVINFO_DATA>() as u32,
             ..Default::default()
         };
-        if unsafe { EnumDisplayDevicesW(null(), index, &mut device, 0) } == 0 {
+        if unsafe { SetupDiEnumDeviceInfo(set, index, &mut info) } == 0 {
             break;
         }
-        ids.push(until_nul(&device.DeviceID));
+        if let (Some(name), Some(id)) = (
+            device_text(set, &info, SPDRP_DEVICEDESC),
+            device_text(set, &info, SPDRP_HARDWAREID),
+        ) {
+            found.push((name, id));
+        }
     }
+    unsafe { SetupDiDestroyDeviceInfoList(set) };
+    found
+}
+
+fn machine_text(key: &str, name: &str) -> Option<String> {
+    let key = wide(key);
+    let name = wide(name);
+    let mut buf = [0u16; 256];
+    let mut size = size_of_val(&buf) as u32;
+    let rc = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    (rc == ERROR_SUCCESS).then(|| until_nul(&buf))
+}
+
+pub fn hardware() -> Vec<Device> {
+    let cpu =
+        machine_text(CPU_KEY, "VendorIdentifier").zip(machine_text(CPU_KEY, "ProcessorNameString"));
+    devices(&display_adapters(), cpu)
+}
+
+pub fn detect(catalog: &Catalog) -> (Vec<Device>, Env) {
+    let found = hardware();
     let appx = catalog
         .roles
         .iter()
         .filter_map(|r| r.fallback.as_ref()?.appx.clone())
         .filter(|name| !packages(&format!("{name}{MICROSOFT}")).is_empty())
         .collect();
-    Env {
-        vendors: vendors(ids),
+    let env = Env {
+        vendors: vendors_of(&found),
         appx,
-    }
+    };
+    (found, env)
+}
+
+pub fn detect_env(catalog: &Catalog) -> Env {
+    detect(catalog).1
 }
 
 #[derive(Debug)]

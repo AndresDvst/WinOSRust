@@ -1,3 +1,4 @@
+use std::fs;
 use std::io;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -6,12 +7,16 @@ use std::time::Duration;
 
 use winosrust_core::args::{SystemRoot, WinPath, reboot};
 use winosrust_core::catalog::Catalog;
+use winosrust_core::drivers::Search;
+use winosrust_core::hw::Device;
+use winosrust_core::rules::Env;
 use winosrust_worker::exec::Executor;
 use winosrust_worker::process::ProcessRunner;
+use winosrust_worker::system::drivers::search_drivers;
 use winosrust_worker::system::{INSTALL_TIMEOUT, LIST_TIMEOUT, System, TAIL};
 use winosrust_worker::windows::{
-    LaunchError, boot_id, documents, elevated, launch_worker, local_app_data, machine_trusted,
-    program_data, program_files, system_root, winget_path,
+    LaunchError, boot_id, detect, documents, elevated, launch_worker, local_app_data,
+    machine_trusted, program_data, program_files, system_root, winget_path,
 };
 
 use crate::live::{Host, Launched};
@@ -41,6 +46,14 @@ impl WindowsHost {
 
     fn system32(&self) -> PathBuf {
         self.windows().join("System32")
+    }
+
+    fn runner(&self) -> ProcessRunner {
+        ProcessRunner {
+            tail: TAIL,
+            dir: Some(self.system32()),
+            env: None,
+        }
     }
 }
 
@@ -86,11 +99,7 @@ impl Host for WindowsHost {
 
     fn executor(&self) -> Box<dyn Executor + Send> {
         let winget = program_files().ok().and_then(|pf| winget_path(&pf));
-        let runner = ProcessRunner {
-            tail: TAIL,
-            dir: Some(self.system32()),
-            env: None,
-        };
+        let runner = self.runner();
         Box::new(System::new(
             Catalog::embedded(),
             winget,
@@ -133,5 +142,17 @@ impl Host for WindowsHost {
         } else {
             Err(format!("shutdown devolvió {status}"))
         }
+    }
+
+    fn hardware(&self, catalog: &Catalog) -> (Vec<Device>, Env) {
+        detect(catalog)
+    }
+
+    fn search_drivers(&self) -> Search {
+        let dir = self.user_root.join("drivers");
+        if let Err(err) = fs::create_dir_all(&dir) {
+            return Search::Failed(format!("No se pudo crear {}: {err}", dir.display()));
+        }
+        search_drivers(&mut self.runner(), &self.root, &dir)
     }
 }

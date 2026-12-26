@@ -31,6 +31,9 @@ pub enum CatalogError {
     MissingWhyOff {
         id: String,
     },
+    MissingHardware {
+        id: String,
+    },
     BadSha256 {
         id: String,
     },
@@ -114,6 +117,12 @@ pub enum CatalogError {
     EmptySection {
         group: String,
     },
+    SectionOffScreen {
+        group: String,
+    },
+    UnsectionedAfterSection {
+        group: String,
+    },
 }
 
 impl fmt::Display for CatalogError {
@@ -124,6 +133,12 @@ impl fmt::Display for CatalogError {
                 write!(f, "section {section:?} is split by another group")
             }
             CatalogError::EmptySection { group } => write!(f, "{group}: empty section"),
+            CatalogError::SectionOffScreen { group } => {
+                write!(f, "{group}: sections exist only on opcionales")
+            }
+            CatalogError::UnsectionedAfterSection { group } => {
+                write!(f, "{group}: has no section but follows a sectioned group")
+            }
             CatalogError::UnknownRef {
                 from,
                 field,
@@ -134,6 +149,9 @@ impl fmt::Display for CatalogError {
             }
             CatalogError::MissingSource { id } => write!(f, "{id}: no source"),
             CatalogError::MissingWhyOff { id } => write!(f, "{id}: en-espera without why_off"),
+            CatalogError::MissingHardware { id } => {
+                write!(f, "{id}: a drivers-screen app needs requires_hw")
+            }
             CatalogError::BadSha256 { id } => write!(f, "{id}: sha256 is not 64 lowercase hex"),
             CatalogError::BadGithubUrl { id } => {
                 write!(f, "{id}: url is not a GitHub release download")
@@ -194,8 +212,23 @@ struct Index<'a> {
 fn sections(cat: &Catalog, errs: &mut Vec<CatalogError>) {
     let mut closed = BTreeSet::new();
     let mut open: Option<(Screen, &str)> = None;
+    let mut sectioned = false;
     for group in &cat.groups {
         let here = group.section.as_deref().map(|s| (group.screen, s));
+        if here.is_some() && group.screen != Screen::Opcionales {
+            errs.push(CatalogError::SectionOffScreen {
+                group: group.id.clone(),
+            });
+            continue;
+        }
+        if group.screen == Screen::Opcionales {
+            if here.is_none() && sectioned {
+                errs.push(CatalogError::UnsectionedAfterSection {
+                    group: group.id.clone(),
+                });
+            }
+            sectioned |= here.is_some();
+        }
         if let Some((_, s)) = here
             && s.trim().is_empty()
         {
@@ -419,6 +452,9 @@ fn check_app(app: &App, index: &Index<'_>, errs: &mut Vec<CatalogError>) {
         errs.push(CatalogError::DescTooLong { id: id.to_owned() });
     }
 
+    if app.screen == Screen::Drivers && app.requires_hw.is_none() {
+        errs.push(CatalogError::MissingHardware { id: id.to_owned() });
+    }
     match (&app.source, app.status) {
         (_, Status::EnEspera) if app.why_off.as_deref().is_none_or(|w| w.trim().is_empty()) => {
             errs.push(CatalogError::MissingWhyOff { id: id.to_owned() });

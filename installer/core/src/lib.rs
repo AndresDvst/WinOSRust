@@ -3,6 +3,7 @@ pub mod atomic;
 pub mod catalog;
 pub mod cli;
 pub mod diff;
+pub mod drivers;
 pub mod hw;
 pub mod plan;
 pub mod rules;

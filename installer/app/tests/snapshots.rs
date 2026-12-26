@@ -3,8 +3,9 @@ mod common;
 use slint::language::ColorScheme;
 use slint::platform::Key;
 use slint::{ComponentHandle, Model, ModelRc};
+use winosrust_app::sys::fake;
 use winosrust_app::ui::{self, Options};
-use winosrust_app::{Card, CardState, LogoKind, Palette, Wizard};
+use winosrust_app::{Card, CardState, DriverScan, LogoKind, Palette, Wizard};
 
 use common::*;
 
@@ -500,17 +501,22 @@ fn drivers_toggle_and_survive_a_rescan() {
     wizard.invoke_go_to(4);
     h.render();
     let driver = |id: &str| card(wizard.get_updates(), id);
+    let ids: Vec<String> = fake::updates().into_iter().map(|u| u.id).collect();
+    let (nvidia, intel) = (ids[0].as_str(), ids[1].as_str());
     assert_eq!(wizard.get_updates().row_count(), 3);
-    assert!(driver("intel-system").checked);
+    assert!(driver(intel).checked);
+    assert_eq!(driver(nvidia).name, "NVIDIA · Display");
+    assert_eq!(driver(nvidia).desc, "Gráfica · 32.0.15.6094");
+    assert_eq!(wizard.get_driver_scan(), DriverScan::Found);
 
-    wizard.invoke_driver_toggled("intel-system".into());
-    assert!(!driver("intel-system").checked);
-    assert!(driver("nvidia-display").checked);
+    wizard.invoke_driver_toggled(intel.into());
+    assert!(!driver(intel).checked);
+    assert!(driver(nvidia).checked);
     wizard.invoke_rescan();
     assert_eq!(wizard.get_hardware().row_count(), 2);
-    assert!(!driver("intel-system").checked);
-    wizard.invoke_driver_toggled("intel-system".into());
-    assert!(driver("intel-system").checked);
+    assert!(!driver(intel).checked);
+    wizard.invoke_driver_toggled(intel.into());
+    assert!(driver(intel).checked);
 
     let kinds: Vec<String> = wizard
         .get_hardware()

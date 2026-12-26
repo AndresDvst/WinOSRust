@@ -544,7 +544,7 @@ fn a_section_is_one_run_of_groups() {
     let split = format!(
         "{GROUPS}{}{}{}",
         opcionales_group("craft-a", Some("Suite Craft")),
-        opcionales_group("chat", None),
+        opcionales_group("chat", Some("Chat")),
         opcionales_group("craft-b", Some("Suite Craft")),
     );
     assert_only(
@@ -564,6 +564,70 @@ fn a_section_is_one_run_of_groups() {
         }),
         CatalogError::EmptySection {
             group: id("craft-a"),
+        },
+    );
+}
+
+#[test]
+fn a_vendor_app_names_the_hardware_it_needs() {
+    assert_only(
+        apps_errors("requires_hw = \"nvidia\"\n", ""),
+        CatalogError::MissingHardware {
+            id: id("nvidia-app"),
+        },
+    );
+}
+
+#[test]
+fn sections_live_only_on_opcionales() {
+    let off = swap(
+        GROUPS,
+        "screen = \"terminal\"\n",
+        "screen = \"terminal\"\nsection = \"Consola\"\n",
+    );
+    assert_only(
+        errors(&Sources { groups: &off, ..OK }),
+        CatalogError::SectionOffScreen { group: id("cli") },
+    );
+}
+
+#[test]
+fn a_group_without_a_section_cannot_follow_a_sectioned_one() {
+    let before = format!(
+        "{GROUPS}{}{}",
+        opcionales_group("chat", None),
+        opcionales_group("craft-a", Some("Suite Craft")),
+    );
+    assert_eq!(
+        errors(&Sources {
+            groups: &before,
+            ..OK
+        }),
+        vec![]
+    );
+    let after = format!(
+        "{GROUPS}{}{}",
+        opcionales_group("craft-a", Some("Suite Craft")),
+        opcionales_group("chat", None),
+    );
+    assert_only(
+        errors(&Sources {
+            groups: &after,
+            ..OK
+        }),
+        CatalogError::UnsectionedAfterSection { group: id("chat") },
+    );
+    let other_screen = format!(
+        "{}{GROUPS}",
+        opcionales_group("craft-a", Some("Suite Craft")),
+    );
+    assert_only(
+        errors(&Sources {
+            groups: &other_screen,
+            ..OK
+        }),
+        CatalogError::UnsectionedAfterSection {
+            group: id("editors"),
         },
     );
 }
