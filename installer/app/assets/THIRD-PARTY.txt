@@ -2667,7 +2667,7 @@ new EUPL version.
 WinUtil
   Project: https://github.com/ChrisTitusTech/winutil
   Licence: MIT
-  Used:    tweak definitions, copied unchanged at a fixed tag.
+  Used:    tweaks and the functions that apply them, unchanged, tag 26.12.13.
 
 MIT License
 

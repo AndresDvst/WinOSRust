@@ -236,7 +236,7 @@ def main():
         "WinUtil",
         "  Project: https://github.com/ChrisTitusTech/winutil",
         "  Licence: MIT",
-        "  Used:    tweak definitions, copied unchanged at a fixed tag.",
+        "  Used:    tweaks and the functions that apply them, unchanged, tag 26.12.13.",
         "",
     ] + texts.block("WinUtil", read(DATA / "winutil.txt"))
     full += rule("3. WinUtil (Chris Titus Tech)") + winutil

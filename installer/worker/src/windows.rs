@@ -610,7 +610,7 @@ fn apply(selection: &Path) -> Result<worker::Report, WorkerError> {
         tail: TAIL,
         dir: Some(PathBuf::from(root.as_str()).join("System32")),
     };
-    let mut exec = System::new(catalog.clone(), winget, root, runner);
+    let mut exec = System::new(catalog.clone(), winget, root, runner, machine.clone());
     worker::run(&cfg, &mut exec)
 }
 

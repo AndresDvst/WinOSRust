@@ -91,6 +91,7 @@ impl Host for WindowsHost {
             winget,
             self.root.clone(),
             runner,
+            self.machine.clone(),
         ))
     }
 

@@ -1,0 +1,108 @@
+winutil = "26.12.13"
+
+[[tweak]]
+id = "WPFTweaksConsumerFeatures"
+name = "Sin apps promocionadas"
+desc = "Windows deja de instalar apps sugeridas."
+level = "basico"
+undo = "yes"
+
+[[tweak]]
+id = "WPFTweaksWPBT"
+name = "Sin programas del firmware"
+desc = "El fabricante no puede instalar programas al arrancar."
+level = "basico"
+undo = "yes"
+
+[[tweak]]
+id = "WPFTweaksServices"
+name = "Servicios en manual"
+desc = "Cuatro servicios que casi no se usan arrancan solo cuando hacen falta."
+level = "basico"
+undo = "yes"
+skip_services = ["SharedAccess"]
+
+[[tweak]]
+id = "WPFTweaksTelemetry"
+name = "Telemetría apagada"
+desc = "Windows deja de enviar diagnósticos y publicidad personalizada."
+level = "basico"
+undo = "yes"
+defender = true
+warning = "También desactiva el envío automático de muestras de Microsoft Defender. La protección sigue activa."
+
+[[tweak]]
+id = "WPFTweaksActivity"
+name = "Sin historial de actividad"
+desc = "Windows no guarda ni sube lo que haces. El historial del portapapeles se queda."
+level = "medio"
+undo = "yes"
+
+[[tweak]]
+id = "WPFTweaksDisableExplorerAutoDiscovery"
+name = "Carpetas más rápidas"
+desc = "El Explorador usa la vista genérica en vez de adivinar el tipo de carpeta."
+level = "medio"
+undo = "yes"
+warning = "El Explorador deja de agrupar los archivos de las carpetas."
+
+[[tweak]]
+id = "WPFTweaksLocation"
+name = "Ubicación apagada"
+desc = "Windows deja de rastrear tu ubicación."
+level = "medio"
+undo = "yes"
+warning = "Dejan de funcionar «Buscar mi dispositivo», la zona horaria automática y el tiempo por ubicación."
+
+[[tweak]]
+id = "WPFTweaksDeliveryOptimization"
+name = "Sin compartir descargas"
+desc = "Las actualizaciones bajan solo de Microsoft, sin compartirlas con otros PC."
+level = "medio"
+undo = "yes"
+
+[[tweak]]
+id = "WPFTweaksEndTaskOnTaskbar"
+name = "«Finalizar tarea» en la barra"
+desc = "Clic derecho en una app de la barra de tareas para cerrarla a la fuerza."
+level = "medio"
+undo = "yes"
+
+[[tweak]]
+id = "WPFTweaksWidget"
+name = "Quitar widgets"
+desc = "Quita el panel de widgets de la barra de tareas."
+level = "extremo"
+undo = "no"
+warning = "No se puede deshacer: el panel se reinstala desde la Microsoft Store («Windows Web Experience Pack»)."
+
+[[tweak]]
+id = "WPFTweaksRemoveOneDrive"
+name = "Quitar OneDrive"
+desc = "Desinstala OneDrive. Tus archivos se quedan en el equipo."
+level = "extremo"
+undo = "yes"
+warning = "Se desinstala OneDrive y deja de sincronizar. Tus archivos no se borran."
+
+[[tweak]]
+id = "WPFTweaksWindowsAI"
+name = "Quitar la IA de Windows"
+desc = "Quita Copilot y Recall y apaga la IA del Bloc de notas."
+level = "extremo"
+undo = "partial"
+warning = "Solo se puede deshacer en parte: Copilot, Recall y sus componentes no vuelven."
+
+[[tweak]]
+id = "WPFTweaksRightClickMenu"
+name = "Menú contextual clásico"
+desc = "Vuelve el menú del clic derecho de Windows 10."
+level = "extremo"
+undo = "yes"
+warning = "Puede no funcionar en todas las versiones de Windows 11. El Explorador se reinicia."
+
+[[tweak]]
+id = "WPFTweaksDeleteTempFiles"
+name = "Borrar temporales"
+desc = "Vacía las carpetas de archivos temporales."
+level = "medio"
+undo = "no"

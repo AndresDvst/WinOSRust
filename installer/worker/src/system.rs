@@ -1,19 +1,36 @@
+use std::io;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use serde_json::{Map, Value};
 use winosrust_core::args::{
-    Cmd, SystemRoot, WinPath, msiexec, winget_install, winget_list, winget_source_update,
+    Cmd, SystemRoot, WinPath, msiexec, powershell, winget_install, winget_list,
+    winget_source_update,
 };
+use winosrust_core::atomic::write_atomic;
 use winosrust_core::catalog::{Catalog, Source};
 use winosrust_core::plan::{Step, StepAction};
+use winosrust_core::rules::TweakLevel;
 use winosrust_core::run::StepStatus;
+use winosrust_core::state::UndoEntry;
+use winosrust_core::tweaks::{
+    RESTORE_SCRIPT, TWEAKS_SCRIPT, TweakLevels, Undo, WINUTIL_FUNCTIONS, WINUTIL_TWEAKS,
+    definitions,
+};
 use winosrust_core::winget_codes::{WingetClass, classify};
 
 use crate::exec::{Attempt, Executor, Outcome};
+use crate::files::{FILE_CAP, ensure_dir, machine_run, read_optional};
 use crate::process::{CmdResult, Runner};
 
 pub const TAIL: usize = 3;
 pub const LIST_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 pub const INSTALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+pub const SCRIPTS: &str = "scripts";
+pub const TWEAKS_JOB: &str = "tweaks-job.json";
+pub const TWEAKS_RESULT: &str = "tweaks-result.txt";
+pub const WINUTIL_USED: &str = "winutil-used.json";
+const RESULT_CAP: u64 = 64 << 10;
 
 pub const FAMILY: &str = "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe";
 const PACKAGE: &str = "Microsoft.DesktopAppInstaller_";
@@ -59,6 +76,7 @@ pub struct System<R: Runner> {
     pub winget: Option<WinPath>,
     pub root: SystemRoot,
     pub runner: R,
+    pub machine: PathBuf,
     refreshed: bool,
 }
 
@@ -78,15 +96,242 @@ fn timed_out(result: CmdResult, limit: Duration) -> Outcome {
     }
 }
 
+fn text_path(path: &Path) -> io::Result<String> {
+    path.to_str().map(str::to_owned).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not valid Unicode", path.display()),
+        )
+    })
+}
+
+fn place(dir: &Path, files: &[(&str, &str)]) -> io::Result<()> {
+    ensure_dir(dir)?;
+    for (name, text) in files {
+        write_atomic(&dir.join(name), text.as_bytes())?;
+    }
+    Ok(())
+}
+
+fn remove_stale(path: &Path) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+        _ => Ok(()),
+    }
+}
+
+fn keep_for_undo(undo_dir: &Path, job: &Value) -> io::Result<()> {
+    let file = undo_dir.join(WINUTIL_USED);
+    let bad = |err: serde_json::Error| io::Error::new(io::ErrorKind::InvalidData, err);
+    let mut used: Map<String, Value> = match read_optional(&file, FILE_CAP)? {
+        Some(bytes) => serde_json::from_slice(&bytes).map_err(bad)?,
+        None => Map::new(),
+    };
+    let version = job["winutil"].as_str().unwrap_or_default().to_owned();
+    let Some(slot) = used
+        .entry(version)
+        .or_insert_with(|| Value::Object(Map::new()))
+        .as_object_mut()
+    else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is damaged", file.display()),
+        ));
+    };
+    slot.extend(job["tweaks"].as_object().cloned().unwrap_or_default());
+    write_atomic(&file, &serde_json::to_vec_pretty(&used).map_err(bad)?)
+}
+
+fn read_result(path: &Path, ids: &[String]) -> io::Result<(Vec<String>, Vec<String>)> {
+    let bytes = read_optional(path, RESULT_CAP)?.unwrap_or_default();
+    let mut ok = Vec::new();
+    let mut failed = Vec::new();
+    for line in String::from_utf8_lossy(&bytes).lines() {
+        let (into, id) = match line.trim().split_once(' ') {
+            Some(("ok", id)) => (&mut ok, id),
+            Some(("failed", id)) => (&mut failed, id),
+            _ => continue,
+        };
+        if ids.iter().any(|i| i == id) && !into.iter().any(|i: &String| i == id) {
+            into.push(id.to_owned());
+        }
+    }
+    ok.retain(|id| !failed.contains(id));
+    Ok((ok, failed))
+}
+
 impl<R: Runner> System<R> {
-    pub fn new(catalog: Catalog, winget: Option<WinPath>, root: SystemRoot, runner: R) -> Self {
+    pub fn new(
+        catalog: Catalog,
+        winget: Option<WinPath>,
+        root: SystemRoot,
+        runner: R,
+        machine: PathBuf,
+    ) -> Self {
         System {
             catalog,
             winget,
             root,
             runner,
+            machine,
             refreshed: false,
         }
+    }
+
+    fn scripts(&self, run: &str) -> io::Result<PathBuf> {
+        let dir = machine_run(&self.machine, run).join(SCRIPTS);
+        place(
+            &dir,
+            &[
+                ("restore.ps1", RESTORE_SCRIPT),
+                ("tweaks.ps1", TWEAKS_SCRIPT),
+            ],
+        )?;
+        place(&dir.join("winutil"), WINUTIL_FUNCTIONS)?;
+        Ok(dir)
+    }
+
+    pub fn restore(&mut self, run: &str) -> Outcome {
+        let script = match self
+            .scripts(run)
+            .and_then(|dir| text_path(&dir.join("restore.ps1")))
+        {
+            Ok(script) => script,
+            Err(err) => {
+                return Outcome::failed(&format!(
+                    "No se pudo preparar el script del punto de restauración: {err}"
+                ));
+            }
+        };
+        let cmd = powershell(&self.root, &script, &[]);
+        match self.runner.run(&cmd, INSTALL_TIMEOUT) {
+            Err(err) => launch_failed(&cmd, &err),
+            Ok(result) if result.timed_out => timed_out(result, INSTALL_TIMEOUT),
+            Ok(result) if result.code == Some(0) => Outcome {
+                code: Some(0),
+                tail: result.tail,
+                ..Outcome::new(StepStatus::Ok)
+            },
+            Ok(result) => {
+                let mut tail = result.tail;
+                tail.push(
+                    "No se pudo crear el punto de restauración. Comprueba que la Protección del sistema esté activada en la unidad de Windows."
+                        .to_owned(),
+                );
+                Outcome {
+                    code: result.code.map(i64::from),
+                    tail,
+                    ..Outcome::new(StepStatus::Failed)
+                }
+            }
+        }
+    }
+
+    pub fn tweaks(&mut self, run: &str, step: &str, level: TweakLevel) -> Outcome {
+        let levels = TweakLevels::embedded();
+        let defs = match definitions(WINUTIL_TWEAKS) {
+            Ok(defs) => defs,
+            Err(err) => {
+                return Outcome::failed(&format!("No se pudo leer tweaks.json de WinUtil: {err}"));
+            }
+        };
+        if let Some(err) = levels.check(&defs, WINUTIL_FUNCTIONS).first() {
+            return Outcome::failed(&format!("Los ajustes no pasan la revisión: {err}"));
+        }
+        let job = match levels.job(&defs, level) {
+            Ok(job) => job,
+            Err(err) => return Outcome::failed(&format!("No se pudo preparar los ajustes: {err}")),
+        };
+        let ids: Vec<String> = levels.level(level).iter().map(|t| t.id.clone()).collect();
+        let run_dir = machine_run(&self.machine, run);
+        let prepared = self.scripts(run).and_then(|dir| {
+            let job_file = dir.join(TWEAKS_JOB);
+            let result_file = dir.join(TWEAKS_RESULT);
+            let bytes = serde_json::to_vec(&job).map_err(io::Error::other)?;
+            write_atomic(&job_file, &bytes)?;
+            remove_stale(&result_file)?;
+            keep_for_undo(&self.machine.join("undo"), &job)?;
+            let args = vec![
+                "-Job".to_owned(),
+                text_path(&job_file)?,
+                "-Result".to_owned(),
+                text_path(&result_file)?,
+                "-Logs".to_owned(),
+                text_path(&run_dir)?,
+            ];
+            Ok((text_path(&dir.join("tweaks.ps1"))?, args, result_file))
+        });
+        let (script, args, result_file) = match prepared {
+            Ok(prepared) => prepared,
+            Err(err) => {
+                return Outcome::failed(&format!("No se pudo preparar los ajustes: {err}"));
+            }
+        };
+        let cmd = powershell(&self.root, &script, &args);
+        let result = self.runner.run(&cmd, INSTALL_TIMEOUT);
+        let (ok, failed) = match read_result(&result_file, &ids) {
+            Ok(found) => found,
+            Err(err) => {
+                return Outcome::failed(&format!(
+                    "No se pudo leer el resultado de los ajustes: {err}"
+                ));
+            }
+        };
+        let applied: Vec<_> = levels
+            .level(level)
+            .into_iter()
+            .filter(|t| ok.contains(&t.id))
+            .collect();
+        let mut undo = Vec::new();
+        for undoable in [true, false] {
+            let ids: Vec<String> = applied
+                .iter()
+                .filter(|t| (t.undo != Undo::No) == undoable)
+                .map(|t| t.id.clone())
+                .collect();
+            if !ids.is_empty() {
+                undo.push(UndoEntry::Tweaks {
+                    run: run.to_owned(),
+                    step: step.to_owned(),
+                    ids,
+                    winutil: levels.winutil.clone(),
+                    undoable,
+                });
+            }
+        }
+        let mut outcome = match result {
+            Err(err) => launch_failed(&cmd, &err),
+            Ok(result) if result.timed_out => timed_out(result, INSTALL_TIMEOUT),
+            Ok(result) => Outcome {
+                code: result.code.map(i64::from),
+                tail: result.tail,
+                ..Outcome::new(if result.code == Some(0) {
+                    StepStatus::Ok
+                } else {
+                    StepStatus::Failed
+                })
+            },
+        };
+        let missed: Vec<&str> = levels
+            .level(level)
+            .into_iter()
+            .filter(|t| !ok.contains(&t.id))
+            .map(|t| t.name.as_str())
+            .collect();
+        if !missed.is_empty() {
+            outcome.status = StepStatus::Failed;
+            outcome
+                .tail
+                .push(format!("No se aplicaron: {}.", missed.join(", ")));
+        }
+        if !failed.is_empty() {
+            outcome.tail.push(format!(
+                "El registro de WinUtil está en {}.",
+                run_dir.join("logs").display()
+            ));
+        }
+        outcome.undo = undo;
+        outcome
     }
 
     pub fn msi(&mut self, msi: &str, log: &str) -> Outcome {
@@ -186,9 +431,14 @@ impl<R: Runner> System<R> {
 }
 
 impl<R: Runner> Executor for System<R> {
-    fn run(&mut self, _run: &str, step: &Step, attempt: &Attempt) -> Outcome {
-        let StepAction::Install(id) = &step.action else {
-            return Outcome::failed("Este paso llega en una versión posterior de WinOSRust.");
+    fn run(&mut self, run: &str, step: &Step, attempt: &Attempt) -> Outcome {
+        let id = match &step.action {
+            StepAction::RestorePoint => return self.restore(run),
+            StepAction::Tweaks(level) => return self.tweaks(run, &step.id, *level),
+            StepAction::Install(id) => id,
+            _ => {
+                return Outcome::failed("Este paso llega en una versión posterior de WinOSRust.");
+            }
         };
         let Some(source) = self
             .catalog

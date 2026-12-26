@@ -29,7 +29,7 @@ GPL-2.0, EUPL-1.2.
 WinUtil
   Project: https://github.com/ChrisTitusTech/winutil
   Licence: MIT
-  Used:    tweak definitions, copied unchanged at a fixed tag.
+  Used:    tweaks and the functions that apply them, unchanged, tag 26.12.13.
 
 MIT License
 

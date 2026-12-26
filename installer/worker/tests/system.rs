@@ -54,6 +54,7 @@ fn system(results: Vec<io::Result<CmdResult>>) -> System<Script> {
             results: results.into(),
             seen: vec![],
         },
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("no-machine"),
     )
 }
 
@@ -208,10 +209,10 @@ fn steps_this_version_cannot_run_yet_fail_clearly() {
         install(&github.id),
         install("no-such-app"),
         Step {
-            id: "tweaks".into(),
-            phase: 2,
+            id: "drivers".into(),
+            phase: 3,
             process: Process::Worker,
-            action: StepAction::RestorePoint,
+            action: StepAction::Drivers(vec!["d1".into()]),
             deps: vec![],
         },
     ] {
@@ -225,6 +226,7 @@ fn steps_this_version_cannot_run_yet_fail_clearly() {
         None,
         SystemRoot::new(r"C:\Windows").expect("root"),
         Script::default(),
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("no-machine"),
     );
     let out = none.run("r1", &install("argus"), &fresh());
     assert_eq!(out.status, StepStatus::Failed);
