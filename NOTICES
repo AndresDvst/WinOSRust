@@ -3,6 +3,7 @@ WinOSRust third-party notices
 The WinOSRust source code is MIT (LICENSE). The compiled winosrust.exe includes
 GPL-3.0, AGPL-3.0, GPL-2.0-or-later and EUPL-1.2 artwork and is distributed
 under GPL-3.0; source: https://github.com/AndresDvst/WinOSRust.
+Each artwork keeps its own licence; no trademark rights are granted.
 The GPL-3.0 text is in section 2 of installer/app/assets/THIRD-PARTY.txt.
 
 Full licence texts: installer/app/assets/THIRD-PARTY.txt (shown in the About
@@ -95,6 +96,7 @@ aeri
   File:      installer/app/assets/icons/aeri.png
   Source:
   https://github.com/grapedjuice/ytm-rs/blob/1925c4ff233f48d44b3cce281a68ba34827d448b/assets/icon/icon.png
+  Original:  scripts/notices/sources/aeri.png
   Licence:   GPL-3.0
   Copyright: The ytm-rs (Aeri) authors, github.com/grapedjuice
   Changes:   scaled to fit 64 x 64 px.
@@ -117,6 +119,7 @@ argus
   File:      installer/app/assets/icons/argus.png
   Source:
   https://github.com/Ray-lea/Argus/blob/d1a51772eccf8ddac732c35ab2008f27df204ae7/resources/icons/logo-48.svg
+  Original:  scripts/notices/sources/argus.svg
   Licence:   AGPL-3.0
   Copyright: Argus contributors
   Changes:   converted from SVG to a PNG and scaled to fit 64 x 64 px.
@@ -168,6 +171,7 @@ cap
   File:      installer/app/assets/icons/cap.png
   Source:
   https://github.com/CapSoftware/Cap/blob/aaf9f9cf1ae37338b561d838c17ba9837f842856/apps/desktop-gpui/icons/icon.png
+  Original:  scripts/notices/sources/cap.png
   Licence:   AGPL-3.0 (Cap's LICENSE: everything outside cap-camera* and scap-*)
   Copyright: Copyright (c) 2023-present Cap Software, Inc.
   Changes:   scaled to fit 64 x 64 px.
@@ -207,6 +211,7 @@ dorion
   File:      installer/app/assets/icons/dorion.png
   Source:
   https://github.com/SpikeHD/Dorion/blob/39488578c91d895c58182c2ac8fcaa0c10fb7fd4/src-tauri/icons/icon.svg
+  Original:  scripts/notices/sources/dorion.svg
   Licence:   GPL-3.0
   Copyright: SpikeHD
   Changes:   converted from SVG to a PNG and scaled to fit 64 x 64 px.
@@ -266,6 +271,7 @@ frame-rust
   File:      installer/app/assets/icons/frame-rust.png
   Source:
   https://github.com/aliumutidiz/frame-rust/blob/26da6f605968506027e401d8dc31ab7df33132cf/crates/ui/assets/logo.svg
+  Original:  scripts/notices/sources/frame-rust.svg
   Licence:   GPL-3.0
   Copyright: The frame-rust authors, github.com/aliumutidiz
   Changes:   converted from SVG to a PNG and scaled to fit 64 x 64 px.
@@ -274,6 +280,7 @@ gitilla
   File:      installer/app/assets/icons/gitilla.png
   Source:
   https://github.com/gitilla/gitilla/blob/0e90dfa24cfbef62161264de0374ffd7172cd58f/src-tauri/icons/app-icon.svg
+  Original:  scripts/notices/sources/gitilla.svg
   Licence:   GPL-3.0
   Copyright: Gitilla Contributors
   Changes:   converted from SVG to a PNG and scaled to fit 64 x 64 px.
@@ -318,6 +325,7 @@ hyperbox
   File:      installer/app/assets/icons/hyperbox.png
   Source:
   https://github.com/daedlock/hyperbox/blob/5b286488f6108649e619ee43e7052bf2b4d7d22f/crates/ui/images/hyperbox-icon@2x.png
+  Original:  scripts/notices/sources/hyperbox.png
   Licence:   GPL-3.0
   Copyright: The hyperbox authors, github.com/daedlock
   Changes:   scaled to fit 64 x 64 px.
@@ -340,8 +348,10 @@ kopuz
   File:      installer/app/assets/icons/kopuz.png
   Source:
   https://github.com/Kopuz-org/kopuz/blob/b17f013869c2dc0cdf41466fe06b64f8febb3f33/apps/kopuz/assets/logo.svg
+  Original:  scripts/notices/sources/kopuz.svg
   Licence:   EUPL-1.2
-  Copyright: The Kopuz authors, github.com/Kopuz-org
+  Copyright: The Kopuz authors, github.com/Kopuz-org. Logo design by: Lucas
+  Amorim
   Changes:   converted from SVG to a PNG and scaled to fit 64 x 64 px.
 
 lapce
@@ -383,6 +393,7 @@ miro
   File:      installer/app/assets/icons/miro.png
   Source:
   https://github.com/vincent-uden/miro/blob/7d6ba45be186f8270b88be573418a089be4bdbc0/assets/logo.png
+  Original:  scripts/notices/sources/miro.png
   Licence:   AGPL-3.0
   Copyright: The miro authors, github.com/vincent-uden
   Changes:   scaled to fit 64 x 64 px.
@@ -462,6 +473,7 @@ qbittorrent
   File:      installer/app/assets/icons/qbittorrent.png
   Source:
   https://github.com/qbittorrent/qBittorrent/blob/a423f85fc6eac2907716615091979cdde6aa3d3e/src/icons/qbittorrent-tray.svg
+  Original:  scripts/notices/sources/qbittorrent.svg
   Licence:   GPL-2.0-or-later (AUTHORS: src/icons/qbittorrent-tray.svg)
   Copyright: HVS (raster first proposal) and Atif Afzal (vectorized and
   modified), per qBittorrent AUTHORS
@@ -478,6 +490,7 @@ rnote
   File:      installer/app/assets/icons/rnote.png
   Source:
   https://github.com/flxzt/rnote/blob/0eb3da68c800fea8c832ca666115ba15fe01b6c7/crates/rnote-ui/data/icons/scalable/apps/rnote.svg
+  Original:  scripts/notices/sources/rnote.svg
   Licence:   GPL-3.0
   Copyright: The Rnote Authors
   Changes:   converted from SVG to a PNG and scaled to fit 64 x 64 px.
@@ -486,6 +499,7 @@ rowel
   File:      installer/app/assets/icons/rowel.png
   Source:
   https://github.com/fwdai/rowel/blob/e0b8cecb34282730ba041ab19726c23e16cfef38/src-tauri/icons/rowel.svg
+  Original:  scripts/notices/sources/rowel.svg
   Licence:   GPL-3.0
   Copyright: Copyright (C) 2019 Alex Chaplinsky
   Changes:   converted from SVG to a PNG and scaled to fit 64 x 64 px.
@@ -523,6 +537,7 @@ smooth
   File:      installer/app/assets/icons/smooth.png
   Source:
   https://github.com/fursonek/smooth/blob/54532c464760170e32c128003fa35e560bff170e/crates/shell/res/smooth.ico
+  Original:  scripts/notices/sources/smooth.ico
   Licence:   GPL-3.0
   Copyright: Smooth contributors
   Changes:   took the 64 x 64 PNG image out of the ICO file, not scaled.
@@ -531,6 +546,7 @@ soia
   File:      installer/app/assets/icons/soia.png
   Source:
   https://github.com/FengZeng/soia/blob/9fbc6d6e65fd08cc7c4454fdd288646834a12542/src-tauri/icons/icon.png
+  Original:  scripts/notices/sources/soia.png
   Licence:   GPL-3.0
   Copyright: FengZeng
   Changes:   scaled to fit 64 x 64 px.
@@ -553,9 +569,8 @@ termusic
   File:      installer/app/assets/icons/termusic.png
   Source:
   https://github.com/tramhao/termusic/blob/a503d15ddb79606695c896cd3e08c791f32000e4/assets/discord/termusic.png
-  Licence:   GPL-3.0 and MIT (the repository ships LICENSE_GPLv3 and
-  LICENSE_MIT)
-  Copyright: Copyright (c) 2021 Larry Hao (tramhao)
+  Licence:   MIT
+  Copyright: Copyright (c) 2021 Larry Hao
   Changes:   scaled to fit 64 x 64 px.
 
 texturecraft
@@ -618,6 +633,7 @@ zed
   File:      installer/app/assets/icons/zed.png
   Source:
   https://github.com/zed-industries/zed/blob/653d9b9fb1201edc55902db5996e190e260f720c/assets/images/zed_logo.svg
+  Original:  scripts/notices/sources/zed.svg
   Licence:   GPL-3.0-or-later (crates/assets), plus the Zed trademark
   Copyright: Copyright 2022 - 2025 Zed Industries, Inc.
   Changes:   converted from SVG to a PNG and scaled to fit 64 x 64 px.

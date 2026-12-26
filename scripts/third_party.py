@@ -22,6 +22,7 @@ EXE = [
     "The WinOSRust source code is MIT (LICENSE). The compiled winosrust.exe includes",
     "GPL-3.0, AGPL-3.0, GPL-2.0-or-later and EUPL-1.2 artwork and is distributed",
     f"under GPL-3.0; source: {REPO}.",
+    "Each artwork keeps its own licence; no trademark rights are granted.",
     "The GPL-3.0 text is in section 2 of installer/app/assets/THIRD-PARTY.txt.",
 ]
 WIDTH = 80
@@ -142,6 +143,7 @@ def icon_head(icon):
         icon["name"],
         f"  File:      installer/app/assets/icons/{icon['name']}.png",
         f"  Source:    {icon['source']}",
+        *[f"  Original:  {o.relative_to(ROOT)}" for o in sorted((DATA / "sources").glob(f"{icon['name']}.*"))],
         f"  Licence:   {icon['licence']}",
         f"  Copyright: {icon['copyright']}",
     ]

@@ -159,24 +159,23 @@ fn slint_comes_with_its_gpl_licence_only() {
     assert!(!linked.contains("LicenseRef-Slint-Software-3.0.md"));
 }
 
-const COPYLEFT: [(&str, &str); 16] = [
-    ("aeri", "GPL-3.0"),
-    ("argus", "AGPL-3.0"),
-    ("cap", "AGPL-3.0"),
-    ("dorion", "GPL-3.0"),
-    ("frame-rust", "GPL-3.0"),
-    ("gitilla", "GPL-3.0"),
-    ("hyperbox", "GPL-3.0"),
-    ("kopuz", "EUPL-1.2"),
-    ("miro", "AGPL-3.0"),
-    ("qbittorrent", "GPL-2.0"),
-    ("rnote", "GPL-3.0"),
-    ("rowel", "GPL-3.0"),
-    ("smooth", "GPL-3.0"),
-    ("soia", "GPL-3.0"),
-    ("termusic", "GPL-3.0"),
-    ("zed", "GPL-3.0"),
-];
+fn copyleft() -> Vec<(String, String)> {
+    let tsv = read(&root().join("scripts/notices/icons.tsv"));
+    let mut lines = tsv.lines();
+    let head: Vec<&str> = lines.next().expect("header").split('\t').collect();
+    let column = |name: &str| head.iter().position(|h| *h == name).expect(name);
+    let (name, licence) = (column("name"), column("licence"));
+    lines
+        .map(|l| l.split('\t').collect::<Vec<_>>())
+        .filter_map(|row| {
+            let id = row[licence].split(' ').next()?;
+            ["GPL-", "AGPL-", "EUPL-"]
+                .iter()
+                .any(|p| id.starts_with(p))
+                .then(|| (row[name].to_owned(), id.to_owned()))
+        })
+        .collect()
+}
 
 fn icon_block<'a>(text: &'a str, name: &str) -> &'a str {
     let head = format!("\n{name}\n  File:      installer/app/assets/icons/{name}.png\n");
@@ -206,11 +205,27 @@ fn pinned(block: &str) -> bool {
 #[test]
 fn copyleft_icons_carry_their_licence_and_source() {
     let icons = icons();
+    let copyleft = copyleft();
+    assert_eq!(copyleft.len(), 15, "{copyleft:?}");
+    assert!(!copyleft.iter().any(|(name, _)| name == "termusic"));
     for (file, text) in notices() {
-        for (name, licence) in COPYLEFT {
+        for (name, licence) in &copyleft {
             assert!(icons.contains(&format!("{name}.png")), "{name}.png");
             let block = icon_block(&text, name);
-            assert!(block.contains(licence), "{file}: {name} licence\n{block}");
+            assert!(
+                block.contains(licence.as_str()),
+                "{file}: {name} licence\n{block}"
+            );
+            let original = block
+                .lines()
+                .find_map(|l| l.trim().strip_prefix("Original:"))
+                .map(str::trim)
+                .unwrap_or_else(|| panic!("{file}: {name} has no in-repo original\n{block}"));
+            assert!(
+                original.starts_with(&format!("scripts/notices/sources/{name}.")),
+                "{file}: {name}: {original}"
+            );
+            assert!(root().join(original).is_file(), "{original}");
             assert!(
                 pinned(block),
                 "{file}: {name} has no pinned source link\n{block}"
@@ -228,7 +243,7 @@ fn copyleft_icons_carry_their_licence_and_source() {
     ] {
         assert!(standard.contains(needle), "{needle}");
     }
-    for (name, _) in COPYLEFT {
+    for (name, _) in &copyleft {
         let block = icon_block(text, name);
         assert!(
             block.contains("Same text as the standard ")
@@ -241,7 +256,7 @@ fn copyleft_icons_carry_their_licence_and_source() {
 
 #[test]
 fn the_notices_say_the_exe_is_gpl() {
-    let statement = "The WinOSRust source code is MIT (LICENSE). The compiled winosrust.exe includes GPL-3.0, AGPL-3.0, GPL-2.0-or-later and EUPL-1.2 artwork and is distributed under GPL-3.0; source: https://github.com/AndresDvst/WinOSRust.";
+    let statement = "The WinOSRust source code is MIT (LICENSE). The compiled winosrust.exe includes GPL-3.0, AGPL-3.0, GPL-2.0-or-later and EUPL-1.2 artwork and is distributed under GPL-3.0; source: https://github.com/AndresDvst/WinOSRust. Each artwork keeps its own licence; no trademark rights are granted.";
     for (file, text) in notices() {
         let head: String = text
             .split("\n=====")
@@ -251,6 +266,59 @@ fn the_notices_say_the_exe_is_gpl() {
             .collect::<Vec<_>>()
             .join(" ");
         assert!(head.contains(statement), "{file}: {head}");
+    }
+}
+
+#[test]
+fn termusic_is_credited_under_mit() {
+    let text = &notices()[0].1;
+    let block = icon_block(text, "termusic");
+    assert!(block.contains("Licence:   MIT"), "{block}");
+    assert!(block.contains("Copyright (c) 2021 Larry Hao"), "{block}");
+    assert!(!block.contains("GENERAL PUBLIC LICENSE"), "{block}");
+    assert!(
+        !root()
+            .join("scripts/notices/icons/termusic.GPLv3.txt")
+            .exists()
+    );
+}
+
+#[test]
+fn kopuz_names_its_logo_designer() {
+    for (file, text) in notices() {
+        assert!(
+            icon_block(&text, "kopuz")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains("Logo design by: Lucas Amorim"),
+            "{file}"
+        );
+    }
+}
+
+#[test]
+fn the_readme_says_the_exe_is_gpl() {
+    let readme = read(&root().join("README.md"));
+    let licence = section(&readme, "## Licencia", "\n## ");
+    for needle in ["MIT", "GPL-3.0", "LICENSE", "NOTICES"] {
+        assert!(licence.contains(needle), "{needle}: {licence}");
+    }
+}
+
+#[test]
+fn the_about_dialog_states_the_exe_licence_and_warranty() {
+    let dialog = read(&app_dir().join("ui/screens/dialogs.slint"));
+    let about = section(
+        &dialog,
+        "export component AboutDialog",
+        "notices := ListView",
+    );
+    for line in [
+        "@tr(\"El código es MIT. Este .exe lleva logotipos GPL, AGPL y EUPL y se distribuye bajo la GPL-3.0; código fuente en github.com/AndresDvst/WinOSRust.\")",
+        "@tr(\"Sin ninguna garantía. Puedes redistribuirlo bajo la GPL-3.0; el texto está más abajo, en la sección 2.\")",
+    ] {
+        assert!(about.contains(line), "{line}");
     }
 }
 

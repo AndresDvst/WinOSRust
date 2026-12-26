@@ -32,7 +32,7 @@ hermes	https://github.com/NousResearch/hermes-agent (apps/desktop/assets/icon.pn
 hyperbox	https://github.com/daedlock/hyperbox/blob/5b286488f6108649e619ee43e7052bf2b4d7d22f/crates/ui/images/hyperbox-icon@2x.png	GPL-3.0	The hyperbox authors, github.com/daedlock	hyperbox.txt	scaled to fit 64 x 64 px.	
 hyperdownload	https://github.com/gelenmedya/hyperdownload (assets/)	MIT	Copyright (c) 2026 Özer Güzel (gelenmedya)	hyperdownload.txt
 hypertask	https://github.com/gelenmedya/hypertask (assets/)	MIT	Copyright (c) 2026 denfry	hypertask.txt
-kopuz	https://github.com/Kopuz-org/kopuz/blob/b17f013869c2dc0cdf41466fe06b64f8febb3f33/apps/kopuz/assets/logo.svg	EUPL-1.2	The Kopuz authors, github.com/Kopuz-org	kopuz.txt	converted from SVG to a PNG and scaled to fit 64 x 64 px.	
+kopuz	https://github.com/Kopuz-org/kopuz/blob/b17f013869c2dc0cdf41466fe06b64f8febb3f33/apps/kopuz/assets/logo.svg	EUPL-1.2	The Kopuz authors, github.com/Kopuz-org. Logo design by: Lucas Amorim	kopuz.txt	converted from SVG to a PNG and scaled to fit 64 x 64 px.	
 lapce	https://github.com/lapce/lapce (extra/images/logo.png)	Apache-2.0	not named in the upstream licence	lapce.txt
 lightcraft	https://github.com/storytold/lightcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the LightCraft contributors	lightcraft.txt
 loopcraft	https://github.com/storytold/loopcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the LoopCraft contributors	loopcraft.txt
@@ -61,7 +61,7 @@ smooth	https://github.com/fursonek/smooth/blob/54532c464760170e32c128003fa35e560
 soia	https://github.com/FengZeng/soia/blob/9fbc6d6e65fd08cc7c4454fdd288646834a12542/src-tauri/icons/icon.png	GPL-3.0	FengZeng	soia.txt	scaled to fit 64 x 64 px.	
 soundcraft	https://github.com/storytold/soundcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the SoundCraft contributors	soundcraft.txt
 starship	https://github.com/starship/starship (docs/public/icon.png)	ISC	Copyright (c) 2019-2022, Starship Contributors	starship.txt
-termusic	https://github.com/tramhao/termusic/blob/a503d15ddb79606695c896cd3e08c791f32000e4/assets/discord/termusic.png	GPL-3.0 and MIT (the repository ships LICENSE_GPLv3 and LICENSE_MIT)	Copyright (c) 2021 Larry Hao (tramhao)	termusic.GPLv3.txt,termusic.txt	scaled to fit 64 x 64 px.	
+termusic	https://github.com/tramhao/termusic/blob/a503d15ddb79606695c896cd3e08c791f32000e4/assets/discord/termusic.png	MIT	Copyright (c) 2021 Larry Hao	termusic.txt	scaled to fit 64 x 64 px.	
 texturecraft	https://github.com/storytold/texturecraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the TextureCraft contributors	texturecraft.txt
 tinycorder	https://github.com/25Dark25/ObsLite (site/favicon.svg)	MIT	Copyright (c) 2026 Darkk	tinycorder.txt
 uutils	https://github.com/uutils/coreutils (docs/src/logo.svg)	MIT	Copyright (c) uutils developers	uutils.txt
