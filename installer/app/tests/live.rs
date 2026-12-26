@@ -495,6 +495,15 @@ fn an_elevated_window_refuses_to_install_or_resume() {
 }
 
 #[test]
+#[should_panic(expected = "the watchdog never read the clock")]
+fn a_slow_step_after_the_session_ended_fails_at_once() {
+    let host = TestHost::new("clock-idle", vec![]);
+    host.session_started();
+    host.session_ended();
+    host.clock.pass(ms(700));
+}
+
+#[test]
 fn slow_steps_shorter_than_quiet_do_not_trip_the_watchdog() {
     let h = harness();
     let host = Arc::new(TestHost {

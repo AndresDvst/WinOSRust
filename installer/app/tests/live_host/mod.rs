@@ -9,7 +9,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -71,15 +71,18 @@ impl Gate {
         let mut state = self.state.lock().expect("gate");
         state.0 = true;
         self.changed.notify_all();
-        while !state.1 {
-            state = self.changed.wait(state).expect("gate");
-        }
+        let timeout = self
+            .changed
+            .wait_timeout_while(state, SAFETY, |(_, open)| !*open)
+            .expect("gate")
+            .1;
+        assert!(!timeout.timed_out(), "the gate never opened");
     }
 }
 
 pub struct Clock {
     epoch: Instant,
-    state: Mutex<(Duration, Duration, u64)>,
+    state: Mutex<(Duration, Duration, u64, bool)>,
     read: Condvar,
 }
 
@@ -87,7 +90,7 @@ impl Clock {
     fn new() -> Arc<Clock> {
         Arc::new(Clock {
             epoch: Instant::now(),
-            state: Mutex::new((Duration::ZERO, Duration::ZERO, 0)),
+            state: Mutex::new((Duration::ZERO, Duration::ZERO, 0, false)),
             read: Condvar::new(),
         })
     }
@@ -109,12 +112,17 @@ impl Clock {
         let mut state = self.state.lock().expect("clock");
         state.0 += by;
         let seen = state.2;
-        let timeout = self
+        let state = self
             .read
-            .wait_timeout_while(state, SAFETY, |s| s.2 <= seen)
+            .wait_timeout_while(state, SAFETY, |s| s.2 <= seen && !s.3)
             .expect("clock")
-            .1;
-        assert!(!timeout.timed_out(), "the watchdog never read the clock");
+            .0;
+        assert!(state.2 > seen, "the watchdog never read the clock");
+    }
+
+    fn settle(&self, idle: bool) {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).3 = idle;
+        self.read.notify_all();
     }
 }
 
@@ -248,16 +256,12 @@ impl TestHost {
 
     pub fn wait_sessions(&self) {
         let sessions = self.sessions.lock().expect("sessions");
-        let (sessions, timeout) = self
+        let (started, ended) = *self
             .settled
             .wait_timeout_while(sessions, SAFETY, |(started, ended)| ended < started)
-            .expect("sessions");
-        assert!(
-            !timeout.timed_out(),
-            "{} of {} sessions ended",
-            sessions.1,
-            sessions.0
-        );
+            .expect("sessions")
+            .0;
+        assert!(ended >= started, "{ended} of {started} sessions ended");
     }
 
     fn decide(&self) {
@@ -331,11 +335,19 @@ impl Host for TestHost {
 
     fn session_started(&self) {
         self.sessions.lock().expect("sessions").0 += 1;
+        self.clock.settle(false);
     }
 
     fn session_ended(&self) {
-        self.sessions.lock().expect("sessions").1 += 1;
+        let idle = {
+            let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+            sessions.1 += 1;
+            sessions.1 >= sessions.0
+        };
         self.settled.notify_all();
+        if idle {
+            self.clock.settle(true);
+        }
     }
 
     fn launch(&self, selection: &Path) -> Launched {
