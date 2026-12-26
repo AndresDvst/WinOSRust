@@ -20,9 +20,10 @@
         if ((Get-Item -LiteralPath $Dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$Dir es un enlace: no se usa." }
         $Checked = $true
         $Argv = [Environment]::GetCommandLineArgs()
-        $At = [Array]::IndexOf($Argv, '-From')
-        if ($At -ge 0) {
-            $From = $Argv[$At + 1]
+        $At = @(0..($Argv.Count - 1) | Where-Object { $Argv[$_] -eq '-From' -or $Argv[$_] -like '-From:*' })
+        if ($At.Count -gt 1) { throw '-From va una sola vez.' }
+        if ($At.Count -eq 1) {
+            $From = if ($Argv[$At[0]] -eq '-From') { $Argv[$At[0] + 1] } else { $Argv[$At[0]].Substring(6) }
             if ($From -notmatch '^[A-Za-z]:\\' -or [IO.DriveInfo]::new($From.Substring(0, 1)).DriveType -ne 'Fixed' -or -not (Test-Path -LiteralPath $From -PathType Container)) {
                 throw "-From solo acepta una carpeta de un disco local: $From"
             }
@@ -52,9 +53,10 @@
         if ($Process.ExitCode -ne 0) { Write-Warning "WinOSRust ha salido con el error $($Process.ExitCode)." }
     } finally {
         if ($Stream) { $Stream.Dispose() }
+        if ($Checked) { foreach ($File in $Exe, $Sums) { Remove-Item -LiteralPath $File -Force -ErrorAction SilentlyContinue } }
         if ($Guard) { $Guard.Dispose() }
         if ($Checked) {
-            foreach ($File in $Exe, $Sums, $Lock) { Remove-Item -LiteralPath $File -Force -ErrorAction SilentlyContinue }
+            Remove-Item -LiteralPath $Lock -Force -ErrorAction SilentlyContinue
             try { [IO.Directory]::Delete($Dir) } catch { Write-Warning "No se pudo borrar $Dir" }
         }
     }

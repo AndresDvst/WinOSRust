@@ -74,13 +74,13 @@ irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/run.ps1 | i
 - Seguir después de los reinicios y borrarse al terminar, dejando solo el registro de deshacer y los logs en `%ProgramData%\WinOSRust`, llega en M5.
 - Desde un PowerShell de administrador, los pasos de scoop se omitirán, porque scoop no se instala como administrador.
 
-Para deshacer los ajustes, las piezas de WinRust y las asociaciones (las apps se quedan). Deshacer llega en M8; hasta entonces este comando solo abre el exe con `--undo`:
+Para deshacer los ajustes, las piezas de WinRust y las asociaciones (las apps se quedan). Deshacer llega en M8; hasta entonces este comando no hace nada todavía: el exe sale con el código 2 sin enseñar nada, y el comando solo avisa de ese código:
 
 ```powershell
 irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/revert.ps1 | iex
 ```
 
-En quién confías: en la cuenta de GitHub del proyecto y en la protección de sus versiones (2FA y etiquetas `v*` protegidas). El SHA-256 solo protege de una descarga rota, porque el exe y `SHA256SUMS` vienen del mismo sitio. La firma del exe es una segunda capa: mientras no vaya firmado, el comando avisa antes de abrirlo.
+En quién confías: en la cuenta de GitHub del proyecto y en cómo se publican sus versiones (lo que se exige antes de publicar está en «Publicar una versión»). El SHA-256 solo protege de una descarga rota, porque el exe y `SHA256SUMS` vienen del mismo sitio. La firma del exe es una segunda capa: mientras no vaya firmado, el comando avisa antes de abrirlo.
 
 ## Usage
 
@@ -97,13 +97,13 @@ irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/run.ps1 | i
 - Carrying on after reboots and deleting itself when done, leaving only the undo record and the logs in `%ProgramData%\WinOSRust`, is coming in M5.
 - From an administrator PowerShell, the scoop steps will be skipped, because scoop does not install as administrator.
 
-To undo the tweaks, the WinRust components and the file associations (apps stay installed). Undo is coming in M8; until then this command only opens the exe with `--undo`:
+To undo the tweaks, the WinRust components and the file associations (apps stay installed). Undo is coming in M8; until then this command does nothing yet: the exe exits with code 2 without showing anything, and the command only warns about that code:
 
 ```powershell
 irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/revert.ps1 | iex
 ```
 
-Who you trust: the project's GitHub account and its release protection (2FA and protected `v*` tags). The SHA-256 only protects against a broken download, because the exe and `SHA256SUMS` come from the same place. The exe's signature is a second layer: until the exe is signed, the command warns you before it opens it.
+Who you trust: the project's GitHub account and how its releases are published (the pre-publish checklist is under «Publicar una versión» / Releasing). The SHA-256 only protects against a broken download, because the exe and `SHA256SUMS` come from the same place. The exe's signature is a second layer: until the exe is signed, the command warns you before it opens it.
 
 ## Qué no hace
 
@@ -116,9 +116,23 @@ WinOSRust no es un proyecto de Microsoft ni está afiliado a Microsoft. Windows 
 
 ## Publicar una versión
 
-Antes de publicar, la release tiene que pasar `cargo test -p winosrust-core --test bootstrap -- --ignored`. Falla mientras `run.ps1` y `revert.ps1` no exijan la firma (`$RequireSignature = $true`). `release.yml` (M11) lo ejecutará.
+Antes de publicar los comandos de una línea:
 
-Releasing: the release must pass `cargo test -p winosrust-core --test bootstrap -- --ignored`. It fails until `run.ps1` and `revert.ps1` require the signature (`$RequireSignature = $true`). `release.yml` (M11) will run it.
+- 2FA en la cuenta de GitHub;
+- etiquetas `v*` protegidas;
+- versiones inmutables activadas en el repositorio;
+- la release pasa `cargo test -p winosrust-core --test bootstrap -- --ignored`, que falla mientras `run.ps1` y `revert.ps1` no exijan la firma (`$RequireSignature = $true`). `release.yml` (M11) lo ejecutará.
+
+Para probar los comandos sin red, `-From` se lee de la línea de comandos del proceso de PowerShell, no de variables de la sesión. La forma admitida es `powershell -File run.ps1 -From <carpeta>` (o `-From:<carpeta>`), con una carpeta de un disco local que tenga `winosrust.exe` y `SHA256SUMS`.
+
+Releasing, before publishing the one-line commands:
+
+- 2FA on the GitHub account;
+- protected `v*` tags;
+- immutable releases turned on for the repository;
+- the release passes `cargo test -p winosrust-core --test bootstrap -- --ignored`, which fails until `run.ps1` and `revert.ps1` require the signature (`$RequireSignature = $true`). `release.yml` (M11) will run it.
+
+To test the commands offline, `-From` is read from the PowerShell process command line, not from session variables. The supported way is `powershell -File run.ps1 -From <dir>` (or `-From:<dir>`), with a folder on a fixed local drive that holds `winosrust.exe` and `SHA256SUMS`.
 
 ## Licencia
 
