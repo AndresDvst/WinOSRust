@@ -14,6 +14,9 @@ if ($null -ne $cert) {
     $chain = [System.Security.Cryptography.X509Certificates.X509Chain]::new($true)
     $chain.ChainPolicy.RevocationMode = [System.Security.Cryptography.X509Certificates.X509RevocationMode]::Online
     $chain.ChainPolicy.RevocationFlag = [System.Security.Cryptography.X509Certificates.X509RevocationFlag]::ExcludeRoot
+    if ($null -ne $signature.TimeStamperCertificate) {
+        $chain.ChainPolicy.VerificationFlags = [System.Security.Cryptography.X509Certificates.X509VerificationFlags]::IgnoreNotTimeValid
+    }
     $chainOk = $chain.Build($cert)
     $count = $chain.ChainElements.Count
     if ($count -gt 0) {
@@ -28,7 +31,7 @@ if ($null -ne $cert) {
     }
 }
 $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
-$version = '{0}.{1}.{2}.{3}' -f $info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart
+$version = "$($info.ProductVersion)".Trim()
 [System.IO.File]::WriteAllLines($Out, [string[]]@(
         "status=$($signature.Status)",
         "chain=$chainOk",

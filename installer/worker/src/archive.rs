@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -10,6 +11,7 @@ const LOCAL: u32 = 0x0403_4b50;
 const LOCAL_LEN: usize = 30;
 const UNICODE_PATH: u16 = 0x7075;
 const XL: u16 = 0x6c78;
+const LOCATOR: &[u8] = b"PK\x06\x07";
 const END_LEN: usize = 22;
 const CENTRAL_CAP: u64 = 64 << 20;
 const UNIX: u16 = 3;
@@ -65,17 +67,21 @@ fn read_at(file: &mut File, at: u64, len: usize) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub fn check_zip(path: &Path) -> io::Result<()> {
+pub fn check_zip(path: &Path) -> io::Result<Vec<String>> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
-    let tail_len = len.min((END_LEN + usize::from(u16::MAX)) as u64);
-    let tail = read_at(&mut file, len - tail_len, tail_len as usize)?;
-    let at = (0..tail.len().saturating_sub(END_LEN - 1))
-        .rev()
-        .find(|&i| u32_at(&tail, i) == Some(END))
-        .ok_or_else(|| bad("el archivo no es un zip".into()))?;
-    let end_at = len - tail_len + at as u64;
-    let end = &tail[at..];
+    let not_zip = || bad("el archivo no es un zip".into());
+    if len < (LOCAL_LEN + END_LEN) as u64 || u32_at(&read_at(&mut file, 0, 4)?, 0) != Some(LOCAL) {
+        return Err(not_zip());
+    }
+    let end_at = len - END_LEN as u64;
+    let end = read_at(&mut file, end_at, END_LEN)?;
+    if u32_at(&end, 0) != Some(END) {
+        return Err(bad(
+            "el zip no puede llevar comentario ni nada tras su final".into(),
+        ));
+    }
+    let end = end.as_slice();
     let field = |i| u16_at(end, i).ok_or_else(|| bad("el final del zip está cortado".into()));
     let (disk, start_disk, here, total) = (field(4)?, field(6)?, field(8)?, field(10)?);
     let size = u32_at(end, 12).unwrap_or(u32::MAX);
@@ -85,16 +91,19 @@ pub fn check_zip(path: &Path) -> io::Result<()> {
             "zip partido en varios trozos o zip64: no se admite".into()
         ));
     }
-    let comment = u64::from(field(20)?);
     if size == u32::MAX
         || offset == u32::MAX
         || u64::from(size) > CENTRAL_CAP
         || u64::from(offset) + u64::from(size) != end_at
-        || end_at + END_LEN as u64 + comment != len
+        || field(20)? != 0
     {
         return Err(bad("el índice del zip no es válido".into()));
     }
     let central = read_at(&mut file, u64::from(offset), size as usize)?;
+    if central.windows(4).any(|w| w == LOCATOR) {
+        return Err(bad("el zip trae restos de zip64: no se admite".into()));
+    }
+    let mut names = Vec::with_capacity(usize::from(total));
     let broken = || bad("el índice del zip está dañado".into());
     let mut pos = 0;
     for _ in 0..total {
@@ -145,21 +154,49 @@ pub fn check_zip(path: &Path) -> io::Result<()> {
         if linked(made_by, external) {
             return Err(bad(format!("el zip trae un enlace: «{name}»")));
         }
+        names.push(name.to_owned());
         pos += 46 + name_len + extra + comment;
     }
     if pos != central.len() {
         return Err(broken());
     }
-    Ok(())
+    Ok(names)
 }
 
-pub fn no_links(dir: &Path) -> io::Result<()> {
+fn key(name: &str) -> String {
+    name.split(['/', '\\'])
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect::<Vec<_>>()
+        .join("/")
+        .to_lowercase()
+}
+
+fn walk(dir: &Path, base: &str, allowed: &BTreeSet<String>) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
+        let entry = entry?;
+        let path = entry.path();
         plain(&path)?;
+        let rel = format!("{base}{}", entry.file_name().to_string_lossy());
+        if !allowed.contains(&rel.to_lowercase()) {
+            return Err(bad(format!("«{rel}» no está en el índice del zip")));
+        }
         if fs::symlink_metadata(&path)?.is_dir() {
-            no_links(&path)?;
+            walk(&path, &format!("{rel}/"), allowed)?;
         }
     }
     Ok(())
+}
+
+pub fn only_listed(dir: &Path, names: &[String]) -> io::Result<()> {
+    let mut allowed = BTreeSet::new();
+    for name in names {
+        let key = key(name);
+        let mut at = 0;
+        while let Some(slash) = key[at..].find('/') {
+            allowed.insert(key[..at + slash].to_owned());
+            at += slash + 1;
+        }
+        allowed.insert(key);
+    }
+    walk(dir, "", &allowed)
 }

@@ -1,5 +1,5 @@
 use winosrust_core::catalog::{Format, Source};
-use winosrust_core::fetch::{Sha256, hex, redirect_allowed};
+use winosrust_core::fetch::{Sha256, hex, redirect_allowed, version};
 
 fn digest(parts: &[&[u8]]) -> String {
     let mut sha = Sha256::default();
@@ -112,4 +112,14 @@ fn vendor_downloads_stay_on_the_vendor_hosts() {
         &Source::Winget { id: "a.b".into() },
         "https://github.com/a"
     ));
+}
+
+#[test]
+fn product_versions_of_the_real_vendor_installers_parse() {
+    assert_eq!(version("11.0.9.603"), Some(vec![11, 0, 9, 603]));
+    assert_eq!(version("26.12.1.0"), Some(vec![26, 12, 1, 0]));
+    assert_eq!(version("26.12.1"), Some(vec![26, 12, 1]));
+    for bad in ["", "26", " 26.12.1.0", "26.12.1.0 beta", "1, 0, 0, 1"] {
+        assert_eq!(version(bad), None, "{bad:?}");
+    }
 }

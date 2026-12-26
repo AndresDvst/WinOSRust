@@ -6,12 +6,12 @@ use winosrust_core::args::{Cmd, powershell, tar_extract};
 use winosrust_core::atomic::write_atomic;
 use winosrust_core::catalog::{App, Format, Source};
 use winosrust_core::run::StepStatus;
-use winosrust_core::state::UndoEntry;
+use winosrust_core::state::{UndoEntry, UndoRecord};
 
-use crate::archive::{check_zip, no_links};
+use crate::archive::{check_zip, only_listed};
 use crate::download::{discard, fetch, sha256_file, text};
 use crate::exec::{Attempt, Outcome};
-use crate::files::{machine_run, plain};
+use crate::files::{machine_run, plain, record_path};
 use crate::process::Runner;
 use crate::system::{INSTALL_TIMEOUT, LIST_TIMEOUT, System, launch_failed, timed_out};
 use crate::verify::{msi_log, trusted};
@@ -131,6 +131,19 @@ fn link_name(app: &App) -> String {
 fn inside(dir: &Path, path: &Path) -> bool {
     path.parent() == Some(dir)
         && matches!(path.components().next_back(), Some(Component::Normal(_)))
+}
+
+fn ours(machine: &Path, link: &Path) -> bool {
+    let shown = text(link);
+    read_capped(&record_path(machine))
+        .ok()
+        .and_then(|bytes| UndoRecord::from_bytes(&bytes).ok())
+        .is_some_and(|record| {
+            record
+                .entries()
+                .iter()
+                .any(|e| matches!(e, UndoEntry::App { paths, .. } if paths.contains(&shown)))
+        })
 }
 
 fn read_capped(path: &Path) -> io::Result<Vec<u8>> {
@@ -294,7 +307,9 @@ impl<R: Runner> System<R> {
             .map(|b| msi_log(&b))
             .unwrap_or_default();
         if out.status == StepStatus::AlreadyDone || log.installed {
-            out.status = job.done();
+            if out.status != StepStatus::RebootNeeded {
+                out.status = job.done();
+            }
             if !job.earlier {
                 return out;
             }
@@ -391,17 +406,24 @@ impl<R: Runner> System<R> {
     }
 
     fn portable(&mut self, job: &Job<'_>, file: &Path, exe: &str, zipped: bool) -> Outcome {
-        if zipped && let Err(err) = check_zip(file) {
-            return io_failed("El zip no es seguro y no se ha instalado nada", &err);
-        }
+        let names = if zipped {
+            match check_zip(file) {
+                Ok(names) => Some(names),
+                Err(err) => {
+                    return io_failed("El zip no es seguro y no se ha instalado nada", &err);
+                }
+            }
+        } else {
+            None
+        };
         let home = job.home();
         let staging = job.dirs.apps.join(format!("{}.part", job.app.id));
         let prepared = clear(&staging).and_then(|()| folder(&staging));
         if let Err(err) = prepared {
             return io_failed("No se pudo preparar la carpeta de la app", &err);
         }
-        let placed = if zipped {
-            self.unzip(file, &staging)
+        let placed = if let Some(names) = &names {
+            self.unzip(file, &staging, names)
         } else {
             fs::copy(file, staging.join(exe))
                 .map(|_| ())
@@ -430,7 +452,7 @@ impl<R: Runner> System<R> {
         let home = job.home();
         let link = job.link();
         let mut paths = vec![text(&home)];
-        if link.exists() && !job.earlier {
+        if link.exists() && !ours(&job.dirs.machine, &link) {
             out.tail.push(format!(
                 "Ya había un acceso directo «{}» en el menú Inicio: se deja como estaba.",
                 link_name(job.app)
@@ -455,7 +477,7 @@ impl<R: Runner> System<R> {
         out
     }
 
-    fn unzip(&mut self, file: &Path, into: &Path) -> Result<(), Outcome> {
+    fn unzip(&mut self, file: &Path, into: &Path, names: &[String]) -> Result<(), Outcome> {
         let cmd = tar_extract(&self.root, &text(file), &text(into));
         match self.runner.run(&cmd, INSTALL_TIMEOUT) {
             Err(err) => return Err(launch_failed(&cmd, &err)),
@@ -468,6 +490,11 @@ impl<R: Runner> System<R> {
             }
             Ok(_) => {}
         }
-        no_links(into).map_err(|err| io_failed("El zip dejó un enlace y no se ha instalado", &err))
+        only_listed(into, names).map_err(|err| {
+            io_failed(
+                "El zip dejó algo que no estaba en su índice y no se ha instalado",
+                &err,
+            )
+        })
     }
 }

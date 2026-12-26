@@ -57,11 +57,31 @@ pub fn fetch<R: Runner>(
 }
 
 fn read_headers(path: &Path) -> io::Result<String> {
-    let mut text = String::new();
+    let mut bytes = Vec::new();
     File::open(path)?
         .take(HEADERS_CAP)
-        .read_to_string(&mut text)?;
-    Ok(text)
+        .read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn resolve(current: &str, location: &str) -> String {
+    if location.contains("://") {
+        return location.to_owned();
+    }
+    let rest = current.split_once("://").map_or("", |(_, rest)| rest);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if let Some(other) = location.strip_prefix("//") {
+        return format!("https://{other}");
+    }
+    if location.starts_with('/') {
+        return format!("https://{host}{location}");
+    }
+    let path = rest[host.len()..]
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default();
+    let dir = path.rfind('/').map_or("/", |at| &path[..=at]);
+    format!("https://{host}{dir}{location}")
 }
 
 fn hops<R: Runner>(
@@ -121,7 +141,9 @@ fn hops<R: Runner>(
         })?;
         match curl_response(&response) {
             Some((200, _)) => return Ok(()),
-            Some((301 | 302 | 303 | 307 | 308, Some(next))) if !next.is_empty() => url = next,
+            Some((301 | 302 | 303 | 307 | 308, Some(next))) if !next.is_empty() => {
+                url = resolve(&url, &next);
+            }
             other => {
                 let code = other.map_or_else(|| "ninguna".to_owned(), |(c, _)| c.to_string());
                 return Err(Outcome::failed(&format!(

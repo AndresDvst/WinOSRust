@@ -124,7 +124,9 @@ pub fn trusted(report: &str, publisher: &str, min_version: Option<&str>) -> bool
         && value("chain=") == Some("True")
         && value("root=") == Some("True");
     let fields = value("subject=").and_then(rdns).unwrap_or_default();
-    let named = only(&fields, "CN") == Some(publisher) && only(&fields, "O") == Some(publisher);
+    let named = only(&fields, "CN") == Some(publisher)
+        && only(&fields, "O") == Some(publisher)
+        && only(&fields, "C") == Some("US");
     let recent = match min_version {
         None => true,
         Some(min) => match (value("version=").and_then(version), version(min)) {
