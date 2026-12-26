@@ -937,6 +937,7 @@ fn plain_runner(root: &SystemRoot, machine: &Path) -> io::Result<ProcessRunner> 
         tail: TAIL,
         dir: Some(PathBuf::from(root.as_str()).join("System32")),
         env: Some(worker_env(root, machine)?),
+        kill_on_close: false,
     })
 }
 

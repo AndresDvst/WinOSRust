@@ -17,9 +17,9 @@ use winosrust_worker::process::ProcessRunner;
 use winosrust_worker::system::drivers::{DRIVERS_TIMEOUT, search_drivers};
 use winosrust_worker::system::{INSTALL_TIMEOUT, LIST_TIMEOUT, System, TAIL};
 use winosrust_worker::windows::{
-    LaunchError, boot_id, detect, documents, elevated, install_dir, installed_exe,
-    launch_worker, local_app_data, machine_trusted, program_data, program_files,
-    set_resume_at_logon, system_root, winget_path, worker_alive,
+    LaunchError, boot_id, detect, documents, elevated, install_dir, installed_exe, launch_worker,
+    local_app_data, machine_trusted, program_data, program_files, set_resume_at_logon, system_root,
+    winget_path, worker_alive,
 };
 
 use crate::live::{Host, Launched};
