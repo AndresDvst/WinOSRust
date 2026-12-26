@@ -303,13 +303,19 @@ export component Preview inherits Rectangle {
                                 text: Warn.text(warning.flag, warning.items);
                                 top-line: i > 0;
                             }
+                            if Wizard.removed-appx != "": WarnLine {
+                                status: Status.warn;
+                                word: @tr("Apps");
+                                text: @tr("Se quitan {}. Se pueden volver a instalar desde la Microsoft Store.", Wizard.removed-appx);
+                                top-line: Wizard.warnings.length > 0;
+                            }
                             if Wizard.reboot-ahead: WarnLine {
                                 status: Status.reboot;
                                 word: @tr("Reinicio");
                                 text: @tr("Los drivers y la interfaz pedirán reiniciar. WinOSRust sigue solo después.");
-                                top-line: Wizard.warnings.length > 0;
+                                top-line: Wizard.warnings.length > 0 || Wizard.removed-appx != "";
                             }
-                            if Wizard.warnings.length == 0 && !Wizard.reboot-ahead: WarnLine {
+                            if Wizard.warnings.length == 0 && !Wizard.reboot-ahead && Wizard.removed-appx == "": WarnLine {
                                 status: Status.ok;
                                 word: @tr("Nada");
                                 text: @tr("No hay avisos para lo que has elegido.");

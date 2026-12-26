@@ -17,6 +17,7 @@ export component Page inherits Rectangle {
         Rail {
             current: root.step;
             locked: root.locked;
+            about-open: Wizard.about-open;
             about => {
                 root.about();
             }

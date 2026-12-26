@@ -4,14 +4,16 @@ use std::ffi::OsString;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use slint::{ComponentHandle, Model, ModelRc, PlatformError, Timer, TimerMode, VecModel};
+use slint::{
+    ComponentHandle, Model, ModelRc, PlatformError, SharedString, Timer, TimerMode, VecModel,
+};
 use winosrust_core::cli::{self, Command};
 use winosrust_core::plan::Plan;
-use winosrust_core::rules::TweakLevel;
+use winosrust_core::rules::{TweakLevel, join};
 
 use crate::choices::Choices;
-use crate::progress::Progress;
-use crate::sys::fake;
+use crate::progress::Board;
+use crate::sys::fake::{self, Executor};
 use crate::{AppWindow, Appx, Status, Theme, Wizard};
 
 pub const QUESTIONS: i32 = 8;
@@ -24,7 +26,6 @@ pub const SPLASH: Duration = Duration::from_millis(2000);
 pub const TICK: Duration = Duration::from_millis(300);
 pub const RESUME_WAIT: i32 = 10;
 const SPLASH_START: Duration = Duration::from_millis(30);
-const RESUMED_THROUGH: u8 = 6;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
@@ -54,10 +55,13 @@ impl Options {
 #[derive(Default)]
 struct Run {
     plan: Option<Plan>,
-    progress: Option<Progress>,
+    board: Option<Board>,
+    executor: Option<Executor>,
     ticker: Timer,
     clock: Timer,
 }
+
+const NOTICES: &str = include_str!("../assets/THIRD-PARTY.txt");
 
 type Shared = Rc<RefCell<Run>>;
 
@@ -69,6 +73,8 @@ pub fn build(options: Options) -> Result<AppWindow, PlatformError> {
     let wizard = app.global::<Wizard>();
     wizard.set_startup(options.startup);
     wizard.set_version(env!("CARGO_PKG_VERSION").into());
+    let lines: Vec<SharedString> = NOTICES.lines().map(Into::into).collect();
+    wizard.set_notice_lines(ModelRc::new(VecModel::from(lines)));
 
     let checks = fake::checks();
     let notices = checks.iter().filter(|c| c.status != Status::Ok).count();
@@ -145,12 +151,11 @@ pub fn build(options: Options) -> Result<AppWindow, PlatformError> {
             app.global::<Wizard>().set_splash_started(true);
         }
     });
-    if options.resume {
-        prepare_resume(&app, &choices.borrow(), &run, &appx);
-    }
     let weak = app.as_weak();
     let resume = options.resume;
-    let later = Rc::downgrade(&run);
+    let later = run.clone();
+    let picks = choices.clone();
+    let packages = appx.clone();
     Timer::single_shot(SPLASH, move || {
         if let Some(app) = weak.upgrade() {
             let wizard = app.global::<Wizard>();
@@ -158,8 +163,7 @@ pub fn build(options: Options) -> Result<AppWindow, PlatformError> {
                 return;
             }
             if resume {
-                wizard.set_screen(RESUME);
-                start_countdown(&app, &later);
+                prepare_resume(&app, &picks.borrow(), &later, &packages);
             } else {
                 wizard.set_screen(1);
             }
@@ -250,6 +254,12 @@ fn removals(appx: &VecModel<Appx>) -> BTreeSet<String> {
 
 fn preview(app: &AppWindow, choices: &Choices, run: &Shared, appx: &VecModel<Appx>) {
     let wizard = app.global::<Wizard>();
+    let names: Vec<String> = appx
+        .iter()
+        .filter(|a| a.checked)
+        .map(|a| a.name.to_string())
+        .collect();
+    wizard.set_removed_appx(join(&names).into());
     run.borrow_mut().plan = choices.preview(app, level(&wizard), removals(appx));
 }
 
@@ -279,16 +289,35 @@ fn go(app: &AppWindow, choices: &Choices, run: &Shared, appx: &VecModel<Appx>, t
     wizard.set_screen(target);
 }
 
+fn show(app: &AppWindow, run: &Run) {
+    if let (Some(board), Some(executor)) = (&run.board, &run.executor) {
+        board.show(app, executor.log(), executor.events(), &executor.boot());
+    }
+}
+
+fn start(app: &AppWindow, choices: &Choices, run: &Shared) -> bool {
+    let mut run = run.borrow_mut();
+    let Some(plan) = run.plan.clone() else {
+        return false;
+    };
+    let board = Board::new(&plan, choices.step_rows(&plan));
+    app.global::<Wizard>().set_steps(board.model());
+    run.board = Some(board);
+    run.executor = Some(Executor::new(&plan));
+    show(app, &run);
+    true
+}
+
 fn tick(weak: &slint::Weak<AppWindow>, run: &Weak<RefCell<Run>>) {
     let (Some(app), Some(run)) = (weak.upgrade(), run.upgrade()) else {
         return;
     };
     let mut run = run.borrow_mut();
-    let Some(progress) = run.progress.as_mut() else {
+    let Some(executor) = run.executor.as_mut() else {
         return;
     };
-    let running = progress.tick();
-    progress.show(&app);
+    let running = executor.tick();
+    show(&app, &run);
     if !running {
         run.ticker.stop();
         let wizard = app.global::<Wizard>();
@@ -310,17 +339,22 @@ fn start_ticking(app: &AppWindow, run: &Shared) {
 
 fn prepare_resume(app: &AppWindow, choices: &Choices, run: &Shared, appx: &VecModel<Appx>) {
     preview(app, choices, run, appx);
-    let mut run = run.borrow_mut();
-    let Some(plan) = run.plan.as_ref() else {
-        return;
-    };
-    let mut progress = Progress::new(plan, choices.step_rows(plan));
-    progress.advance_to(RESUMED_THROUGH);
     let wizard = app.global::<Wizard>();
-    wizard.set_steps(progress.model());
-    progress.show(app);
+    wizard.set_screen(RESUME);
+    if !start(app, choices, run) {
+        wizard.set_resume_failed(true);
+        return;
+    }
+    {
+        let mut shared = run.borrow_mut();
+        if let Some(executor) = shared.executor.as_mut() {
+            while executor.tick() {}
+            executor.reboot();
+        }
+        show(app, &shared);
+    }
     wizard.set_countdown(RESUME_WAIT);
-    run.progress = Some(progress);
+    start_countdown(app, &Rc::downgrade(run));
 }
 
 fn start_countdown(app: &AppWindow, run: &Weak<RefCell<Run>>) {
@@ -348,7 +382,8 @@ fn start_countdown(app: &AppWindow, run: &Weak<RefCell<Run>>) {
 }
 
 fn resume_now(app: &AppWindow, run: &Shared) {
-    if app.global::<Wizard>().get_screen() != RESUME {
+    let wizard = app.global::<Wizard>();
+    if wizard.get_screen() != RESUME || run.borrow().executor.is_none() {
         return;
     }
     run.borrow().clock.stop();
@@ -370,22 +405,13 @@ fn wire_run(
         let Some(app) = weak.upgrade() else {
             return;
         };
-        let wizard = app.global::<Wizard>();
-        if wizard.get_screen() != PREVIEW {
+        if app.global::<Wizard>().get_screen() != PREVIEW {
             return;
         }
         preview(&app, &picks.borrow(), &shared, &packages);
-        let progress = {
-            let run = shared.borrow();
-            let Some(plan) = run.plan.as_ref() else {
-                return;
-            };
-            Progress::new(plan, picks.borrow().step_rows(plan))
-        };
-        wizard.set_steps(progress.model());
-        progress.show(&app);
-        shared.borrow_mut().progress = Some(progress);
-        start_ticking(&app, &shared);
+        if start(&app, &picks.borrow(), &shared) {
+            start_ticking(&app, &shared);
+        }
     });
 
     let weak = app.as_weak();
@@ -396,11 +422,11 @@ fn wire_run(
         };
         let retried = {
             let mut run = shared.borrow_mut();
-            let Some(progress) = run.progress.as_mut() else {
-                return;
-            };
-            let retried = progress.retry(&item);
-            progress.show(&app);
+            let retried = run
+                .executor
+                .as_mut()
+                .is_some_and(|executor| executor.retry(&item));
+            show(&app, &run);
             retried
         };
         if retried {

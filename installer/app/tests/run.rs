@@ -1,0 +1,102 @@
+mod common;
+
+use std::collections::BTreeSet;
+
+use slint::{ComponentHandle, Model};
+use winosrust_app::choices::Choices;
+use winosrust_app::progress::Board;
+use winosrust_app::sys::fake::Executor;
+use winosrust_app::{AppWindow, StepState, Wizard};
+use winosrust_core::plan::Plan;
+use winosrust_core::rules::TweakLevel;
+use winosrust_core::run::{Log, StepStatus};
+
+use common::*;
+
+fn plan(app: &AppWindow) -> (Choices, Plan) {
+    let choices = Choices::new(app);
+    let plan = choices
+        .preview(app, Some(TweakLevel::Medio), BTreeSet::new())
+        .expect("plan");
+    (choices, plan)
+}
+
+#[test]
+fn a_failed_step_without_an_item_can_be_retried() {
+    let h = harness();
+    let app = h.open(quiet());
+    let (_, plan) = plan(&app);
+    let mut run = Executor::failing(&plan, &["restore"]);
+    while run.tick() {}
+    assert_eq!(run.log().status("restore"), Some(StepStatus::Failed));
+    let after: Vec<&str> = plan
+        .steps
+        .iter()
+        .filter(|s| s.deps.iter().any(|d| d == "restore"))
+        .map(|s| s.id.as_str())
+        .collect();
+    assert!(!after.is_empty());
+    for id in &after {
+        assert_eq!(run.log().status(id), Some(StepStatus::Skipped), "{id}");
+    }
+    assert!(!run.retry("glint"));
+    assert!(run.retry(""));
+    assert_eq!(run.log().status("restore"), None);
+    for id in &after {
+        assert_eq!(run.log().status(id), None, "{id}");
+    }
+    while run.tick() {}
+    assert_eq!(run.log().status("restore"), Some(StepStatus::Ok));
+    for id in &after {
+        assert_ne!(run.log().status(id), Some(StepStatus::Skipped), "{id}");
+    }
+}
+
+#[test]
+fn the_board_reads_rows_and_counters_from_any_log() {
+    let h = harness();
+    let app = h.open(quiet());
+    let (choices, plan) = plan(&app);
+    let board = Board::new(&plan, choices.step_rows(&plan));
+    let mut run = Executor::new(&plan);
+    while run.tick() {}
+    let log = Log::from_files(&plan, run.events(), run.events());
+    board.show(&app, &log, run.events(), &run.boot());
+    let wizard = app.global::<Wizard>();
+    assert_eq!(wizard.get_done() as usize, log.progress(&plan).0);
+    assert!(wizard.get_done() > 0);
+    assert!(wizard.get_reboot_pending());
+    assert_eq!(wizard.get_fail_count(), 1);
+    assert_eq!(wizard.get_current().id, "");
+
+    run.reboot();
+    board.show(&app, &log, run.events(), &run.boot());
+    assert!(!wizard.get_reboot_pending());
+}
+
+#[test]
+fn a_skipped_step_names_the_kind_and_name_of_what_it_waited_for() {
+    let h = harness();
+    let app = h.open(quiet());
+    let (choices, plan) = plan(&app);
+    let board = Board::new(&plan, choices.step_rows(&plan));
+    let mut run = Executor::failing(&plan, &["restore"]);
+    while run.tick() {}
+    board.show(&app, run.log(), run.events(), &run.boot());
+    let rows = board.model();
+    let skipped: Vec<_> = rows
+        .iter()
+        .filter(|r| r.state == StepState::Skipped)
+        .collect();
+    assert!(!skipped.is_empty());
+    for row in &skipped {
+        assert_eq!(row.because_kind, "restore", "{}", row.id);
+        assert_ne!(row.because, "restore", "{}", row.id);
+    }
+    let restore = rows
+        .iter()
+        .find(|r| r.id == "restore")
+        .expect("restore row");
+    assert_eq!(restore.state, StepState::Failed);
+    assert_eq!(restore.detail, "El paso terminó con el código 1.");
+}

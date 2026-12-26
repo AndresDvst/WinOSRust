@@ -77,15 +77,45 @@ component Task inherits Rectangle {
     }
 }
 
+export global Outcome {
+    public pure function title(reboot: bool, failed: int) -> string {
+        if reboot {
+            return @tr("Casi listo: falta reiniciar");
+        }
+        if failed > 0 {
+            return @tr("Terminado, con fallos");
+        }
+        return @tr("Todo listo");
+    }
+
+    public pure function subtitle(reboot: bool, failed: int) -> string {
+        if reboot {
+            return @tr("Después de reiniciar, WinOSRust se abre solo para terminar lo que quede.");
+        }
+        if failed > 0 {
+            return @tr("Revisa lo que falló y las tareas a mano.");
+        }
+        return @tr("Todo se ha instalado. Quedan solo las tareas a mano, si las hay.");
+    }
+}
+
 export component Summary inherits Rectangle {
-    property <bool> reboot: Wizard.reboot-count > 0;
+    property <bool> reboot: Wizard.reboot-pending;
+    property <bool> undo-shown: Wizard.undo-open;
+    property <int> held: Wizard.steps.length - Wizard.done;
+
+    changed undo-shown => {
+        if !self.undo-shown {
+            undo.focus();
+        }
+    }
 
     Page {
         step: 11;
         locked: true;
         icon: Icons.flag;
-        title: root.reboot ? @tr("Casi listo: falta reiniciar") : Wizard.fail-count > 0 ? @tr("Terminado, con fallos") : @tr("Listo");
-        subtitle: root.reboot ? @tr("Después de reiniciar, WinOSRust se abre solo para terminar lo que quede.") : @tr("Revisa lo que falló y las tareas a mano.");
+        title: Outcome.title(root.reboot, Wizard.fail-count);
+        subtitle: Outcome.subtitle(root.reboot, Wizard.fail-count);
 
         Content {
             scroll <=> Wizard.scroll;
@@ -130,7 +160,7 @@ export component Summary inherits Rectangle {
                             if row.state == StepState.failed: StepLine {
                                 step: row;
                                 top-line: false;
-                                if row.item != "": VerticalLayout {
+                                VerticalLayout {
                                     alignment: center;
                                     Button {
                                         text: @tr("Reintentar");
@@ -141,6 +171,22 @@ export component Summary inherits Rectangle {
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+                if root.held > 0: VerticalLayout {
+                    padding-top: 14px;
+                    CatHeader {
+                        key: "held";
+                        title: root.reboot ? @tr("Después de reiniciar") : @tr("Sin terminar");
+                        meta: @tr("{n} paso" | "{n} pasos" % root.held);
+                    }
+                    Box {
+                        for row in Wizard.steps: VerticalLayout {
+                            if row.state == StepState.pending || row.state == StepState.started: StepLine {
+                                step: row;
+                                top-line: false;
                             }
                         }
                     }
@@ -215,7 +261,7 @@ export component Summary inherits Rectangle {
                     text: @tr("«Deshacer» revierte los ajustes, WinRust y las asociaciones de archivos. Las apps y el punto de restauración se quedan.");
                     VerticalLayout {
                         alignment: center;
-                        Button {
+                        undo := Button {
                             text: @tr("Deshacer");
                             icon: Icons.undo;
                             in-content: true;
@@ -235,18 +281,25 @@ export component Summary inherits Rectangle {
                     Wizard.export-profile();
                 }
             }
-            Button {
+            if root.reboot: Button {
                 text: @tr("Reiniciar más tarde");
                 clicked => {
                     Wizard.reboot-later();
                 }
             }
-            Button {
+            if root.reboot: Button {
                 text: @tr("Reiniciar ahora");
                 icon: Icons.reboot;
                 kind: ButtonKind.primary;
                 clicked => {
                     Wizard.reboot-now();
+                }
+            }
+            if !root.reboot: Button {
+                text: @tr("Salir");
+                kind: ButtonKind.primary;
+                clicked => {
+                    Wizard.quit();
                 }
             }
         }

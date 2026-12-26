@@ -1,0 +1,59 @@
+name	source	licence	copyright	files
+alacritty	https://github.com/alacritty/alacritty (extra/logo/)	MIT OR Apache-2.0, used under MIT	Copyright 2020 The Alacritty Project	alacritty.txt
+anicraft	https://github.com/storytold/anicraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the AniCraft contributors	anicraft.txt
+bat	https://github.com/sharkdp/bat (doc/logo-header.svg)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2018-2023 bat-developers (https://github.com/sharkdp/bat).	bat.txt
+beetroot	https://github.com/mnardit/beetroot-releases (icons/icon.png)	Apache-2.0	Copyright 2026 Max Nardit	beetroot.txt,beetroot.NOTICE.txt
+bottom	https://github.com/ClementTsang/bottom (assets/icons/)	MIT	Copyright (c) 2019 Clement Tsang	bottom.txt
+boxcraft	https://github.com/storytold/boxcraft (assets/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 BoxCraft contributors	boxcraft.txt
+broot	https://github.com/Canop/broot (website/src/img/)	MIT	Copyright (c) 2018 Canop	broot.txt
+cadcraft	https://github.com/storytold/cadcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the CADCraft contributors	cadcraft.txt
+craft-anything	https://github.com/storytold/craft-anything (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the Craft Anything contributors	craft-anything.txt
+czkawka	https://github.com/qarmin/czkawka (data/icons/com.github.qarmin.czkawka.svg)	CC-BY-4.0 (Creative Commons Attribution 4.0 International)	Copyright (c) 2020 jannuary (https://github.com/jannuary)	czkawka.txt
+deckcraft	https://github.com/storytold/deckcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the DeckCraft contributors	deckcraft.txt
+designcraft	https://github.com/storytold/designcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the DesignCraft contributors	designcraft.txt
+effectcraft	https://github.com/storytold/effectcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the EffectCraft contributors	effectcraft.txt
+fastfetch	https://github.com/fastfetch-cli/fastfetch (src/logo/logo.svg)	MIT	Copyright (c) 2021-2023 Linus Dierheimer	fastfetch.txt
+fd	https://github.com/sharkdp/fd (doc/logo.svg)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2017-present The fd developers	fd.txt
+figcraft	https://github.com/storytold/figcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the FigCraft contributors	figcraft.txt
+filmcraft	https://github.com/storytold/filmcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the FilmCraft contributors	filmcraft.txt
+firefox	https://www.mozilla.org/en-US/foundation/trademarks/	Mozilla trademark, used under the Mozilla Trademark Policy	Mozilla Foundation (trademark owner)	
+fontcraft	https://github.com/storytold/fontcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 the FontCraft contributors	fontcraft.txt
+gitui	https://github.com/gitui-org/gitui (assets/logo.png)	MIT	Copyright (c) 2025 gitui-org	gitui.txt
+glint	https://github.com/shadijhade/glint (crates/glint/msix/icon.png)	MIT	Copyright (c) 2025-2026 Shadi Sadi	glint.txt
+gridcraft	https://github.com/storytold/gridcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the GridCraft contributors	gridcraft.txt
+helix	https://github.com/helix-editor/helix (logo.svg)	MPL-2.0	not named in the upstream licence	helix.txt
+hermes	https://github.com/NousResearch/hermes-agent (apps/desktop/assets/icon.png)	MIT	Copyright (c) 2025 Nous Research	hermes.txt
+hyperdownload	https://github.com/gelenmedya/hyperdownload (assets/)	MIT	Copyright (c) 2026 Özer Güzel (gelenmedya)	hyperdownload.txt
+hypertask	https://github.com/gelenmedya/hypertask (assets/)	MIT	Copyright (c) 2026 denfry	hypertask.txt
+lapce	https://github.com/lapce/lapce (extra/images/logo.png)	Apache-2.0	not named in the upstream licence	lapce.txt
+lightcraft	https://github.com/storytold/lightcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the LightCraft contributors	lightcraft.txt
+loopcraft	https://github.com/storytold/loopcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the LoopCraft contributors	loopcraft.txt
+magnitude	https://github.com/magnitudedev/magnitude (assets/brand/)	Apache-2.0	Copyright 2026 Magnitude AI Inc.	magnitude.txt
+materialcraft	https://github.com/storytold/materialcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the MaterialCraft contributors	materialcraft.txt
+norbanner	https://github.com/NobodyNot543/Norbanner (assets/brand/)	MIT	Copyright (c) 2026 Norbanner contributors	norbanner.txt
+nushell	https://github.com/nushell/nushell (assets/nu_logo.ico)	MIT	Copyright (c) 2019 - 2025 The Nushell Project Developers	nushell.txt
+oculante	https://github.com/woelper/oculante (res/icons/icon.png)	MIT	Copyright (c) 2020 Johann Woelper	oculante.txt
+ohmyposh	https://github.com/JanDeDobbeleer/oh-my-posh (src/winres/icon.png)	MIT	Copyright 2022 Jan De Dobbeleer	ohmyposh.txt
+openclaw	https://github.com/openclaw/openclaw (ui/src/assets/brand/)	MIT	Copyright (c) 2026 OpenClaw Foundation	openclaw.txt
+opencode	https://github.com/anomalyco/opencode (.github/assets/)	MIT	Copyright (c) 2025 opencode	opencode.txt
+orca	https://github.com/stablyai/orca (resources/build/icon.png)	MIT	Copyright (c) 2026 Lovecast Inc.	orca.txt
+paperbat	https://github.com/TargetZero1/paperbat (docs/logo.png)	MIT	Copyright (c) 2026 Vijay Brara (TargetZero1) and Paperbat Contributors	paperbat.txt
+pdfcraft	https://github.com/storytold/pdfcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the PdfCraft contributors	pdfcraft.txt
+photocraft	https://github.com/storytold/photocraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the PhotoCraft contributors	photocraft.txt
+rio	https://github.com/raphamorim/rio (misc/logo.svg)	MIT	Copyright (c) 2022-present Raphael Amorim	rio.txt
+rqbit	https://github.com/ikatson/rqbit (desktop/src-tauri/icons/)	Apache-2.0	Copyright 2021 Igor Katson	rqbit.txt
+rusty-teams	https://github.com/danieldaeschle/rusty-teams (crates/app/assets/icon/)	MIT	Copyright (c) 2026 Daniel Däschle	rusty-teams.txt
+rustyfiles	https://github.com/gelenmedya/rustyfiles (packaging/msix/Assets/)	MIT	Copyright (c) 2026 Özer Güzel (gelenmedya)	rustyfiles.txt
+rustyrar	https://github.com/Sujalx77/Rustyrar (.github/assets/logo.png)	MIT	Copyright (c) 2026 Sujalx7	rustyrar.txt
+soundcraft	https://github.com/storytold/soundcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the SoundCraft contributors	soundcraft.txt
+starship	https://github.com/starship/starship (docs/public/icon.png)	ISC	Copyright (c) 2019-2022, Starship Contributors	starship.txt
+texturecraft	https://github.com/storytold/texturecraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the TextureCraft contributors	texturecraft.txt
+tinycorder	https://github.com/25Dark25/ObsLite (site/favicon.svg)	MIT	Copyright (c) 2026 Darkk	tinycorder.txt
+uutils	https://github.com/uutils/coreutils (docs/src/logo.svg)	MIT	Copyright (c) uutils developers	uutils.txt
+vectorcraft	https://github.com/storytold/vectorcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the VectorCraft contributors	vectorcraft.txt
+warp	https://github.com/warpdotdev/brand-assets (Logos/)	MIT	Copyright (c) 2025 Warp	warp.txt
+wezterm	https://github.com/wezterm/wezterm (assets/icon/wezterm-icon.svg)	MIT	Copyright (c) 2018-Present Wez Furlong	wezterm.txt
+wordcraft	https://github.com/storytold/wordcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the WordCraft contributors	wordcraft.txt
+yazi	https://github.com/sxyazi/yazi (assets/logo.png)	MIT	Copyright (c) 2023 - sxyazi	yazi.txt
+zellij	https://github.com/zellij-org/zellij (assets/logo.png)	MIT	Copyright (c) 2020 Zellij contributors	zellij.txt
+zoxide	https://github.com/ajeetdsouza/zoxide (contrib/logo-*.svg)	MIT	Copyright 2020 Ajeet D'Souza	zoxide.txt

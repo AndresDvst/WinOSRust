@@ -99,6 +99,9 @@ export global Cats {
         if key == "manual" {
             return Icons.note;
         }
+        if key == "held" {
+            return Icons.reboot;
+        }
         return Icons.grid;
     }
 
@@ -111,6 +114,9 @@ export global Cats {
         }
         if key == "manual" {
             return 205;
+        }
+        if key == "held" {
+            return 20;
         }
         if key == "interface" || key == "terminal" || key == "git-gui" || key == "craft-image" || key == "agents-terminal" {
             return 20;

@@ -86,6 +86,7 @@ component Ring inherits Rectangle {
 }
 
 export component Resume inherits Rectangle {
+    property <bool> failed: Wizard.resume-failed;
     property <int> total: Wizard.steps.length;
     property <int> left: root.total - Wizard.done;
     property <bool> wide: root.width >= 860px;
@@ -96,7 +97,7 @@ export component Resume inherits Rectangle {
             vertical-stretch: 1;
             keys := FocusScope {
                 key-pressed(event) => {
-                    if event.text == Key.Return && !event.repeat {
+                    if event.text == Key.Return && !event.repeat && !root.failed {
                         Wizard.resume-now();
                         return accept;
                     }
@@ -107,10 +108,24 @@ export component Resume inherits Rectangle {
                     padding-right: root.wide ? 64px : 32px;
                     spacing: root.wide ? 40px : 24px;
                     alignment: center;
-                    VerticalLayout {
+                    if !root.failed: VerticalLayout {
                         alignment: center;
                         Ring {
                             share: root.total == 0 ? 0 : Wizard.done / root.total;
+                        }
+                    }
+                    if root.failed: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 120px;
+                            height: 120px;
+                            border-radius: 60px;
+                            background: Theme.fail-bg;
+                            Icon {
+                                commands: Icons.fail;
+                                size: 56px;
+                                color: Theme.fail;
+                            }
                         }
                     }
                     VerticalLayout {
@@ -125,14 +140,20 @@ export component Resume inherits Rectangle {
                             color: Theme.accent;
                         }
                         Text {
-                            text: @tr("Continuando donde lo dejamos");
+                            text: root.failed ? @tr("No se puede continuar") : @tr("Continuando donde lo dejamos");
                             font-family: Theme.display;
                             font-size: 32px;
                             font-weight: 700;
                             color: Theme.text;
                             wrap: word-wrap;
                         }
-                        Text {
+                        if root.failed: Text {
+                            text: @tr("No se encontró el plan de esta instalación. Lo que ya se hizo se queda como está; abre el registro para ver hasta dónde llegó.");
+                            font-size: 15px;
+                            color: Theme.text2;
+                            wrap: word-wrap;
+                        }
+                        if !root.failed: Text {
                             text: @tr("Llevamos {} de {} pasos. Quedan {}.", Wizard.done, root.total, root.left);
                             font-size: 15px;
                             color: Theme.text2;
@@ -169,19 +190,28 @@ export component Resume inherits Rectangle {
                             spacing: 8px;
                             alignment: start;
                             go := Button {
-                                text: @tr("Continuar ({})", Wizard.countdown);
+                                text: root.failed ? @tr("Abrir registro") : @tr("Continuar ({})", Wizard.countdown);
+                                icon: root.failed ? Icons.folder : "";
                                 kind: ButtonKind.primary;
                                 size: ButtonSize.big;
                                 clicked => {
-                                    Wizard.resume-now();
+                                    if root.failed {
+                                        Wizard.open-log();
+                                    } else {
+                                        Wizard.resume-now();
+                                    }
                                 }
                             }
                             Button {
-                                text: @tr("Abrir registro");
-                                icon: Icons.folder;
+                                text: root.failed ? @tr("Salir") : @tr("Abrir registro");
+                                icon: root.failed ? "" : Icons.folder;
                                 size: ButtonSize.big;
                                 clicked => {
-                                    Wizard.open-log();
+                                    if root.failed {
+                                        Wizard.quit();
+                                    } else {
+                                        Wizard.open-log();
+                                    }
                                 }
                             }
                         }
@@ -190,7 +220,7 @@ export component Resume inherits Rectangle {
             }
         }
         Foot {
-            note: @tr("Sigue solo en {n} segundo. Se abre desde el inicio de Windows mientras queden pasos pendientes." | "Sigue solo en {n} segundos. Se abre desde el inicio de Windows mientras queden pasos pendientes." % Wizard.countdown);
+            note: root.failed ? @tr("WinOSRust no seguirá solo sin un plan. Los pasos hechos no se deshacen.") : @tr("Sigue solo en {n} segundo. Se abre desde el inicio de Windows mientras queden pasos pendientes." | "Sigue solo en {n} segundos. Se abre desde el inicio de Windows mientras queden pasos pendientes." % Wizard.countdown);
         }
     }
 

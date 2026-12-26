@@ -1,8 +1,59 @@
-WinOSRust includes third-party material listed below.
+WinOSRust third-party notices
+
+Full licence texts: installer/app/assets/THIRD-PARTY.txt (shown in the About
+dialog).
+
+============================================================
+1. WinOSRust
+============================================================
+
+MIT License, Copyright (c) 2026 AndresDvst. See LICENSE.
+
+============================================================
+2. Standard licence texts
+============================================================
+
+In THIRD-PARTY.txt: MIT, Apache-2.0, ISC, MPL-2.0, BSL-1.0.
+
+============================================================
+3. WinUtil (Chris Titus Tech)
+============================================================
+
+WinUtil
+  Project: https://github.com/ChrisTitusTech/winutil
+  Licence: MIT
+  Used:    tweak definitions, copied unchanged at a fixed tag.
+
+MIT License
+
+Copyright (c) 2022 CT Tech Group LLC
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+============================================================
+4. winget-cli return codes
+============================================================
 
 winget-cli return codes
   File:    installer/core/data/winget-return-codes.md (unchanged copy)
-  Source:  https://github.com/microsoft/winget-cli/blob/3cd30920bb9b603bf350f92ec8578a9be9d68543/doc/windows/package-manager/winget/returnCodes.md
+  Source:  https://github.com/microsoft/winget-cli/blob/3cd30920bb9b603bf350f92e
+  c8578a9be9d68543/doc/windows/package-manager/winget/returnCodes.md
   Project: https://github.com/microsoft/winget-cli
   Commit:  3cd30920bb9b603bf350f92ec8578a9be9d68543
   License: MIT
@@ -29,3 +80,987 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE
 
+============================================================
+5. Icons
+============================================================
+
+
+alacritty
+  File:      installer/app/assets/icons/alacritty.png
+  Source:    https://github.com/alacritty/alacritty (extra/logo/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright 2020 The Alacritty Project
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+anicraft
+  File:      installer/app/assets/icons/anicraft.png
+  Source:    https://github.com/storytold/anicraft (assets/app-icon/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 ArtCraft Team and the AniCraft contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+bat
+  File:      installer/app/assets/icons/bat.png
+  Source:    https://github.com/sharkdp/bat (doc/logo-header.svg)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2018-2023 bat-developers
+  (https://github.com/sharkdp/bat).
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+beetroot
+  File:      installer/app/assets/icons/beetroot.png
+  Source:    https://github.com/mnardit/beetroot-releases (icons/icon.png)
+  Licence:   Apache-2.0
+  Copyright: Copyright 2026 Max Nardit
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+bottom
+  File:      installer/app/assets/icons/bottom.png
+  Source:    https://github.com/ClementTsang/bottom (assets/icons/)
+  Licence:   MIT
+  Copyright: Copyright (c) 2019 Clement Tsang
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+boxcraft
+  File:      installer/app/assets/icons/boxcraft.png
+  Source:    https://github.com/storytold/boxcraft (assets/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 BoxCraft contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+broot
+  File:      installer/app/assets/icons/broot.png
+  Source:    https://github.com/Canop/broot (website/src/img/)
+  Licence:   MIT
+  Copyright: Copyright (c) 2018 Canop
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+cadcraft
+  File:      installer/app/assets/icons/cadcraft.png
+  Source:    https://github.com/storytold/cadcraft (assets/app-icon/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 ArtCraft Team and the CADCraft contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+craft-anything
+  File:      installer/app/assets/icons/craft-anything.png
+  Source:    https://github.com/storytold/craft-anything (assets/app-icon/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 ArtCraft Team and the Craft Anything
+  contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+czkawka
+  File:      installer/app/assets/icons/czkawka.png
+  Source:    https://github.com/qarmin/czkawka
+  (data/icons/com.github.qarmin.czkawka.svg)
+  Licence:   CC-BY-4.0 (Creative Commons Attribution 4.0 International)
+  Copyright: Copyright (c) 2020 jannuary (https://github.com/jannuary)
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+  Link:      https://creativecommons.org/licenses/by/4.0/
+
+deckcraft
+  File:      installer/app/assets/icons/deckcraft.png
+  Source:    https://github.com/storytold/deckcraft (assets/app-icon/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 ArtCraft Team and the DeckCraft contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+designcraft
+  File:      installer/app/assets/icons/designcraft.png
+  Source:    https://github.com/storytold/designcraft (assets/app-icon/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 ArtCraft Team and the DesignCraft contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+effectcraft
+  File:      installer/app/assets/icons/effectcraft.png
+  Source:    https://github.com/storytold/effectcraft (assets/app-icon/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 ArtCraft Team and the EffectCraft contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+fastfetch
+  File:      installer/app/assets/icons/fastfetch.png
+  Source:    https://github.com/fastfetch-cli/fastfetch (src/logo/logo.svg)
+  Licence:   MIT
+  Copyright: Copyright (c) 2021-2023 Linus Dierheimer
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+fd
+  File:      installer/app/assets/icons/fd.png
+  Source:    https://github.com/sharkdp/fd (doc/logo.svg)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2017-present The fd developers
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+figcraft
+  File:      installer/app/assets/icons/figcraft.png
+  Source:    https://github.com/storytold/figcraft (assets/app-icon/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 ArtCraft Team and the FigCraft contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+filmcraft
+  File:      installer/app/assets/icons/filmcraft.png
+  Source:    https://github.com/storytold/filmcraft (assets/app-icon/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 ArtCraft Team and the FilmCraft contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+firefox
+  File:      installer/app/assets/icons/firefox.png
+  Source:    https://www.mozilla.org/en-US/foundation/trademarks/
+  Licence:   Mozilla trademark, used under the Mozilla Trademark Policy
+  Copyright: Mozilla Foundation (trademark owner)
+  Changes:   scaled to 64 x 64 px.
+  Notice:    Firefox and the Firefox logo are trademarks of the Mozilla
+  Foundation in the U.S. and other countries.
+
+fontcraft
+  File:      installer/app/assets/icons/fontcraft.png
+  Source:    https://github.com/storytold/fontcraft (assets/app-icon/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 the FontCraft contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+gitui
+  File:      installer/app/assets/icons/gitui.png
+  Source:    https://github.com/gitui-org/gitui (assets/logo.png)
+  Licence:   MIT
+  Copyright: Copyright (c) 2025 gitui-org
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+glint
+  File:      installer/app/assets/icons/glint.png
+  Source:    https://github.com/shadijhade/glint (crates/glint/msix/icon.png)
+  Licence:   MIT
+  Copyright: Copyright (c) 2025-2026 Shadi Sadi
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+gridcraft
+  File:      installer/app/assets/icons/gridcraft.png
+  Source:    https://github.com/storytold/gridcraft (assets/app-icon/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 ArtCraft Team and the GridCraft contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+helix
+  File:      installer/app/assets/icons/helix.png
+  Source:    https://github.com/helix-editor/helix (logo.svg)
+  Licence:   MPL-2.0
+  Copyright: not named in the upstream licence
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+hermes
+  File:      installer/app/assets/icons/hermes.png
+  Source:    https://github.com/NousResearch/hermes-agent
+  (apps/desktop/assets/icon.png)
+  Licence:   MIT
+  Copyright: Copyright (c) 2025 Nous Research
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+hyperdownload
+  File:      installer/app/assets/icons/hyperdownload.png
+  Source:    https://github.com/gelenmedya/hyperdownload (assets/)
+  Licence:   MIT
+  Copyright: Copyright (c) 2026 Özer Güzel (gelenmedya)
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+hypertask
+  File:      installer/app/assets/icons/hypertask.png
+  Source:    https://github.com/gelenmedya/hypertask (assets/)
+  Licence:   MIT
+  Copyright: Copyright (c) 2026 denfry
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+lapce
+  File:      installer/app/assets/icons/lapce.png
+  Source:    https://github.com/lapce/lapce (extra/images/logo.png)
+  Licence:   Apache-2.0
+  Copyright: not named in the upstream licence
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+lightcraft
+  File:      installer/app/assets/icons/lightcraft.png
+  Source:    https://github.com/storytold/lightcraft (assets/app-icon/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 ArtCraft Team and the LightCraft contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+loopcraft
+  File:      installer/app/assets/icons/loopcraft.png
+  Source:    https://github.com/storytold/loopcraft (assets/app-icon/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 ArtCraft Team and the LoopCraft contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+magnitude
+  File:      installer/app/assets/icons/magnitude.png
+  Source:    https://github.com/magnitudedev/magnitude (assets/brand/)
+  Licence:   Apache-2.0
+  Copyright: Copyright 2026 Magnitude AI Inc.
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+materialcraft
+  File:      installer/app/assets/icons/materialcraft.png
+  Source:    https://github.com/storytold/materialcraft (assets/app-icon/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 ArtCraft Team and the MaterialCraft contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+norbanner
+  File:      installer/app/assets/icons/norbanner.png
+  Source:    https://github.com/NobodyNot543/Norbanner (assets/brand/)
+  Licence:   MIT
+  Copyright: Copyright (c) 2026 Norbanner contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+nushell
+  File:      installer/app/assets/icons/nushell.png
+  Source:    https://github.com/nushell/nushell (assets/nu_logo.ico)
+  Licence:   MIT
+  Copyright: Copyright (c) 2019 - 2025 The Nushell Project Developers
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+oculante
+  File:      installer/app/assets/icons/oculante.png
+  Source:    https://github.com/woelper/oculante (res/icons/icon.png)
+  Licence:   MIT
+  Copyright: Copyright (c) 2020 Johann Woelper
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+ohmyposh
+  File:      installer/app/assets/icons/ohmyposh.png
+  Source:    https://github.com/JanDeDobbeleer/oh-my-posh (src/winres/icon.png)
+  Licence:   MIT
+  Copyright: Copyright 2022 Jan De Dobbeleer
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+openclaw
+  File:      installer/app/assets/icons/openclaw.png
+  Source:    https://github.com/openclaw/openclaw (ui/src/assets/brand/)
+  Licence:   MIT
+  Copyright: Copyright (c) 2026 OpenClaw Foundation
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+opencode
+  File:      installer/app/assets/icons/opencode.png
+  Source:    https://github.com/anomalyco/opencode (.github/assets/)
+  Licence:   MIT
+  Copyright: Copyright (c) 2025 opencode
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+orca
+  File:      installer/app/assets/icons/orca.png
+  Source:    https://github.com/stablyai/orca (resources/build/icon.png)
+  Licence:   MIT
+  Copyright: Copyright (c) 2026 Lovecast Inc.
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+paperbat
+  File:      installer/app/assets/icons/paperbat.png
+  Source:    https://github.com/TargetZero1/paperbat (docs/logo.png)
+  Licence:   MIT
+  Copyright: Copyright (c) 2026 Vijay Brara (TargetZero1) and Paperbat
+  Contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+pdfcraft
+  File:      installer/app/assets/icons/pdfcraft.png
+  Source:    https://github.com/storytold/pdfcraft (assets/app-icon/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 ArtCraft Team and the PdfCraft contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+photocraft
+  File:      installer/app/assets/icons/photocraft.png
+  Source:    https://github.com/storytold/photocraft (assets/app-icon/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 ArtCraft Team and the PhotoCraft contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+rio
+  File:      installer/app/assets/icons/rio.png
+  Source:    https://github.com/raphamorim/rio (misc/logo.svg)
+  Licence:   MIT
+  Copyright: Copyright (c) 2022-present Raphael Amorim
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+rqbit
+  File:      installer/app/assets/icons/rqbit.png
+  Source:    https://github.com/ikatson/rqbit (desktop/src-tauri/icons/)
+  Licence:   Apache-2.0
+  Copyright: Copyright 2021 Igor Katson
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+rusty-teams
+  File:      installer/app/assets/icons/rusty-teams.png
+  Source:    https://github.com/danieldaeschle/rusty-teams
+  (crates/app/assets/icon/)
+  Licence:   MIT
+  Copyright: Copyright (c) 2026 Daniel Däschle
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+rustyfiles
+  File:      installer/app/assets/icons/rustyfiles.png
+  Source:    https://github.com/gelenmedya/rustyfiles (packaging/msix/Assets/)
+  Licence:   MIT
+  Copyright: Copyright (c) 2026 Özer Güzel (gelenmedya)
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+rustyrar
+  File:      installer/app/assets/icons/rustyrar.png
+  Source:    https://github.com/Sujalx77/Rustyrar (.github/assets/logo.png)
+  Licence:   MIT
+  Copyright: Copyright (c) 2026 Sujalx7
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+soundcraft
+  File:      installer/app/assets/icons/soundcraft.png
+  Source:    https://github.com/storytold/soundcraft (assets/app-icon/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 ArtCraft Team and the SoundCraft contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+starship
+  File:      installer/app/assets/icons/starship.png
+  Source:    https://github.com/starship/starship (docs/public/icon.png)
+  Licence:   ISC
+  Copyright: Copyright (c) 2019-2022, Starship Contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+texturecraft
+  File:      installer/app/assets/icons/texturecraft.png
+  Source:    https://github.com/storytold/texturecraft (assets/app-icon/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 ArtCraft Team and the TextureCraft contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+tinycorder
+  File:      installer/app/assets/icons/tinycorder.png
+  Source:    https://github.com/25Dark25/ObsLite (site/favicon.svg)
+  Licence:   MIT
+  Copyright: Copyright (c) 2026 Darkk
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+uutils
+  File:      installer/app/assets/icons/uutils.png
+  Source:    https://github.com/uutils/coreutils (docs/src/logo.svg)
+  Licence:   MIT
+  Copyright: Copyright (c) uutils developers
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+vectorcraft
+  File:      installer/app/assets/icons/vectorcraft.png
+  Source:    https://github.com/storytold/vectorcraft (assets/app-icon/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 ArtCraft Team and the VectorCraft contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+warp
+  File:      installer/app/assets/icons/warp.png
+  Source:    https://github.com/warpdotdev/brand-assets (Logos/)
+  Licence:   MIT
+  Copyright: Copyright (c) 2025 Warp
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+wezterm
+  File:      installer/app/assets/icons/wezterm.png
+  Source:    https://github.com/wezterm/wezterm (assets/icon/wezterm-icon.svg)
+  Licence:   MIT
+  Copyright: Copyright (c) 2018-Present Wez Furlong
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+wordcraft
+  File:      installer/app/assets/icons/wordcraft.png
+  Source:    https://github.com/storytold/wordcraft (assets/app-icon/)
+  Licence:   MIT OR Apache-2.0, used under MIT
+  Copyright: Copyright (c) 2026 ArtCraft Team and the WordCraft contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+yazi
+  File:      installer/app/assets/icons/yazi.png
+  Source:    https://github.com/sxyazi/yazi (assets/logo.png)
+  Licence:   MIT
+  Copyright: Copyright (c) 2023 - sxyazi
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+zellij
+  File:      installer/app/assets/icons/zellij.png
+  Source:    https://github.com/zellij-org/zellij (assets/logo.png)
+  Licence:   MIT
+  Copyright: Copyright (c) 2020 Zellij contributors
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+zoxide
+  File:      installer/app/assets/icons/zoxide.png
+  Source:    https://github.com/ajeetdsouza/zoxide (contrib/logo-*.svg)
+  Licence:   MIT
+  Copyright: Copyright 2020 Ajeet D'Souza
+  Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+============================================================
+6. Rust crates
+============================================================
+
+Crates compiled into winosrust.exe for x86_64-pc-windows-msvc.
+Slint is used under LicenseRef-Slint-Royalty-free-2.0; the About dialog shows
+the AboutSlint attribution that licence asks for.
+
+accesskit 0.25.2 - MIT OR Apache-2.0
+accesskit_consumer 0.39.3 - MIT OR Apache-2.0
+accesskit_windows 0.35.3 - MIT OR Apache-2.0
+accesskit_winit 0.34.3 - Apache-2.0
+adler2 2.0.1 - 0BSD OR MIT OR Apache-2.0
+allocator-api2 0.2.22 - MIT OR Apache-2.0
+arboard 3.7.0 - MIT OR Apache-2.0
+arrayref 0.3.9 - BSD-2-Clause
+arrayvec 0.7.9 - MIT OR Apache-2.0
+base64 0.23.1 - MIT OR Apache-2.0
+bitflags 2.13.2 - MIT OR Apache-2.0
+bytemuck 1.25.2 - Zlib OR Apache-2.0 OR MIT
+byteorder-lite 0.1.0 - Unlicense OR MIT
+cfg-if 1.0.5 - MIT OR Apache-2.0
+chrono 0.4.46 - MIT OR Apache-2.0
+clipboard-win 5.5.1 - BSL-1.0
+clru 0.6.3 - MIT
+color_quant 1.1.0 - MIT
+const-field-offset 0.2.1 - MIT OR Apache-2.0
+crc32fast 1.5.6 - MIT OR Apache-2.0
+critical-section 1.2.0 - MIT OR Apache-2.0
+crossbeam-channel 0.5.17 - MIT OR Apache-2.0
+crossbeam-utils 0.8.23 - MIT OR Apache-2.0
+cursor-icon 1.2.0 - MIT OR Apache-2.0 OR Zlib
+data-url 0.3.2 - MIT OR Apache-2.0
+derive_more 2.1.1 - MIT
+dpi 0.1.2 - Apache-2.0 AND MIT
+either 1.19.0 - MIT OR Apache-2.0
+equivalent 1.0.3 - Apache-2.0 OR MIT
+error-code 3.4.0 - BSL-1.0
+euclid 0.22.14 - MIT OR Apache-2.0
+fdeflate 0.3.7 - MIT OR Apache-2.0
+field-offset 0.3.7 - MIT OR Apache-2.0
+fixed_decimal 0.7.3 - Unicode-3.0
+flate2 1.1.11 - MIT OR Apache-2.0
+float-cmp 0.9.0 - MIT
+foldhash 0.2.0 - Zlib
+font-types 0.12.7 - MIT OR Apache-2.0
+fontdb 0.24.0 - MIT
+fontique 0.12.0 - Apache-2.0 OR MIT
+form_urlencoded 1.2.3 - MIT OR Apache-2.0
+gif 0.14.2 - MIT OR Apache-2.0
+harfrust 0.12.0 - MIT
+hashbrown 0.16.1 - MIT OR Apache-2.0
+hashbrown 0.17.2 - MIT OR Apache-2.0
+htmlparser 0.2.1 - MIT OR Apache-2.0
+i-slint-backend-selector 1.19.1 - GPL-3.0-only OR
+LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+i-slint-backend-winit 1.19.1 - GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0
+OR LicenseRef-Slint-Software-3.0
+i-slint-common 1.19.1 - GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR
+LicenseRef-Slint-Software-3.0
+i-slint-core 1.19.1 - GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR
+LicenseRef-Slint-Software-3.0
+i-slint-renderer-software 1.19.1 - GPL-3.0-only OR
+LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+icu_collections 2.4.0 - Unicode-3.0
+icu_decimal 2.4.0 - Unicode-3.0
+icu_decimal_data 2.4.0 - Unicode-3.0
+icu_locale_core 2.4.0 - Unicode-3.0
+icu_locale_fallback 2.4.0 - Unicode-3.0
+icu_locale_fallback_data 2.4.0 - Unicode-3.0
+icu_normalizer 2.4.0 - Unicode-3.0
+icu_normalizer_data 2.4.0 - Unicode-3.0
+icu_properties 2.4.0 - Unicode-3.0
+icu_properties_data 2.4.0 - Unicode-3.0
+icu_provider 2.4.0 - Unicode-3.0
+icu_segmenter 2.4.0 - Unicode-3.0
+icu_segmenter_data 2.4.0 - Unicode-3.0
+idna 1.1.0 - MIT OR Apache-2.0
+idna_adapter 1.2.2 - Apache-2.0 OR MIT
+image 0.25.10 - MIT OR Apache-2.0
+image-webp 0.2.5 - MIT OR Apache-2.0
+imagesize 0.15.0 - MIT
+imgref 1.12.3 - CC0-1.0 OR Apache-2.0
+itertools 0.15.0 - MIT OR Apache-2.0
+itoa 1.0.19 - MIT OR Apache-2.0
+keyboard-types 0.8.3 - MIT OR Apache-2.0
+kurbo 0.13.2 - Apache-2.0 OR MIT
+libm 0.2.16 - MIT
+linebender_resource_handle 0.1.1 - Apache-2.0 OR MIT
+litemap 0.8.3 - Unicode-3.0
+log 0.4.35 - MIT OR Apache-2.0
+lyon_algorithms 1.0.22 - MIT OR Apache-2.0
+lyon_extra 1.1.0 - MIT OR Apache-2.0
+lyon_geom 1.0.20 - MIT OR Apache-2.0
+lyon_path 1.0.19 - MIT OR Apache-2.0
+memchr 2.8.4 - Unlicense OR MIT
+memmap2 0.9.12 - MIT OR Apache-2.0
+memoffset 0.9.1 - MIT
+miniz_oxide 0.8.9 - MIT OR Zlib OR Apache-2.0
+miniz_oxide 0.9.1 - MIT OR Zlib OR Apache-2.0
+moxcms 0.8.2 - BSD-3-Clause OR Apache-2.0
+muda 0.21.2 - Apache-2.0 OR MIT
+num-traits 0.2.19 - MIT OR Apache-2.0
+once_cell 1.21.4 - MIT OR Apache-2.0
+parlance 0.1.2 - Apache-2.0 OR MIT
+parley 0.12.0 - Apache-2.0 OR MIT
+parley_data 0.12.0 - Apache-2.0 OR MIT
+parley_emoji 0.12.0 - MIT
+parley_engine 0.12.0 - Apache-2.0 OR MIT
+percent-encoding 2.3.2 - MIT OR Apache-2.0
+pico-args 0.5.0 - MIT
+pin-project 1.2.0 - Apache-2.0 OR MIT
+pin-project-lite 0.2.19 - Apache-2.0 OR MIT
+pin-weak 1.1.0 - MIT
+png 0.18.1 - MIT OR Apache-2.0
+polycool 0.4.0 - MIT OR Apache-2.0
+portable-atomic 1.15.0 - Apache-2.0 OR MIT
+potential_utf 0.1.6 - Unicode-3.0
+pulldown-cmark 0.13.6 - MIT
+pxfm 0.2.4 - BSD-3-Clause OR Apache-2.0
+quick-error 2.0.1 - MIT/Apache-2.0
+raw-window-handle 0.6.2 - MIT OR Apache-2.0 OR Zlib
+read-fonts 0.41.0 - MIT OR Apache-2.0
+read-fonts 0.47.0 - MIT OR Apache-2.0
+resvg 0.49.0 - Apache-2.0 OR MIT
+rgb 0.8.53 - MIT
+roxmltree 0.21.3 - MIT OR Apache-2.0
+scoped-tls-hkt 0.1.5 - MIT/Apache-2.0
+scopeguard 1.2.0 - MIT OR Apache-2.0
+serde 1.0.230 - MIT OR Apache-2.0
+serde_core 1.0.230 - MIT OR Apache-2.0
+serde_json 1.0.157 - MIT OR Apache-2.0
+serde_spanned 1.1.3 - MIT OR Apache-2.0
+simd-adler32 0.3.10 - MIT
+simplecss 0.2.2 - Apache-2.0 OR MIT
+siphasher 1.0.6 - MIT OR Apache-2.0
+skrifa 0.44.0 - MIT OR Apache-2.0
+skrifa 0.50.0 - MIT OR Apache-2.0
+slab 0.4.12 - MIT
+slint 1.19.1 - GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR
+LicenseRef-Slint-Software-3.0
+slotmap 1.1.1 - Zlib
+smallvec 1.16.7 - MIT OR Apache-2.0
+smol_str 0.2.2 - MIT OR Apache-2.0
+softbuffer 0.4.8 - MIT OR Apache-2.0
+stable_deref_trait 1.2.1 - MIT OR Apache-2.0
+static_assertions 1.1.0 - MIT OR Apache-2.0
+strict-num 0.1.1 - MIT
+strum 0.28.0 - MIT
+svgtypes 0.16.2 - Apache-2.0 OR MIT
+swash 0.2.11 - Apache-2.0 OR MIT
+sys-locale 0.3.2 - MIT OR Apache-2.0
+taffy 0.15.1 - MIT
+thiserror 2.0.24 - MIT OR Apache-2.0
+tiny-skia 0.12.0 - BSD-3-Clause
+tiny-skia-path 0.12.0 - BSD-3-Clause
+tinystr 0.8.5 - Unicode-3.0
+tinyvec 1.13.3 - Zlib OR Apache-2.0 OR MIT
+toml 1.2.3+spec-1.1.0 - MIT OR Apache-2.0
+toml_datetime 1.1.3+spec-1.1.0 - MIT OR Apache-2.0
+toml_parser 1.1.7+spec-1.1.0 - MIT OR Apache-2.0
+toml_writer 1.2.0+spec-1.1.0 - MIT OR Apache-2.0
+tracing 0.1.45 - MIT
+tracing-core 0.1.37 - MIT
+unicase 2.10.0 - MIT OR Apache-2.0
+unicode-bidi 0.3.18 - MIT OR Apache-2.0
+unicode-linebreak 0.1.5 - Apache-2.0
+unicode-script 0.5.9 - MIT OR Apache-2.0
+unicode-segmentation 1.14.0 - MIT OR Apache-2.0
+unicode-vo 0.1.0 - MIT/Apache-2.0
+url 2.5.9 - MIT OR Apache-2.0
+usvg 0.49.0 - Apache-2.0 OR MIT
+utf8_iter 1.1.0 - Apache-2.0 OR MIT
+utf_types 1.0.0 - Apache-2.0 OR MIT
+uuid 1.30.0 - Apache-2.0 OR MIT
+vtable 0.5.1 - MIT OR Apache-2.0
+webbrowser 1.2.9 - MIT OR Apache-2.0
+weezl 0.1.12 - MIT OR Apache-2.0
+windows 0.62.2 - MIT OR Apache-2.0
+windows-collections 0.3.2 - MIT OR Apache-2.0
+windows-core 0.62.2 - MIT OR Apache-2.0
+windows-future 0.3.2 - MIT OR Apache-2.0
+windows-link 0.2.1 - MIT OR Apache-2.0
+windows-numerics 0.3.1 - MIT OR Apache-2.0
+windows-result 0.4.1 - MIT OR Apache-2.0
+windows-strings 0.5.1 - MIT OR Apache-2.0
+windows-sys 0.52.0 - MIT OR Apache-2.0
+windows-sys 0.61.2 - MIT OR Apache-2.0
+windows-targets 0.52.6 - MIT OR Apache-2.0
+windows-threading 0.2.1 - MIT OR Apache-2.0
+windows_x86_64_msvc 0.52.6 - MIT OR Apache-2.0
+winit 0.30.13 - Apache-2.0
+winnow 1.0.5 - MIT
+writeable 0.6.4 - Unicode-3.0
+xmlwriter 0.1.0 - MIT
+yazi 0.2.2 - Apache-2.0 OR MIT
+yoke 0.8.4 - Unicode-3.0
+zeno 0.3.3 - Apache-2.0 OR MIT
+zerofrom 0.1.8 - Unicode-3.0
+zerotrie 0.2.5 - Unicode-3.0
+zerovec 0.11.9 - Unicode-3.0
+zmij 1.0.23 - MIT
+zune-core 0.5.6 - MIT OR Apache-2.0 OR Zlib
+zune-jpeg 0.5.19 - MIT OR Apache-2.0 OR Zlib
+
+============================================================
+7. Other crates in Cargo.lock
+============================================================
+
+Not compiled into winosrust.exe: build tools, test tools and other platforms.
+
+ab_glyph 0.2.33
+ab_glyph_rasterizer 0.1.10
+accesskit_atspi_common 0.21.2
+accesskit_ios 0.3.0
+accesskit_macos 0.27.3
+accesskit_unix 0.24.2
+ahash 0.8.17
+aho-corasick 1.1.5
+android-activity 0.6.2
+android_system_properties 0.1.7
+annotate-snippets 0.12.18
+anstyle 1.0.15
+as-raw-xcb-connection 1.0.1
+ash 0.38.0+1.3.281
+async-broadcast 0.7.2
+async-channel 2.5.0
+async-executor 1.14.1
+async-io 2.7.0
+async-lock 3.5.0
+async-process 2.6.0
+async-recursion 1.2.0
+async-signal 0.2.15
+async-task 4.8.0
+async-trait 0.1.92
+atomic-waker 1.1.2
+atspi 0.29.0
+atspi-common 0.13.0
+atspi-proxies 0.13.0
+autocfg 1.5.2
+bincode 2.0.1
+bindgen 0.73.2
+bit-set 0.10.0
+bit-vec 0.9.1
+bitflags 1.3.2
+block2 0.5.1
+block2 0.6.2
+blocking 1.7.0
+borsh 1.9.0
+bumpalo 3.20.4
+by_address 1.2.1
+bytemuck_derive 1.12.1
+bytes 1.12.2
+calloop 0.13.0
+calloop 0.14.5
+calloop-wayland-source 0.3.0
+calloop-wayland-source 0.4.2
+cc 1.16.0
+cexpr 0.6.0
+cfg_aliases 0.2.2
+cgl 0.3.2
+clang-sys 1.9.1
+codespan-reporting 0.13.1
+concurrent-queue 2.5.0
+const-field-offset-macro 0.2.1
+convert_case 0.10.0
+core-foundation 0.9.4
+core-foundation-sys 0.8.7
+core-graphics 0.23.2
+core-graphics-types 0.1.3
+countme 3.0.1
+crossbeam-deque 0.8.8
+crossbeam-epoch 0.9.21
+crunchy 0.2.4
+ctor 0.10.1
+derive_more-impl 2.1.1
+dispatch 0.2.0
+dispatch2 0.3.1
+displaydoc 0.2.7
+dlib 0.5.3
+document-features 0.2.12
+downcast-rs 1.2.1
+drm 0.14.1
+drm-ffi 0.9.1
+drm-fourcc 2.2.0
+drm-sys 0.8.1
+dtor 0.8.1
+endi 1.1.1
+enumflags2 0.7.12
+enumflags2_derive 0.7.12
+errno 0.3.15
+event-listener 5.4.2
+event-listener-strategy 0.5.4
+fastrand 2.5.0
+filetime 0.2.30
+find-msvc-tools 0.1.18
+foreign-types 0.5.0
+foreign-types-macros 0.2.4
+foreign-types-shared 0.3.1
+futures 0.3.34
+futures-channel 0.3.34
+futures-core 0.3.34
+futures-executor 0.3.34
+futures-io 0.3.34
+futures-lite 2.7.0
+futures-macro 0.3.34
+futures-sink 0.3.34
+futures-task 0.3.34
+futures-util 0.3.34
+gethostname 1.1.0
+getrandom 0.4.4
+gl_generator 0.14.0
+glob 0.3.4
+glow 0.18.0
+glutin 0.32.3
+glutin-winit 0.5.0
+glutin_egl_sys 0.7.1
+glutin_glx_sys 0.6.1
+glutin_wgl_sys 0.6.1
+gpu-allocator 0.28.0
+half 2.7.1
+hashbrown 0.14.5
+heck 0.5.0
+hermit-abi 0.3.9
+hermit-abi 0.5.3
+hex 0.4.3
+i-slint-backend-linuxkms 1.19.1
+i-slint-backend-testing 1.19.1
+i-slint-compiler 1.19.1
+i-slint-core-macros 1.19.1
+i-slint-renderer-skia 1.19.1
+iana-time-zone 0.1.65
+iana-time-zone-haiku 0.1.2
+icu_plurals 2.4.0
+icu_plurals_data 2.4.0
+indexmap 2.15.0
+input 0.10.0
+input-sys 1.19.0
+io-lifetimes 1.0.11
+jni 0.22.5
+jni-macros 0.22.5
+jni-sys 0.3.1
+jni-sys 0.4.1
+jni-sys-macros 0.4.1
+jobserver 0.1.36
+js-sys 0.3.108
+khronos_api 3.1.0
+lazy_static 1.5.1
+libc 0.2.192
+libloading 0.8.9
+libredox 0.1.25
+libseat 0.2.4
+libseat-sys 0.2.0
+libudev-sys 0.1.4
+linux-raw-sys 0.12.1
+linux-raw-sys 0.4.15
+linux-raw-sys 0.9.4
+litrs 1.1.0
+lock_api 0.4.14
+minimal-lexical 0.2.1
+naga 30.0.2
+naga-types 30.0.2
+natord 1.0.9
+ndk 0.9.0
+ndk-context 0.1.1
+ndk-sys 0.6.0+11769913
+nix 0.31.4
+nom 7.1.3
+num_enum 0.7.6
+num_enum_derive 0.7.6
+objc-sys 0.3.5
+objc2 0.5.3
+objc2 0.6.5
+objc2-app-kit 0.2.2
+objc2-app-kit 0.3.2
+objc2-cloud-kit 0.2.2
+objc2-contacts 0.2.2
+objc2-core-data 0.2.2
+objc2-core-foundation 0.3.2
+objc2-core-graphics 0.3.2
+objc2-core-image 0.2.2
+objc2-core-location 0.2.2
+objc2-core-text 0.3.2
+objc2-encode 4.1.0
+objc2-foundation 0.2.2
+objc2-foundation 0.3.2
+objc2-io-surface 0.3.2
+objc2-link-presentation 0.2.2
+objc2-metal 0.2.2
+objc2-metal 0.3.2
+objc2-quartz-core 0.2.2
+objc2-quartz-core 0.3.2
+objc2-symbols 0.2.2
+objc2-ui-kit 0.2.2
+objc2-ui-kit 0.3.2
+objc2-uniform-type-identifiers 0.2.2
+objc2-user-notifications 0.2.2
+orbclient 0.3.55
+ordered-float 5.5.1
+ordered-stream 0.2.1
+owned_ttf_parser 0.25.3
+parking 2.2.1
+parking_lot 0.12.5
+parking_lot_core 0.9.12
+phf 0.14.0
+phf_generator 0.14.0
+phf_macros 0.14.0
+phf_shared 0.14.0
+pin-project-internal 1.2.0
+pin-utils 0.1.1
+piper 0.2.5
+pkg-config 0.3.34
+plain 0.2.3
+polling 3.12.0
+portable-atomic-util 0.2.8
+presser 0.3.1
+prettyplease 0.3.1
+proc-macro-crate 3.5.0
+proc-macro2 1.0.107
+profiling 1.0.18
+quick-xml 0.41.0
+quote 1.0.47
+r-efi 7.2.0
+range-alloc 0.1.5
+raw-window-metal 1.1.0
+rayon 1.12.0
+rayon-core 1.13.0
+redox_syscall 0.4.1
+redox_syscall 0.5.18
+redox_syscall 0.9.5
+regex 1.13.2
+regex-automata 0.4.19
+regex-syntax 0.8.12
+renderdoc-sys 1.1.0
+rowan 0.17.0
+rspolib 0.1.2
+rustc-hash 1.1.0
+rustc-hash 2.1.5
+rustc_version 0.4.1
+rustix 0.38.44
+rustix 1.1.7
+rustversion 1.0.23
+scoped-tls 1.0.1
+sctk-adwaita 0.10.1
+semver 1.0.28
+serde_derive 1.0.230
+serde_repr 0.1.21
+shlex 2.0.1
+signal-hook-registry 1.4.9
+simd_cesu8 1.2.1
+simdutf8 0.1.5
+skia-bindings 0.157.0
+skia-safe 0.157.0
+slint-build 1.19.1
+slint-macros 1.19.1
+smithay-client-toolkit 0.19.2
+smithay-client-toolkit 0.20.0
+smithay-clipboard 0.7.3
+smol_str 0.3.7
+snafu 0.8.9
+snafu-derive 0.8.9
+spin_on 0.1.1
+spirv 0.4.0+sdk-1.4.341.0
+strum_macros 0.28.0
+syn 2.0.119
+syn 3.0.10
+synstructure 0.14.0
+tar 0.4.47
+tempfile 3.27.0
+text-size 1.1.1
+thiserror 1.0.69
+thiserror-impl 1.0.69
+thiserror-impl 2.0.24
+tiny-skia 0.11.4
+tiny-skia-path 0.11.4
+tiny-xlib 0.2.5
+tokio 1.55.0
+toml_edit 0.25.22+spec-1.1.0
+tracing-attributes 0.1.32
+ttf-parser 0.25.1
+typed-index-collections 3.5.0
+udev 0.9.3
+uds_windows 1.2.1
+unicode-ident 1.0.27
+unicode-width 0.2.3
+unicode-xid 0.2.6
+unty 0.0.4
+version_check 0.9.5
+vtable-macro 0.5.1
+wasm-bindgen 0.2.131
+wasm-bindgen-futures 0.4.81
+wasm-bindgen-macro 0.2.131
+wasm-bindgen-macro-support 0.2.131
+wasm-bindgen-shared 0.2.131
+wayland-backend 0.3.17
+wayland-client 0.31.15
+wayland-csd-frame 0.3.0
+wayland-cursor 0.31.14
+wayland-protocols 0.32.13
+wayland-protocols-experimental 20250721.0.1
+wayland-protocols-misc 0.3.12
+wayland-protocols-plasma 0.3.12
+wayland-protocols-wlr 0.3.12
+wayland-scanner 0.31.11
+wayland-sys 0.31.11
+web-sys 0.3.108
+web-time 1.1.0
+wgpu 30.0.2
+wgpu-core 30.0.2
+wgpu-core-deps-apple 30.0.2
+wgpu-core-deps-windows-linux-android 30.0.2
+wgpu-hal 30.0.2
+wgpu-naga-bridge 30.0.2
+wgpu-types 30.0.2
+windows-implement 0.60.2
+windows-interface 0.59.3
+windows-link 0.100.0
+windows-link 0.101.0
+windows-sys 0.101.0
+windows-sys 0.48.0
+windows-sys 0.59.0
+windows-targets 0.48.5
+windows_aarch64_gnullvm 0.48.5
+windows_aarch64_gnullvm 0.52.6
+windows_aarch64_msvc 0.48.5
+windows_aarch64_msvc 0.52.6
+windows_i686_gnu 0.48.5
+windows_i686_gnu 0.52.6
+windows_i686_gnullvm 0.52.6
+windows_i686_msvc 0.48.5
+windows_i686_msvc 0.52.6
+windows_x86_64_gnu 0.48.5
+windows_x86_64_gnu 0.52.6
+windows_x86_64_gnullvm 0.48.5
+windows_x86_64_gnullvm 0.52.6
+windows_x86_64_msvc 0.48.5
+winresource 0.1.34
+write-fonts 0.50.0
+x11-dl 2.21.0
+x11rb 0.13.2
+x11rb-protocol 0.13.2
+xattr 1.7.0
+xcursor 0.3.12
+xkbcommon 0.9.0
+xkbcommon-dl 0.4.2
+xkeysym 0.2.1
+xml-rs 0.8.29
+yeslogic-fontconfig-sys 6.0.2
+yoke-derive 0.8.4
+zbus 5.19.0
+zbus-lockstep 0.5.2
+zbus-lockstep-macros 0.5.2
+zbus_macros 5.19.0
+zbus_names 4.3.5
+zbus_xml 5.2.1
+zcheapstr 1.4.0
+zerocopy 0.8.66
+zerocopy-derive 0.8.66
+zerofrom-derive 0.1.8
+zerovec-derive 0.11.7
+zlib-rs 0.6.10
+zvariant 5.15.1
+zvariant_derive 5.15.1
+zvariant_utils 4.2.0

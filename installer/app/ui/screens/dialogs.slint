@@ -1,9 +1,8 @@
-import { ScrollView, AboutSlint } from "std-widgets.slint";
+import { ListView, AboutSlint } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Wizard } from "../wizard.slint";
 import { Icon, Icons, Logo } from "../components/icons.slint";
 import { Button, ButtonKind } from "../components/button.slint";
-import { Credits } from "../components/credits.slint";
 
 component Scrim inherits Rectangle {
     in property <string> label;
@@ -11,6 +10,7 @@ component Scrim inherits Rectangle {
     in property <length> card-height;
     callback close();
     callback swap();
+    callback key(KeyEvent) -> EventResult;
     background: rgba(0, 0, 0, 0.42);
 
     TouchArea { }
@@ -24,7 +24,7 @@ component Scrim inherits Rectangle {
                 root.swap();
                 return accept;
             }
-            return reject;
+            return root.key(event);
         }
         VerticalLayout {
             alignment: center;
@@ -91,6 +91,11 @@ export component UndoDialog inherits Rectangle {
                 color: Theme.text;
                 wrap: word-wrap;
             }
+            if Wizard.removed-appx != "": Text {
+                text: @tr("Las apps preinstaladas que se quitaron no vuelven con Deshacer: {}. Se pueden volver a instalar desde la Microsoft Store.", Wizard.removed-appx);
+                color: Theme.text;
+                wrap: word-wrap;
+            }
             Text {
                 text: @tr("Para quitar una app, desinstálala desde Configuración de Windows.");
                 font-size: 13px;
@@ -104,7 +109,6 @@ export component UndoDialog inherits Rectangle {
                 confirm := Button {
                     text: @tr("Deshacer");
                     icon: Icons.undo;
-                    kind: ButtonKind.primary;
                     clicked => {
                         Wizard.undo-open = false;
                         Wizard.undo();
@@ -125,36 +129,23 @@ export component UndoDialog inherits Rectangle {
     }
 }
 
-component Notice inherits VerticalLayout {
-    in property <string> title;
-    in property <string> text;
-    spacing: 2px;
-    accessible-role: AccessibleRole.text;
-    accessible-label: title + ". " + text;
-    Text {
-        text: root.title;
-        font-weight: 600;
-        color: Theme.text;
-        wrap: word-wrap;
-    }
-    Text {
-        text: root.text;
-        font-size: 13px;
-        color: Theme.text2;
-        wrap: word-wrap;
-    }
-}
-
-component Heading inherits Text {
-    font-size: 15px;
-    font-weight: 600;
-    color: Theme.text;
+component Trademark inherits Text {
+    font-size: 12px;
+    color: Theme.text2;
+    wrap: word-wrap;
 }
 
 export component AboutDialog inherits Rectangle {
+    property <length> line: 15px;
+    property <length> bottom: Math.min(0px, notices.visible-height - Wizard.notice-lines.length * root.line);
+
+    function scroll-to(y: length) {
+        Wizard.about-scroll = Math.max(root.bottom, Math.min(0px, y));
+    }
+
     Scrim {
         label: @tr("Acerca de y licencias");
-        card-width: 620px;
+        card-width: 720px;
         card-height: 600px;
         close => {
             Wizard.about-open = false;
@@ -162,9 +153,37 @@ export component AboutDialog inherits Rectangle {
         swap => {
             close.focus();
         }
+        key(event) => {
+            if event.text == Key.DownArrow {
+                root.scroll-to(Wizard.about-scroll - 3 * root.line);
+                return accept;
+            }
+            if event.text == Key.UpArrow {
+                root.scroll-to(Wizard.about-scroll + 3 * root.line);
+                return accept;
+            }
+            if event.text == Key.PageDown {
+                root.scroll-to(Wizard.about-scroll - notices.visible-height + 2 * root.line);
+                return accept;
+            }
+            if event.text == Key.PageUp {
+                root.scroll-to(Wizard.about-scroll + notices.visible-height - 2 * root.line);
+                return accept;
+            }
+            if event.text == Key.Home {
+                root.scroll-to(0px);
+                return accept;
+            }
+            if event.text == Key.End {
+                root.scroll-to(root.bottom);
+                return accept;
+            }
+            return reject;
+        }
         VerticalLayout {
             HorizontalLayout {
-                padding: 20px;
+                padding: 18px;
+                padding-left: 20px;
                 padding-bottom: 12px;
                 spacing: 12px;
                 VerticalLayout {
@@ -189,90 +208,55 @@ export component AboutDialog inherits Rectangle {
                         color: Theme.text2;
                     }
                 }
+                VerticalLayout {
+                    alignment: center;
+                    AboutSlint {
+                        width: 130px;
+                        height: 92px;
+                    }
+                }
+            }
+            VerticalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-bottom: 12px;
+                spacing: 4px;
+                Text {
+                    text: @tr("WinOSRust no es un proyecto de Microsoft ni está afiliado a Microsoft. Windows es una marca de Microsoft Corporation.");
+                    font-size: 13px;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                Trademark {
+                    text: @tr("Los nombres y logotipos pertenecen a sus dueños. WinOSRust no está afiliado a ninguno de ellos ni cuenta con su respaldo.");
+                }
+                Trademark {
+                    text: @tr("Firefox y el logotipo de Firefox son marcas comerciales de la Mozilla Foundation en EE. UU. y otros países.");
+                }
+                Trademark {
+                    text: @tr("Abajo, los avisos completos: WinUtil, winget, cada icono y cada biblioteca de Rust, con su licencia. Flechas, Re Pág, Av Pág, Inicio y Fin para moverte.");
+                }
             }
             Rectangle {
                 height: 1px;
                 background: Theme.stroke;
             }
-            ScrollView {
+            notices := ListView {
                 vertical-stretch: 1;
-                VerticalLayout {
-                    padding: 20px;
-                    spacing: 12px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        VerticalLayout {
-                            alignment: start;
-                            padding-top: 2px;
-                            Icon {
-                                commands: Icons.info;
-                                color: Theme.accent;
-                            }
-                        }
-                        Text {
-                            horizontal-stretch: 1;
-                            text: @tr("WinOSRust no es un proyecto de Microsoft ni está afiliado a Microsoft. Windows es una marca de Microsoft Corporation.");
-                            color: Theme.text;
-                            wrap: word-wrap;
-                        }
-                    }
-                    Heading {
-                        text: @tr("Avisos de terceros");
-                    }
-                    Notice {
-                        title: @tr("WinUtil · MIT");
-                        text: @tr("Copyright (c) 2022 CT Tech Group LLC (Chris Titus Tech). Parte de los ajustes sale de WinUtil.");
-                    }
-                    Notice {
-                        title: @tr("Códigos de salida de winget · MIT");
-                        text: @tr("Copyright (c) Microsoft Corporation. La tabla de códigos de winget-cli traduce cada resultado.");
-                    }
-                    AboutSlint {
-                        preferred-height: 120px;
-                    }
-                    Heading {
-                        text: @tr("Iconos");
-                    }
+                content-y <=> Wizard.about-scroll;
+                accessible-role: list;
+                accessible-label: @tr("Avisos de terceros");
+                for text in Wizard.notice-lines: Rectangle {
+                    height: root.line;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: text;
                     Text {
-                        text: @tr("Los nombres y logotipos pertenecen a sus dueños. WinOSRust no está afiliado a ninguno de ellos ni cuenta con su respaldo.");
-                        font-size: 13px;
-                        color: Theme.text2;
-                        wrap: word-wrap;
-                    }
-                    Text {
-                        text: @tr("Firefox y el logotipo de Firefox son marcas comerciales de la Mozilla Foundation en EE. UU. y otros países.");
-                        font-size: 13px;
+                        x: 20px;
+                        text: text;
+                        font-family: Theme.mono;
+                        font-size: 11px;
                         color: Theme.text;
-                        wrap: word-wrap;
-                    }
-                    VerticalLayout {
-                        accessible-role: list;
-                        for credit in Credits.list: HorizontalLayout {
-                            spacing: 10px;
-                            accessible-role: list-item;
-                            accessible-label: credit.name + ", " + credit.license + ", " + credit.source;
-                            Text {
-                                width: 120px;
-                                text: credit.name;
-                                font-size: 12px;
-                                color: Theme.text;
-                                overflow: elide;
-                            }
-                            Text {
-                                width: 130px;
-                                text: credit.license;
-                                font-size: 12px;
-                                color: Theme.text2;
-                                overflow: elide;
-                            }
-                            Text {
-                                horizontal-stretch: 1;
-                                text: credit.source;
-                                font-size: 12px;
-                                color: Theme.text2;
-                                overflow: elide;
-                            }
-                        }
+                        vertical-alignment: center;
                     }
                 }
             }

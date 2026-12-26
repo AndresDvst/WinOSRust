@@ -115,6 +115,7 @@ impl Choices {
             state: StepState::Pending,
             detail: SharedString::new(),
             because: SharedString::new(),
+            because_kind: SharedString::new(),
             logo,
             icon,
             mono: mono.into(),

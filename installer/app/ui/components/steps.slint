@@ -71,34 +71,38 @@ export global Steps {
     }
 
     public pure function title(row: StepRow) -> string {
-        if row.kind == "restore" {
+        return Steps.named(row.kind, row.name);
+    }
+
+    public pure function named(kind: string, name: string) -> string {
+        if kind == "restore" {
             return @tr("Protección del sistema y punto de restauración");
         }
-        if row.kind == "tweaks" {
+        if kind == "tweaks" {
             return @tr("Ajustes del nivel {}", Wizard.levels[Wizard.level].name);
         }
-        if row.kind == "appx" {
-            return @tr("Quitar {} apps preinstaladas", row.name);
+        if kind == "appx" {
+            return @tr("Quitar {} apps preinstaladas", name);
         }
-        if row.kind == "drivers" {
-            return row.name;
+        if kind == "drivers" {
+            return name;
         }
-        if row.kind == "scoop" {
+        if kind == "scoop" {
             return @tr("scoop (Main y Extras)");
         }
-        if row.kind == "config" {
-            return @tr("Configurar {}", row.name);
+        if kind == "config" {
+            return @tr("Configurar {}", name);
         }
-        if row.kind == "uninstall" {
-            return @tr("Desinstalar {}", row.name);
+        if kind == "uninstall" {
+            return @tr("Desinstalar {}", name);
         }
-        if row.kind == "assoc" {
+        if kind == "assoc" {
             return @tr("Asociaciones de archivos");
         }
-        if row.kind == "summary" {
+        if kind == "summary" {
             return @tr("Resumen y tareas a mano");
         }
-        return row.name;
+        return name;
     }
 
     public pure function detail(row: StepRow) -> string {
@@ -106,7 +110,7 @@ export global Steps {
             return @tr("Ya estaba instalado.");
         }
         if row.state == StepState.skipped {
-            return @tr("Se saltó: depende de {}.", row.because);
+            return @tr("Se saltó: depende de {}.", Steps.named(row.because-kind, row.because));
         }
         return row.detail;
     }

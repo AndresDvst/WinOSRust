@@ -8,8 +8,9 @@ use slint::language::ColorScheme;
 use slint::platform::Key;
 use slint::{ComponentHandle, Model};
 use winosrust_app::choices::Choices;
+use winosrust_app::sys::fake;
 use winosrust_app::ui::{self, Options};
-use winosrust_app::{AppWindow, Palette, StepState, Wizard};
+use winosrust_app::{AppWindow, Outcome, Palette, StepState, Wizard};
 use winosrust_core::catalog::Catalog;
 use winosrust_core::rules::{Prompt, Themes};
 
@@ -38,6 +39,24 @@ fn state(wizard: &Wizard, id: &str) -> StepState {
         .find(|s| s.id == id)
         .unwrap_or_else(|| panic!("no step {id}"))
         .state
+}
+
+fn title(app: &AppWindow) -> String {
+    let wizard = app.global::<Wizard>();
+    app.global::<Outcome>()
+        .invoke_title(wizard.get_reboot_pending(), wizard.get_fail_count())
+        .to_string()
+}
+
+fn resume(h: &Harness) -> AppWindow {
+    let app = h.open(Options {
+        resume: true,
+        ..quiet()
+    });
+    h.advance(ms(50));
+    h.advance(ui::SPLASH);
+    h.advance(ms(400));
+    app
 }
 
 fn counter() -> (Rc<Cell<u32>>, Rc<Cell<u32>>) {
@@ -180,7 +199,24 @@ fn install_runs_fake_events_into_the_summary() {
 
     run_out(&h, &wizard);
     assert_eq!(wizard.get_screen(), ui::SUMMARY);
-    assert_eq!(wizard.get_done(), total);
+    assert!(wizard.get_reboot_pending());
+    let held: Vec<i32> = wizard.get_pending().iter().map(|p| p.number).collect();
+    assert_eq!(held, [7, 8, 9]);
+    let waiting = wizard
+        .get_steps()
+        .iter()
+        .filter(|s| s.state == StepState::Pending)
+        .count() as i32;
+    assert!(waiting > 0);
+    assert!(
+        wizard
+            .get_steps()
+            .iter()
+            .filter(|s| s.state == StepState::Pending)
+            .all(|s| s.phase >= 7)
+    );
+    assert_eq!(wizard.get_done(), total - waiting);
+    assert_eq!(title(&app), "Casi listo: falta reiniciar");
     assert_eq!(state(&wizard, "install:tinycorder"), StepState::Failed);
     let skipped: Vec<String> = wizard
         .get_steps()
@@ -200,10 +236,15 @@ fn install_runs_fake_events_into_the_summary() {
             + wizard.get_fail_count()
             + wizard.get_skip_count()
             + wizard.get_reboot_count(),
-        total
+        wizard.get_done()
     );
     wizard.invoke_back();
     assert_eq!(wizard.get_screen(), ui::SUMMARY);
+    let (reboots, seen) = counter();
+    wizard.on_reboot_now(move || seen.set(seen.get() + 1));
+    h.render();
+    h.click(921.0, 652.0);
+    assert_eq!(reboots.get(), 1);
     h.snapshot("s11");
     wizard.set_scroll(-2000.0);
     h.snapshot("s11-bottom");
@@ -286,16 +327,12 @@ fn undo_asks_before_it_runs() {
 #[test]
 fn resume_counts_down_and_continues() {
     let h = harness();
-    let app = h.open(Options {
-        resume: true,
-        ..quiet()
-    });
+    let app = resume(&h);
     let wizard = app.global::<Wizard>();
-    h.advance(ms(50));
-    h.advance(ui::SPLASH);
-    h.advance(ms(400));
     assert_eq!(wizard.get_screen(), ui::RESUME);
     assert_eq!(wizard.get_countdown(), 10);
+    assert!(!wizard.get_reboot_pending());
+    assert!(!wizard.get_resume_failed());
     let total = wizard.get_steps().row_count() as i32;
     assert!(wizard.get_done() > 0 && wizard.get_done() < total);
     h.snapshot("s10b");
@@ -317,19 +354,22 @@ fn resume_counts_down_and_continues() {
     assert_eq!(wizard.get_screen(), ui::PROGRESS);
     run_out(&h, &wizard);
     assert_eq!(wizard.get_screen(), ui::SUMMARY);
+    assert!(!wizard.get_reboot_pending());
+    assert_eq!(wizard.get_done(), total);
+    assert_eq!(wizard.get_fail_count(), 1);
+    assert_eq!(title(&app), "Terminado, con fallos");
+    assert_eq!(
+        app.global::<Outcome>().invoke_subtitle(false, 1),
+        "Revisa lo que falló y las tareas a mano."
+    );
+    h.snapshot("s11-resumed");
 }
 
 #[test]
 fn resume_continues_now_with_return() {
     let h = harness();
-    let app = h.open(Options {
-        resume: true,
-        ..quiet()
-    });
+    let app = resume(&h);
     let wizard = app.global::<Wizard>();
-    h.advance(ms(50));
-    h.advance(ui::SPLASH);
-    h.advance(ms(400));
     assert_eq!(wizard.get_screen(), ui::RESUME);
     h.key(Key::Return);
     assert_eq!(wizard.get_screen(), ui::PROGRESS);
@@ -404,37 +444,157 @@ fn options_come_from_the_core_command_line() {
 }
 
 #[test]
-fn a_pending_reboot_holds_the_interface_phases_until_the_rest_is_done() {
+fn summary_without_a_reboot_is_all_done() {
     let h = harness();
-    let app = preview(&h);
+    let app = h.open_past_splash(quiet());
     let wizard = app.global::<Wizard>();
-    wizard.invoke_install();
-    assert_eq!(wizard.get_screen(), ui::PROGRESS);
-    let mut started = Vec::new();
-    for _ in 0..400 {
-        if wizard.get_screen() != ui::PROGRESS {
-            break;
-        }
-        let current = wizard.get_current();
-        if !current.id.is_empty() && started.last() != Some(&current.id) {
-            started.push(current.id.clone());
-        }
-        h.advance(ui::TICK);
+    for update in fake::updates() {
+        wizard.invoke_driver_toggled(update.id.into());
     }
-    let phase = |id: &slint::SharedString| {
-        wizard
-            .get_steps()
-            .iter()
-            .find(|s| s.id == *id)
-            .map(|s| s.phase)
-            .unwrap_or_default()
-    };
-    let phases: Vec<i32> = started.iter().map(phase).collect();
-    let first_held = phases
-        .iter()
-        .position(|p| (7..=8).contains(p))
-        .expect("phases 7 and 8 run");
-    assert!(phases[first_held..].iter().all(|p| *p >= 7), "{phases:?}");
-    assert_eq!(state(&wizard, "drivers"), StepState::RebootNeeded);
+    wizard.invoke_go_to(ui::PREVIEW);
+    let total = wizard.get_plan_total();
+    let (reboots, seen) = counter();
+    wizard.on_reboot_now(move || seen.set(seen.get() + 1));
+    wizard.invoke_install();
+    run_out(&h, &wizard);
     assert_eq!(wizard.get_screen(), ui::SUMMARY);
+    assert!(!wizard.get_reboot_pending());
+    assert_eq!(wizard.get_reboot_count(), 0);
+    assert_eq!(wizard.get_done(), total);
+    assert_eq!(title(&app), "Terminado, con fallos");
+
+    wizard.invoke_retry("tinycorder".into());
+    run_out(&h, &wizard);
+    assert_eq!(wizard.get_screen(), ui::SUMMARY);
+    assert_eq!(wizard.get_fail_count(), 0);
+    assert_eq!(title(&app), "Todo listo");
+    assert_ne!(
+        app.global::<Outcome>().invoke_subtitle(false, 0),
+        "Revisa lo que falló y las tareas a mano."
+    );
+    h.render();
+    h.click(921.0, 652.0);
+    assert_eq!(reboots.get(), 0);
+    h.snapshot("s11-done");
+}
+
+#[test]
+fn resume_without_a_plan_says_so() {
+    let h = harness();
+    let app = h.open(Options {
+        resume: true,
+        ..quiet()
+    });
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_pick("interface".into(), "smooth".into());
+    wizard.invoke_toggled("smooth-search".into());
+    wizard.invoke_pick("interface".into(), "norbanner".into());
+    h.advance(ms(50));
+    h.advance(ui::SPLASH);
+    h.advance(ms(400));
+    assert_eq!(wizard.get_screen(), ui::RESUME);
+    assert!(wizard.get_resume_failed());
+    h.snapshot("s10b-error");
+    h.advance(Duration::from_secs(11));
+    assert_eq!(wizard.get_screen(), ui::RESUME);
+    h.key(Key::Return);
+    assert_eq!(wizard.get_screen(), ui::RESUME);
+    wizard.invoke_resume_now();
+    assert_eq!(wizard.get_screen(), ui::RESUME);
+}
+
+#[test]
+fn removed_appx_are_named_in_the_preview_and_the_undo_dialog() {
+    let h = harness();
+    let app = h.open_past_splash(quiet());
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_appx_toggled(0);
+    wizard.invoke_appx_toggled(3);
+    wizard.invoke_go_to(ui::PREVIEW);
+    assert_eq!(wizard.get_removed_appx(), "Noticias y Clipchamp");
+    wizard.set_scroll(-2000.0);
+    h.snapshot("s09-appx");
+    wizard.set_scroll(0.0);
+    wizard.invoke_install();
+    run_out(&h, &wizard);
+    wizard.set_undo_open(true);
+    h.render();
+    h.snapshot("s11-undo-appx");
+    assert_eq!(wizard.get_removed_appx(), "Noticias y Clipchamp");
+    wizard.set_undo_open(false);
+    wizard.invoke_retry("tinycorder".into());
+    run_out(&h, &wizard);
+    assert_eq!(wizard.get_removed_appx(), "Noticias y Clipchamp");
+}
+
+#[test]
+fn about_scrolls_with_the_keyboard() {
+    let h = harness();
+    let app = h.open_past_splash(quiet());
+    let wizard = app.global::<Wizard>();
+    let lines: Vec<String> = wizard
+        .get_notice_lines()
+        .iter()
+        .map(|l| l.to_string())
+        .collect();
+    assert!(lines.len() > 1000);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l == "Copyright (c) 2022 CT Tech Group LLC")
+    );
+    wizard.invoke_about();
+    h.render();
+    assert_eq!(wizard.get_about_scroll(), 0.0);
+    h.key(Key::DownArrow);
+    let down = wizard.get_about_scroll();
+    assert!(down < 0.0, "{down}");
+    h.key(Key::PageDown);
+    let page = wizard.get_about_scroll();
+    assert!(page < down - 100.0, "{page}");
+    h.key(Key::UpArrow);
+    assert!(wizard.get_about_scroll() > page);
+    h.key(Key::End);
+    let end = wizard.get_about_scroll();
+    assert!(end < -10000.0, "{end}");
+    h.key(Key::PageDown);
+    assert_eq!(wizard.get_about_scroll(), end);
+    h.key(Key::PageUp);
+    assert!(wizard.get_about_scroll() > end);
+    h.key(Key::Home);
+    assert_eq!(wizard.get_about_scroll(), 0.0);
+    h.key(Key::UpArrow);
+    assert_eq!(wizard.get_about_scroll(), 0.0);
+    assert!(wizard.get_about_open());
+}
+
+#[test]
+fn closing_a_dialog_gives_focus_back_to_its_opener() {
+    let h = harness();
+    let app = h.open_past_splash(quiet());
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_next();
+    h.render();
+    h.click(82.0, 657.0);
+    assert!(wizard.get_about_open());
+    h.render();
+    h.key(Key::Escape);
+    assert!(!wizard.get_about_open());
+    h.render();
+    h.key(Key::Return);
+    assert!(wizard.get_about_open());
+    assert_eq!(wizard.get_screen(), 2);
+    h.key(Key::Escape);
+
+    wizard.invoke_go_to(ui::PREVIEW);
+    wizard.invoke_install();
+    run_out(&h, &wizard);
+    h.render();
+    wizard.set_undo_open(true);
+    h.render();
+    h.key(Key::Escape);
+    assert!(!wizard.get_undo_open());
+    h.render();
+    h.key(Key::Return);
+    assert!(wizard.get_undo_open());
 }

@@ -99,6 +99,7 @@ export struct StepRow {
     state: StepState,
     detail: string,
     because: string,
+    because-kind: string,
     logo: LogoKind,
     icon: image,
     mono: string,
@@ -205,6 +206,11 @@ export global Wizard {
     in property <int> skip-count;
     in property <int> reboot-count;
     in property <int> countdown;
+    in property <bool> reboot-pending;
+    in property <bool> resume-failed;
+    in property <string> removed-appx;
+    in property <[string]> notice-lines;
+    in-out property <length> about-scroll;
     in property <[PhaseCount]> pending;
     in-out property <bool> undo-open;
 

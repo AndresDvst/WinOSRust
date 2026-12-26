@@ -80,6 +80,7 @@ component RailItem inherits Rectangle {
 export component Rail inherits Rectangle {
     in property <int> current;
     in property <bool> locked;
+    in property <bool> about-open;
     callback about();
     width: 212px;
     accessible-role: list;
@@ -134,8 +135,14 @@ export component Rail inherits Rectangle {
             }
         }
         if !root.locked: HorizontalLayout {
+            property <bool> open: root.about-open;
+            changed open => {
+                if !self.open {
+                    about-button.focus();
+                }
+            }
             alignment: start;
-            Button {
+            about-button := Button {
                 text: @tr("Acerca de y licencias");
                 kind: ButtonKind.subtle;
                 size: ButtonSize.small;

@@ -2,9 +2,12 @@ use std::collections::BTreeSet;
 
 use slint::{ModelRc, SharedString, VecModel};
 use winosrust_core::catalog::Hardware;
-use winosrust_core::run::StepStatus;
 
 use crate::{Appx, Check, Level, Status};
+
+mod executor;
+
+pub use executor::Executor;
 
 fn check(status: Status, title: &str, detail: &str, word: &str) -> Check {
     Check {
@@ -226,24 +229,4 @@ pub fn picked() -> BTreeSet<String> {
     .into_iter()
     .map(String::from)
     .collect()
-}
-
-pub fn outcome(step: &str, retried: bool) -> (StepStatus, &'static str) {
-    match step {
-        "drivers" => (StepStatus::RebootNeeded, ""),
-        "install:git" => (StepStatus::AlreadyDone, ""),
-        "install:tinycorder" if !retried => (
-            StepStatus::Failed,
-            "El sha256 no coincide con el del catálogo. No se ha instalado nada.",
-        ),
-        _ => (StepStatus::Ok, ""),
-    }
-}
-
-pub fn tail(name: &str) -> Vec<String> {
-    vec![
-        format!("Buscando {name}…"),
-        "Descargando 18,4 MB / 31,0 MB".to_owned(),
-        "Comprobando la firma…".to_owned(),
-    ]
 }
