@@ -1077,6 +1077,29 @@ fn self_install() -> UndoEntry {
     }
 }
 
+fn env_entry(step: &str, name: &str) -> UndoEntry {
+    UndoEntry::Registry {
+        run: "r1".into(),
+        step: step.into(),
+        hive: Hive::Hkcu,
+        key: "Environment".into(),
+        name: name.into(),
+        value_type: RegType::Sz,
+        before: None,
+        after: Some("1".into()),
+        owner: "hyperbox".into(),
+        target: None,
+    }
+}
+
+fn scoop_entry(step: &str) -> UndoEntry {
+    UndoEntry::Scoop {
+        run: "r1".into(),
+        step: step.into(),
+        app: "ouch".into(),
+    }
+}
+
 #[test]
 fn the_installed_copy_is_recorded_but_undo_leaves_it_for_uninstall_self() {
     let cat = Catalog::embedded();
@@ -1127,4 +1150,98 @@ fn only_the_worker_step_may_record_the_installed_copy() {
         .is_err()
     );
     assert!(record.entries().is_empty());
+}
+
+#[test]
+fn user_steps_may_record_their_env_values_and_scoop_apps() {
+    let cat = Catalog::embedded();
+    let s = sel(&["hyperbox", "ouch", "zed"]);
+    let p = plan(&cat, &s);
+    let mut state = State::new(Mode::Installed, "0.1.0", s.clone());
+    let mut record = UndoRecord::new();
+    let good = [
+        ev(
+            "post:hyperbox",
+            StepStatus::Ok,
+            vec![env_entry("post:hyperbox", "HYPERBOX_NO_ANALYTICS")],
+        ),
+        ev(
+            "install:ouch",
+            StepStatus::Ok,
+            vec![scoop_entry("install:ouch")],
+        ),
+    ];
+    apply(&mut state, &mut record, &cat, &p, &good).expect("allowed");
+    assert_eq!(record.recorded().len(), 2);
+    assert!(record.recorded().iter().all(|r| r.from == Process::User));
+    assert!(state.installed.contains_key("ouch"));
+
+    let forged = [
+        ev(
+            "post:hyperbox",
+            StepStatus::Ok,
+            vec![env_entry("post:hyperbox", "PATH")],
+        ),
+        ev(
+            "post:zed",
+            StepStatus::Ok,
+            vec![env_entry("post:zed", "HYPERBOX_NO_ANALYTICS")],
+        ),
+        ev("post:zed", StepStatus::Ok, vec![scoop_entry("post:zed")]),
+        ev("summary", StepStatus::Ok, vec![scoop_entry("summary")]),
+    ];
+    for event in forged {
+        let kind = match &event.undo[0] {
+            UndoEntry::Scoop { .. } => "scoop",
+            _ => "registry",
+        };
+        assert_eq!(
+            apply(
+                &mut state,
+                &mut record,
+                &cat,
+                &p,
+                std::slice::from_ref(&event)
+            ),
+            Err(StateError::Forbidden {
+                step: event.step.clone(),
+                entry: kind.into()
+            }),
+            "{event:?}"
+        );
+    }
+    let worker = sel(&["argus"]);
+    let wp = plan(&cat, &worker);
+    let mut fresh = UndoRecord::new();
+    let mut ws = State::new(Mode::Installed, "0.1.0", worker.clone());
+    assert_eq!(
+        apply(
+            &mut ws,
+            &mut fresh,
+            &cat,
+            &wp,
+            &[ev(
+                "install:argus",
+                StepStatus::Ok,
+                vec![scoop_entry("install:argus")]
+            )]
+        ),
+        Err(StateError::Forbidden {
+            step: "install:argus".into(),
+            entry: "scoop".into()
+        })
+    );
+}
+
+#[test]
+fn scoop_apps_stay_when_undoing() {
+    let mut record = UndoRecord::new();
+    let entry = scoop_entry("install:ouch");
+    record.push(Process::User, entry.clone());
+    let undo = undo_plan(&record);
+    assert!(undo.steps.is_empty());
+    assert_eq!(undo.cannot, vec![entry.clone()]);
+    assert!(entry.why_not().contains("scoop uninstall"));
+    let back = UndoRecord::from_bytes(&record.to_bytes().expect("bytes")).expect("parse");
+    assert_eq!(back.entries(), vec![entry]);
 }

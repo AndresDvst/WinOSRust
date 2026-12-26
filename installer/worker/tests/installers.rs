@@ -1,16 +1,18 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use winosrust_core::args::{Cmd, SystemRoot};
-use winosrust_core::catalog::{Catalog, Format, Source};
+use winosrust_core::catalog::{Catalog, Format, Hive, RegType, Source};
 use winosrust_core::fetch::{Sha256, hex};
 use winosrust_core::plan::{Process, Step, StepAction};
 use winosrust_core::run::StepStatus;
 use winosrust_core::state::{UndoEntry, UndoRecord};
+use winosrust_worker::config::Settings;
 use winosrust_worker::exec::{Attempt, Executor, Outcome};
 use winosrust_worker::files::record_path;
 use winosrust_worker::installers::{Dirs, MISMATCH};
@@ -117,9 +119,45 @@ impl Runner for Fake {
     }
 }
 
+#[derive(Clone, Default)]
+struct Reg(Arc<Mutex<BTreeMap<String, String>>>);
+
+fn reg_key(hive: Hive, key: &str, name: &str) -> String {
+    format!("{hive:?}\\{key}\\{name}").to_ascii_lowercase()
+}
+
+impl Settings for Reg {
+    fn read(&self, hive: Hive, key: &str, name: &str) -> io::Result<Option<String>> {
+        Ok(self
+            .0
+            .lock()
+            .unwrap()
+            .get(&reg_key(hive, key, name))
+            .cloned())
+    }
+
+    fn write(
+        &mut self,
+        hive: Hive,
+        key: &str,
+        name: &str,
+        _kind: RegType,
+        value: &str,
+    ) -> io::Result<()> {
+        self.0
+            .lock()
+            .unwrap()
+            .insert(reg_key(hive, key, name), value.to_owned());
+        Ok(())
+    }
+
+    fn env_changed(&mut self) {}
+}
+
 struct Case {
     sys: System<Fake>,
     dirs: Dirs,
+    reg: Reg,
 }
 
 fn tmp(tag: &str) -> PathBuf {
@@ -148,8 +186,11 @@ fn case(tag: &str, id: &str, body: &[u8], hash: Option<&str>) -> Case {
         machine: base.join("machine"),
         apps: base.join("apps"),
         programs: base.join("programs"),
+        startup: base.join("startup"),
+        fonts: base.join("fonts"),
     };
     fs::create_dir_all(&dirs.programs).expect("programs");
+    fs::create_dir_all(&dirs.startup).expect("startup");
     let mut catalog = Catalog::embedded();
     let app = catalog
         .apps
@@ -174,7 +215,9 @@ fn case(tag: &str, id: &str, body: &[u8], hash: Option<&str>) -> Case {
         dirs.machine.clone(),
     );
     sys.dirs = Some(dirs.clone());
-    Case { sys, dirs }
+    let reg = Reg::default();
+    sys.settings = Some(Box::new(reg.clone()));
+    Case { sys, dirs, reg }
 }
 
 fn install(id: &str) -> Step {
@@ -1059,9 +1102,119 @@ fn without_its_folders_or_with_a_font_a_download_fails_clearly() {
             )
         })
         .expect("a font");
-    let mut c = case("font", &font.id, b"font", None);
+    let mut c = case("font", &font.id, &font_zip(), None);
+    c.sys.settings = None;
     assert_eq!(c.run(&font.id).status, StepStatus::Failed);
     assert!(c.ran().is_empty());
+}
+
+const FONTS_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts";
+
+fn font_zip() -> Vec<u8> {
+    zip(&[
+        ("ttf/", 0x0014, 0x10),
+        ("ttf/CascadiaMonoNF.ttf", 0x0014, 0x20),
+        ("ttf/CascadiaCode.ttf", 0x0014, 0x20),
+    ])
+}
+
+#[test]
+fn the_nerd_font_is_installed_for_everyone_and_registered() {
+    let mut c = case("nerd", "cascadia-mono-nf", &font_zip(), None);
+    c.sys.runner.entries = vec!["ttf/CascadiaMonoNF.ttf", "ttf/CascadiaCode.ttf"];
+    let out = c.run("cascadia-mono-nf");
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    assert_eq!(c.ran(), ["curl.exe", "tar.exe"]);
+    let installed: Vec<_> = fs::read_dir(&c.dirs.fonts)
+        .expect("fonts")
+        .map(|e| e.expect("entry").file_name())
+        .collect();
+    assert_eq!(installed, ["CascadiaMonoNF.ttf"]);
+    assert_eq!(
+        c.reg
+            .read(Hive::Hklm, FONTS_KEY, "Cascadia Mono NF (TrueType)")
+            .expect("read"),
+        Some("CascadiaMonoNF.ttf".to_owned())
+    );
+    assert!(!c.downloads().join("cascadia-mono-nf.zip").exists());
+
+    let mut again = case("nerd2", "cascadia-mono-nf", &font_zip(), None);
+    fs::create_dir_all(&again.dirs.fonts).expect("fonts");
+    fs::write(again.dirs.fonts.join("CascadiaMonoNF.ttf"), b"font").expect("font");
+    again
+        .reg
+        .write(
+            Hive::Hklm,
+            FONTS_KEY,
+            "Cascadia Mono NF (TrueType)",
+            RegType::Sz,
+            "CascadiaMonoNF.ttf",
+        )
+        .expect("write");
+    assert_eq!(
+        again.run("cascadia-mono-nf").status,
+        StepStatus::AlreadyDone
+    );
+    assert!(again.ran().is_empty());
+
+    let mut stale = case("nerd3", "cascadia-mono-nf", &font_zip(), None);
+    stale.sys.runner.entries = vec!["ttf/CascadiaMonoNF.ttf"];
+    fs::create_dir_all(&stale.dirs.fonts).expect("fonts");
+    fs::write(stale.dirs.fonts.join("CascadiaMonoNF.ttf"), b"font").expect("font");
+    stale
+        .reg
+        .write(
+            Hive::Hklm,
+            FONTS_KEY,
+            "Cascadia Mono NF (TrueType)",
+            RegType::Sz,
+            "Other.ttf",
+        )
+        .expect("write");
+    assert_eq!(stale.run("cascadia-mono-nf").status, StepStatus::Ok);
+    assert_eq!(
+        stale
+            .reg
+            .read(Hive::Hklm, FONTS_KEY, "Cascadia Mono NF (TrueType)")
+            .expect("read"),
+        Some("CascadiaMonoNF.ttf".to_owned())
+    );
+}
+
+#[test]
+fn a_font_zip_without_the_named_font_installs_nothing() {
+    let mut c = case("nofont", "cascadia-mono-nf", &font_zip(), None);
+    c.sys.runner.entries = vec!["ttf/CascadiaCode.ttf"];
+    let out = c.run("cascadia-mono-nf");
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(!c.dirs.fonts.exists() || fs::read_dir(&c.dirs.fonts).expect("fonts").next().is_none());
+    assert_eq!(
+        c.reg
+            .read(Hive::Hklm, FONTS_KEY, "Cascadia Mono NF (TrueType)")
+            .expect("read"),
+        None
+    );
+}
+
+#[test]
+fn interface_apps_also_start_with_windows() {
+    let mut c = case("smooth", "smooth", b"smooth exe", None);
+    let out = c.run("smooth");
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    let start = c.dirs.startup.join("Smooth.lnk");
+    assert!(start.is_file());
+    assert!(c.dirs.programs.join("Smooth.lnk").is_file());
+    let UndoEntry::App { paths, .. } = &out.undo[0] else {
+        panic!("{:?}", out.undo);
+    };
+    assert!(paths.contains(&shown(&start)), "{paths:?}");
+
+    let mut miro = case("nostart", "miro", b"portable exe", None);
+    assert_eq!(miro.run("miro").status, StepStatus::Ok);
+    assert_eq!(
+        fs::read_dir(&miro.dirs.startup).expect("startup").count(),
+        0
+    );
 }
 
 #[test]

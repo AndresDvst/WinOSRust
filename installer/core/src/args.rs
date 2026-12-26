@@ -223,11 +223,7 @@ pub fn powershell(system_root: &SystemRoot, script: &str, args: &[String]) -> Cm
     }
 }
 
-pub fn plugin_launcher(
-    launcher: &WinPath,
-    pieces: &[WinrustComponent],
-    dry_run: bool,
-) -> Option<Cmd> {
+pub fn plugin_launcher(launcher: &str, pieces: &[WinrustComponent], dry_run: bool) -> Option<Cmd> {
     if pieces.is_empty() {
         return None;
     }
@@ -240,7 +236,7 @@ pub fn plugin_launcher(
     };
     args.extend(strings(tail));
     Some(Cmd {
-        program: launcher.as_str().to_owned(),
+        program: launcher.to_owned(),
         args,
     })
 }

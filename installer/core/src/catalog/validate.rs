@@ -3,12 +3,12 @@ use std::fmt;
 
 use toml::Value;
 
-use super::{Action, App, Catalog, Format, RegType, RoleMode, Screen, Source, Status};
+use super::{Action, App, Catalog, FileMode, Format, RegType, RoleMode, Screen, Source, Status};
 
 pub(crate) const VENDOR_HOSTS: &[&str] = &["us.download.nvidia.com", "drivers.amd.com"];
 const PLACEHOLDER: &str = "COMPROBAR";
 const MAX_DESC: usize = 90;
-const CONFIG_ROOTS: &[&str] = &["%APPDATA%\\", "%LOCALAPPDATA%\\"];
+const CONFIG_ROOTS: &[&str] = &["%APPDATA%\\", "%LOCALAPPDATA%\\", "%USERPROFILE%\\"];
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CatalogError {
@@ -513,12 +513,32 @@ fn check_action(id: &str, action: &Action, errs: &mut Vec<CatalogError>) {
             || name.contains('=')
             || name.eq_ignore_ascii_case("path"))
         .then_some("name"),
-        Action::File { path, .. } => {
+        Action::File {
+            path,
+            mode,
+            json,
+            text,
+        } => {
             let inside = CONFIG_ROOTS.iter().any(|root| {
                 path.strip_prefix(root)
                     .is_some_and(|rest| !rest.is_empty() && !rest.contains(".."))
             });
-            (!inside).then_some("path")
+            let object =
+                || serde_json::from_str::<serde_json::Value>(json).is_ok_and(|v| v.is_object());
+            let marker = text.contains("# >>> winosrust:") || text.contains("# <<< winosrust:");
+            if !inside {
+                Some("path")
+            } else if *mode == FileMode::JsonMerge {
+                if !object() {
+                    Some("json")
+                } else {
+                    (!text.is_empty()).then_some("text")
+                }
+            } else if text.trim().is_empty() || (*mode == FileMode::Block && marker) {
+                Some("text")
+            } else {
+                (!json.is_empty()).then_some("json")
+            }
         }
         Action::Manual { .. } => None,
     };
@@ -607,7 +627,7 @@ fn check_source(id: &str, source: &Source, errs: &mut Vec<CatalogError>) {
         } => {
             check_download(id, url, sha256, errs);
             match exe {
-                None if *format == Format::Zip => {
+                None if matches!(format, Format::Zip | Format::Font) => {
                     errs.push(CatalogError::ZipWithoutExe { id: id.to_owned() });
                 }
                 Some(exe) if !is_relative_path(exe) => {

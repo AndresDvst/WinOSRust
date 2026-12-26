@@ -1,7 +1,9 @@
 pub mod args;
+pub mod assoc;
 pub mod atomic;
 pub mod catalog;
 pub mod cli;
+pub mod config;
 pub mod diff;
 pub mod drivers;
 pub mod fetch;

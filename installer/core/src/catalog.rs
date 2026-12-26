@@ -270,7 +270,10 @@ pub enum Action {
     File {
         path: String,
         mode: FileMode,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         json: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        text: String,
     },
     Manual {
         text: String,
@@ -295,6 +298,8 @@ pub enum RegType {
 #[serde(rename_all = "kebab-case")]
 pub enum FileMode {
     JsonMerge,
+    CreateIfMissing,
+    Block,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

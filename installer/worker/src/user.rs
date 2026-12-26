@@ -1,0 +1,199 @@
+use std::path::{Path, PathBuf};
+
+use winosrust_core::args::powershell;
+use winosrust_core::catalog::{App, ScoopBucket, Source};
+use winosrust_core::plan::Step;
+use winosrust_core::run::StepStatus;
+use winosrust_core::state::UndoEntry;
+
+use crate::config::{NO_USER, UserDirs};
+use crate::download::{fetch_pinned, text};
+use crate::exec::{Attempt, Outcome};
+use crate::files::user_run;
+use crate::installers::{folder, io_failed};
+use crate::process::Runner;
+use crate::system::{INSTALL_TIMEOUT, System};
+
+const SCOOP_RUN: &str = include_str!("../scripts/scoop.ps1");
+const ELEVATED: &str = "Omitido: scoop no se instala desde una ventana de administrador. Abre WinOSRust sin «Ejecutar como administrador» y usa «Reintentar».";
+const NO_SCOOP: &str = "scoop no está instalado: su paso falló o se omitió.";
+
+fn skipped(text: &str) -> Outcome {
+    Outcome {
+        tail: vec![text.to_owned()],
+        ..Outcome::new(StepStatus::Skipped)
+    }
+}
+
+fn scoop_root(user: &UserDirs) -> PathBuf {
+    user.roots.profile.join("scoop")
+}
+
+fn shim(root: &Path) -> PathBuf {
+    root.join("shims").join("scoop.ps1")
+}
+
+impl<R: Runner> System<R> {
+    fn user_dirs(&self) -> Result<UserDirs, Outcome> {
+        self.user.clone().ok_or_else(|| Outcome::failed(NO_USER))
+    }
+
+    fn user_download(
+        &mut self,
+        user: &UserDirs,
+        run: &str,
+        name: &str,
+    ) -> Result<PathBuf, Outcome> {
+        folder(&user_run(&user.home, run).join("downloads"))
+            .map(|dir| dir.join(name))
+            .map_err(|err| io_failed("No se pudo preparar la carpeta de descargas", &err))
+    }
+
+    pub(crate) fn scoop_setup(&mut self, run: &str) -> Outcome {
+        let user = match self.user_dirs() {
+            Ok(user) => user,
+            Err(out) => return out,
+        };
+        if user.elevated {
+            return skipped(ELEVATED);
+        }
+        let root = scoop_root(&user);
+        if shim(&root).is_file() {
+            return Outcome::new(StepStatus::AlreadyDone);
+        }
+        let file = match self.user_download(&user, run, "scoop-install.ps1") {
+            Ok(file) => file,
+            Err(out) => return out,
+        };
+        let pin = self.catalog.bootstrap.scoop.clone();
+        let source = Source::Script {
+            url: pin.url.clone(),
+            sha256: pin.sha256.clone(),
+            args: vec![],
+        };
+        if let Err(out) = fetch_pinned(
+            &mut self.runner,
+            &self.root,
+            &source,
+            &pin.url,
+            &pin.sha256,
+            &file,
+        ) {
+            return out;
+        }
+        let cmd = powershell(
+            &self.root,
+            &text(&file),
+            &["-ScoopDir".to_owned(), text(&root)],
+        );
+        let mut out = self.command(&cmd);
+        if out.status == StepStatus::Ok && !shim(&root).is_file() {
+            out.status = StepStatus::Failed;
+            out.tail.push(format!(
+                "El instalador de scoop terminó, pero no dejó scoop en {}.",
+                text(&root)
+            ));
+        }
+        out
+    }
+
+    fn scoop(&mut self, user: &UserDirs, run: &str, args: &[&str]) -> Result<(), Outcome> {
+        let work = user_run(&user.home, run);
+        let mut all = vec!["-Scoop".to_owned(), text(&shim(&scoop_root(user)))];
+        all.extend(args.iter().map(|a| (*a).to_owned()));
+        self.script(&work, "scoop.ps1", SCOOP_RUN, &all, INSTALL_TIMEOUT)
+            .map(drop)
+    }
+
+    pub(crate) fn scoop_app(
+        &mut self,
+        run: &str,
+        step: &Step,
+        bucket: ScoopBucket,
+        name: &str,
+        attempt: &Attempt,
+    ) -> Outcome {
+        let user = match self.user_dirs() {
+            Ok(user) => user,
+            Err(out) => return out,
+        };
+        if user.elevated {
+            return skipped(ELEVATED);
+        }
+        let root = scoop_root(&user);
+        if !shim(&root).is_file() {
+            return Outcome::failed(NO_SCOOP);
+        }
+        let earlier = match attempt.earlier() {
+            Ok(earlier) => earlier,
+            Err(err) => return io_failed("No se pudo leer el registro de intentos", &err),
+        };
+        let current = root.join("apps").join(name).join("current");
+        let recorded = || Outcome {
+            undo: vec![UndoEntry::Scoop {
+                run: run.to_owned(),
+                step: step.id.clone(),
+                app: name.to_owned(),
+            }],
+            ..Outcome::new(StepStatus::Ok)
+        };
+        if current.exists() {
+            return if earlier {
+                recorded()
+            } else {
+                Outcome::new(StepStatus::AlreadyDone)
+            };
+        }
+        let bucket = match bucket {
+            ScoopBucket::Main => "main",
+            ScoopBucket::Extras => "extras",
+        };
+        if bucket != "main"
+            && !root.join("buckets").join(bucket).is_dir()
+            && let Err(out) = self.scoop(&user, run, &["bucket", "add", bucket])
+        {
+            return out;
+        }
+        if let Err(err) = attempt.mark() {
+            return io_failed("No se pudo apuntar el intento de instalación", &err);
+        }
+        if let Err(out) = self.scoop(&user, run, &["install", &format!("{bucket}/{name}")]) {
+            return out;
+        }
+        if !current.exists() {
+            return Outcome::failed(&format!(
+                "scoop terminó, pero {name} no aparece en {}.",
+                text(&root.join("apps"))
+            ));
+        }
+        recorded()
+    }
+
+    pub(crate) fn script_source(
+        &mut self,
+        run: &str,
+        app: &App,
+        source: &Source,
+        attempt: &Attempt,
+    ) -> Outcome {
+        let Source::Script { url, sha256, args } = source else {
+            return Outcome::failed("Esta app no se instala con un script.");
+        };
+        let user = match self.user_dirs() {
+            Ok(user) => user,
+            Err(out) => return out,
+        };
+        let file = match self.user_download(&user, run, &format!("{}.ps1", app.id)) {
+            Ok(file) => file,
+            Err(out) => return out,
+        };
+        if let Err(out) = fetch_pinned(&mut self.runner, &self.root, source, url, sha256, &file) {
+            return out;
+        }
+        if let Err(err) = attempt.mark() {
+            return io_failed("No se pudo apuntar el intento de instalación", &err);
+        }
+        let cmd = powershell(&self.root, &text(&file), args);
+        self.command(&cmd)
+    }
+}

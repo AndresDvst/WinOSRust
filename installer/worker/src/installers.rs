@@ -1,10 +1,11 @@
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use winosrust_core::args::{Cmd, powershell, tar_extract};
 use winosrust_core::atomic::write_atomic;
-use winosrust_core::catalog::{App, Format, Source};
+use winosrust_core::catalog::{App, Format, Hive, RegType, Source};
 use winosrust_core::run::StepStatus;
 use winosrust_core::state::{UndoEntry, UndoRecord};
 
@@ -17,18 +18,22 @@ use crate::system::{INSTALL_TIMEOUT, LIST_TIMEOUT, System, launch_failed, timed_
 use crate::verify::{msi_log, trusted};
 
 pub const MISMATCH: &str = "El sha256 no coincide con el del catálogo. No se ha instalado nada.";
-const NO_DIRS: &str = "No se encontraron las carpetas de instalación de WinOSRust.";
+pub(crate) const NO_DIRS: &str = "No se encontraron las carpetas de instalación de WinOSRust.";
 const LATER: &str = "Este tipo de instalación llega en una versión posterior de WinOSRust.";
 const OUTSIDE: &str = "La app quedaría fuera de las carpetas de WinOSRust: no se instala.";
 const SIGNATURE: &str = include_str!("../scripts/signature.ps1");
 const SHORTCUT: &str = include_str!("../scripts/shortcut.ps1");
 const LOG_CAP: u64 = 64 << 20;
+const FONTS_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts";
+const NO_REGISTRY: &str = "Este proceso no puede escribir en el registro de Windows.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dirs {
     pub machine: PathBuf,
     pub apps: PathBuf,
     pub programs: PathBuf,
+    pub startup: PathBuf,
+    pub fonts: PathBuf,
 }
 
 enum Kind<'a> {
@@ -36,13 +41,14 @@ enum Kind<'a> {
     Exe(&'a [String]),
     Zip(&'a str),
     Bin(String),
+    Font(&'a str),
 }
 
 impl Kind<'_> {
     fn extension(&self) -> &'static str {
         match self {
             Kind::Msi => "msi",
-            Kind::Zip(_) => "zip",
+            Kind::Zip(_) | Kind::Font(_) => "zip",
             Kind::Exe(_) | Kind::Bin(_) => "exe",
         }
     }
@@ -128,6 +134,16 @@ fn link_name(app: &App) -> String {
     }
 }
 
+fn font_names(app: &App, exe: &str) -> (String, String) {
+    let file = exe.rsplit(['/', '\\']).next().unwrap_or(exe).to_owned();
+    let kind = if file.to_ascii_lowercase().ends_with(".otf") {
+        "OpenType"
+    } else {
+        "TrueType"
+    };
+    (file, format!("{} ({kind})", app.name))
+}
+
 fn inside(dir: &Path, path: &Path) -> bool {
     path.parent() == Some(dir)
         && matches!(path.components().next_back(), Some(Component::Normal(_)))
@@ -154,7 +170,7 @@ fn read_capped(path: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn folder(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn folder(path: &Path) -> io::Result<PathBuf> {
     fs::create_dir_all(path)?;
     plain(path)?;
     Ok(path.to_path_buf())
@@ -175,7 +191,7 @@ fn exit_status(code: Option<i32>) -> StepStatus {
     }
 }
 
-fn io_failed(what: &str, err: &io::Error) -> Outcome {
+pub(crate) fn io_failed(what: &str, err: &io::Error) -> Outcome {
     Outcome::failed(&format!("{what}: {err}"))
 }
 
@@ -205,7 +221,12 @@ impl<R: Runner> System<R> {
                         None => return Outcome::failed("El catálogo no dice qué exe trae el zip."),
                     },
                     Format::Bin => Kind::Bin(bin_name(&app.id, url, exe.as_ref())),
-                    Format::Font => return Outcome::failed(LATER),
+                    Format::Font => match exe {
+                        Some(exe) => Kind::Font(exe),
+                        None => {
+                            return Outcome::failed("El catálogo no dice qué fuente trae el zip.");
+                        }
+                    },
                 };
                 (url, &none, kind)
             }
@@ -229,6 +250,13 @@ impl<R: Runner> System<R> {
             dirs,
             earlier,
         };
+        if let Kind::Font(exe) = &kind {
+            match self.font_in_place(&job, exe) {
+                None => return Outcome::failed(NO_REGISTRY),
+                Some(true) => return Outcome::new(job.done()),
+                Some(false) => {}
+            }
+        }
         if let Some(exe) = kind.portable() {
             if !inside(&job.dirs.apps, &job.home()) || !inside(&job.dirs.programs, &job.link()) {
                 return Outcome::failed(OUTSIDE);
@@ -260,6 +288,7 @@ impl<R: Runner> System<R> {
             Kind::Exe(args) => self.installer(&file, args),
             Kind::Zip(exe) => self.portable(&job, &file, exe, true),
             Kind::Bin(exe) => self.portable(&job, &file, &exe, false),
+            Kind::Font(exe) => self.font(&job, &file, exe),
         };
         if out.status != StepStatus::Failed {
             discard(&file);
@@ -324,12 +353,15 @@ impl<R: Runner> System<R> {
     }
 
     fn installer(&mut self, file: &Path, args: &[String]) -> Outcome {
-        let cmd = Cmd {
+        self.command(&Cmd {
             program: text(file),
             args: args.to_vec(),
-        };
-        match self.runner.run(&cmd, INSTALL_TIMEOUT) {
-            Err(err) => launch_failed(&cmd, &err),
+        })
+    }
+
+    pub(crate) fn command(&mut self, cmd: &Cmd) -> Outcome {
+        match self.runner.run(cmd, INSTALL_TIMEOUT) {
+            Err(err) => launch_failed(cmd, &err),
             Ok(result) if result.timed_out => timed_out(result, INSTALL_TIMEOUT),
             Ok(result) => {
                 let status = exit_status(result.code);
@@ -350,12 +382,13 @@ impl<R: Runner> System<R> {
         }
     }
 
-    fn script(
+    pub(crate) fn script(
         &mut self,
         work: &Path,
         name: &str,
         body: &str,
         args: &[String],
+        timeout: Duration,
     ) -> Result<Vec<String>, Outcome> {
         let dir = folder(&work.join("scripts"))
             .map_err(|err| io_failed("No se pudo preparar la carpeta de scripts", &err))?;
@@ -363,9 +396,9 @@ impl<R: Runner> System<R> {
         write_atomic(&path, body.as_bytes())
             .map_err(|err| io_failed("No se pudo escribir el script", &err))?;
         let cmd = powershell(&self.root, &text(&path), args);
-        match self.runner.run(&cmd, LIST_TIMEOUT) {
+        match self.runner.run(&cmd, timeout) {
             Err(err) => Err(launch_failed(&cmd, &err)),
-            Ok(result) if result.timed_out => Err(timed_out(result, LIST_TIMEOUT)),
+            Ok(result) if result.timed_out => Err(timed_out(result, timeout)),
             Ok(result) if result.code != Some(0) => Err(Outcome {
                 code: result.code.map(i64::from),
                 tail: result.tail,
@@ -391,7 +424,7 @@ impl<R: Runner> System<R> {
             text(&report),
         ];
         let checked = self
-            .script(work, "signature.ps1", SIGNATURE, &args)
+            .script(work, "signature.ps1", SIGNATURE, &args, LIST_TIMEOUT)
             .map(|_| {
                 let text = read_capped(&report).unwrap_or_default();
                 trusted(&String::from_utf8_lossy(&text), publisher, min_version)
@@ -450,31 +483,88 @@ impl<R: Runner> System<R> {
 
     fn linked(&mut self, job: &Job<'_>, exe: &str, mut out: Outcome) -> Outcome {
         let home = job.home();
-        let link = job.link();
         let mut paths = vec![text(&home)];
-        if link.exists() && !ours(&job.dirs.machine, &link) {
-            out.tail.push(format!(
-                "Ya había un acceso directo «{}» en el menú Inicio: se deja como estaba.",
-                link_name(job.app)
-            ));
-        } else {
+        let mut links = vec![(job.link(), "el menú Inicio")];
+        if job.app.roles.iter().any(|r| r == "interface") {
+            let start = job.dirs.startup.join(format!("{}.lnk", link_name(job.app)));
+            links.push((start, "el inicio automático"));
+        }
+        for (link, place) in links {
+            if link.exists() && !ours(&job.dirs.machine, &link) {
+                out.tail.push(format!(
+                    "Ya había un acceso directo «{}» en {place}: se deja como estaba.",
+                    link_name(job.app)
+                ));
+                continue;
+            }
             let args = [
                 "-Link".to_owned(),
                 text(&link),
                 "-Target".to_owned(),
                 text(&home.join(exe)),
             ];
-            match self.script(&job.work, "shortcut.ps1", SHORTCUT, &args) {
+            match self.script(&job.work, "shortcut.ps1", SHORTCUT, &args, LIST_TIMEOUT) {
                 Ok(_) => paths.push(text(&link)),
                 Err(failed) => {
                     out.tail.extend(failed.tail);
                     out.tail
-                        .push("No se pudo crear el acceso directo en el menú Inicio.".to_owned());
+                        .push(format!("No se pudo crear el acceso directo en {place}."));
                 }
             }
         }
         out.undo.push(job.undo(paths, None));
         out
+    }
+
+    fn font_in_place(&self, job: &Job<'_>, exe: &str) -> Option<bool> {
+        let settings = self.settings.as_ref()?;
+        let (file, value) = font_names(job.app, exe);
+        let registered = settings
+            .read(Hive::Hklm, FONTS_KEY, &value)
+            .ok()
+            .flatten()
+            .is_some_and(|v| v.eq_ignore_ascii_case(&file));
+        Some(registered && job.dirs.fonts.join(&file).is_file())
+    }
+
+    fn font(&mut self, job: &Job<'_>, file: &Path, exe: &str) -> Outcome {
+        let names = match check_zip(file) {
+            Ok(names) => names,
+            Err(err) => return io_failed("El zip no es seguro y no se ha instalado nada", &err),
+        };
+        let staging = job.work.join("fonts").join(&job.app.id);
+        if let Err(err) = clear(&staging).and_then(|()| folder(&staging)) {
+            return io_failed("No se pudo preparar la carpeta de la fuente", &err);
+        }
+        let placed = self.unzip(file, &staging, &names).and_then(|()| {
+            let found = staging.join(exe);
+            if !found.is_file() {
+                return Err(Outcome::failed(&format!("El paquete no trae «{exe}».")));
+            }
+            let (name, value) = font_names(job.app, exe);
+            let target = job.dirs.fonts.join(&name);
+            folder(&job.dirs.fonts)
+                .and_then(|_| {
+                    if target.is_file() {
+                        Ok(())
+                    } else {
+                        fs::copy(&found, &target).map(drop)
+                    }
+                })
+                .map_err(|err| io_failed("No se pudo copiar la fuente a Windows\\Fonts", &err))?;
+            let settings = self
+                .settings
+                .as_mut()
+                .ok_or_else(|| Outcome::failed(NO_REGISTRY))?;
+            settings
+                .write(Hive::Hklm, FONTS_KEY, &value, RegType::Sz, &name)
+                .map_err(|err| io_failed("No se pudo registrar la fuente", &err))
+        });
+        let _ = clear(&staging);
+        match placed {
+            Ok(()) => Outcome::new(StepStatus::Ok),
+            Err(out) => out,
+        }
     }
 
     fn unzip(&mut self, file: &Path, into: &Path, names: &[String]) -> Result<(), Outcome> {

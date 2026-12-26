@@ -108,6 +108,24 @@ fn vendor_downloads_stay_on_the_vendor_hosts() {
     ] {
         assert!(!redirect_allowed(&vendor(), bad), "{bad}");
     }
+    let script = Source::Script {
+        url: "https://raw.githubusercontent.com/a/b/0123/install.ps1".into(),
+        sha256: "0".repeat(64),
+        args: vec![],
+    };
+    assert!(redirect_allowed(
+        &script,
+        "https://raw.githubusercontent.com/a/b/0123/install.ps1"
+    ));
+    for bad in [
+        "https://github.com/a/b/raw/0123/install.ps1",
+        "https://objects.githubusercontent.com/a",
+        "http://raw.githubusercontent.com/a",
+        "https://raw.githubusercontent.com.evil.com/a",
+        "https://evil.com/raw.githubusercontent.com/a",
+    ] {
+        assert!(!redirect_allowed(&script, bad), "{bad}");
+    }
     assert!(!redirect_allowed(
         &Source::Winget { id: "a.b".into() },
         "https://github.com/a"

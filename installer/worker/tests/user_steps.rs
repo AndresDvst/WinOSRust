@@ -1,0 +1,805 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use winosrust_core::args::{Cmd, SystemRoot};
+use winosrust_core::catalog::{Catalog, Hive, RegType, Source};
+use winosrust_core::config::Roots;
+use winosrust_core::fetch::{Sha256, hex};
+use winosrust_core::plan::{Plan, Process, Step, StepAction};
+use winosrust_core::rules::{Env, Prompt, Resolution, Selection, Themes, resolve};
+use winosrust_core::run::StepStatus;
+use winosrust_core::state::UndoEntry;
+use winosrust_worker::config::{Settings, UserDirs};
+use winosrust_worker::exec::{Attempt, Executor, Outcome};
+use winosrust_worker::installers::MISMATCH;
+use winosrust_worker::process::{CmdResult, Runner};
+use winosrust_worker::system::{INSTALL_TIMEOUT, System};
+
+#[derive(Clone, Default)]
+struct Reg {
+    values: Arc<Mutex<BTreeMap<String, String>>>,
+    broadcasts: Arc<AtomicUsize>,
+}
+
+fn reg_key(hive: Hive, key: &str, name: &str) -> String {
+    format!("{hive:?}\\{key}\\{name}").to_ascii_lowercase()
+}
+
+impl Reg {
+    fn get(&self, hive: Hive, key: &str, name: &str) -> Option<String> {
+        self.values
+            .lock()
+            .unwrap()
+            .get(&reg_key(hive, key, name))
+            .cloned()
+    }
+
+    fn set(&self, hive: Hive, key: &str, name: &str, value: &str) {
+        self.values
+            .lock()
+            .unwrap()
+            .insert(reg_key(hive, key, name), value.to_owned());
+    }
+}
+
+impl Settings for Reg {
+    fn read(&self, hive: Hive, key: &str, name: &str) -> io::Result<Option<String>> {
+        Ok(self.get(hive, key, name))
+    }
+
+    fn write(
+        &mut self,
+        hive: Hive,
+        key: &str,
+        name: &str,
+        _kind: RegType,
+        value: &str,
+    ) -> io::Result<()> {
+        self.set(hive, key, name, value);
+        Ok(())
+    }
+
+    fn env_changed(&mut self) {
+        self.broadcasts.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[derive(Default)]
+struct Fake {
+    seen: Vec<(Cmd, Duration)>,
+    body: Vec<u8>,
+    redirect: Option<String>,
+    installer_code: i32,
+    installer_leaves_scoop: bool,
+    scoop_works: bool,
+}
+
+fn ok(code: i32) -> io::Result<CmdResult> {
+    Ok(CmdResult {
+        code: Some(code),
+        tail: vec![format!("exit {code}")],
+        timed_out: false,
+    })
+}
+
+fn arg(cmd: &Cmd, flag: &str) -> PathBuf {
+    let at = cmd.args.iter().position(|a| a == flag).expect(flag);
+    PathBuf::from(&cmd.args[at + 1])
+}
+
+fn file_name(path: &str) -> String {
+    path.rsplit(['\\', '/'])
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn script_of(cmd: &Cmd) -> String {
+    cmd.args
+        .iter()
+        .position(|a| a == "-File")
+        .map(|at| file_name(&cmd.args[at + 1]))
+        .unwrap_or_default()
+}
+
+impl Runner for Fake {
+    fn run(&mut self, cmd: &Cmd, timeout: Duration) -> io::Result<CmdResult> {
+        self.seen.push((cmd.clone(), timeout));
+        match file_name(&cmd.program).as_str() {
+            "curl.exe" => {
+                let (code, location) = match self.redirect.take() {
+                    Some(to) => (302, format!("Location: {to}\r\n")),
+                    None => (200, String::new()),
+                };
+                fs::write(arg(cmd, "--output"), &self.body)?;
+                fs::write(
+                    arg(cmd, "--dump-header"),
+                    format!("HTTP/1.1 {code} X\r\n{location}\r\n"),
+                )?;
+                ok(0)
+            }
+            "powershell.exe" => match script_of(cmd).as_str() {
+                "scoop-install.ps1" => {
+                    if self.installer_leaves_scoop {
+                        let shims = arg(cmd, "-ScoopDir").join("shims");
+                        fs::create_dir_all(&shims)?;
+                        fs::write(shims.join("scoop.ps1"), b"shim")?;
+                    }
+                    ok(self.installer_code)
+                }
+                "scoop.ps1" => {
+                    let shim = arg(cmd, "-Scoop");
+                    let root = shim.parent().and_then(Path::parent).expect("root");
+                    let at = cmd.args.iter().position(|a| a == "-Scoop").expect("-Scoop");
+                    let rest = &cmd.args[at + 2..];
+                    if self.scoop_works {
+                        match rest {
+                            [verb, add, bucket] if verb == "bucket" && add == "add" => {
+                                fs::create_dir_all(root.join("buckets").join(bucket))?;
+                            }
+                            [verb, full] if verb == "install" => {
+                                let name = full.rsplit('/').next().expect("name");
+                                fs::create_dir_all(root.join("apps").join(name).join("current"))?;
+                            }
+                            _ => {}
+                        }
+                    }
+                    ok(0)
+                }
+                _ => ok(self.installer_code),
+            },
+            other => panic!("unexpected program {other}"),
+        }
+    }
+}
+
+struct User {
+    sys: System<Fake>,
+    reg: Reg,
+    roots: Roots,
+    home: PathBuf,
+    base: PathBuf,
+}
+
+fn tmp(tag: &str) -> PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("user-steps")
+        .join(format!(
+            "{tag}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("tmp");
+    dir
+}
+
+fn sha(bytes: &[u8]) -> String {
+    let mut sha = Sha256::default();
+    sha.update(bytes);
+    hex(&sha.finish())
+}
+
+fn user(tag: &str) -> User {
+    let base = tmp(tag);
+    let roots = Roots {
+        appdata: base.join("roaming"),
+        local_appdata: base.join("local"),
+        profile: base.join("home"),
+        documents: base.join("docs"),
+    };
+    let home = roots.local_appdata.join("WinOSRust");
+    let mut sys = System::new(
+        Catalog::embedded(),
+        None,
+        SystemRoot::new(r"C:\Windows").expect("root"),
+        Fake::default(),
+        home.clone(),
+    );
+    let reg = Reg::default();
+    sys.settings = Some(Box::new(reg.clone()));
+    sys.user = Some(UserDirs {
+        home: home.clone(),
+        roots: roots.clone(),
+        elevated: false,
+    });
+    User {
+        sys,
+        reg,
+        roots,
+        home,
+        base,
+    }
+}
+
+fn plan_for(ids: &[&str], themes: Themes) -> Plan {
+    let sel = Selection {
+        picked: ids.iter().map(|id| id.to_string()).collect(),
+        themes,
+        ..Selection::default()
+    };
+    match resolve(&Catalog::embedded(), &sel, &Env::default()) {
+        Ok(Resolution::Plan(plan)) => plan,
+        other => panic!("expected a plan, got {other:?}"),
+    }
+}
+
+fn step_of(plan: &Plan, id: &str) -> Step {
+    plan.steps
+        .iter()
+        .find(|s| s.id == id)
+        .cloned()
+        .unwrap_or_else(|| panic!("no {id} in {:?}", plan.steps))
+}
+
+impl User {
+    fn attempt(&self, step: &str) -> Attempt {
+        Attempt::new(self.base.join("attempts"), step)
+    }
+
+    fn run(&mut self, step: &Step) -> Outcome {
+        let attempt = self.attempt(&step.id);
+        self.sys.run("r1", step, &attempt)
+    }
+
+    fn scripts(&self) -> Vec<String> {
+        self.sys
+            .runner
+            .seen
+            .iter()
+            .map(|(c, _)| script_of(c))
+            .collect()
+    }
+
+    fn programs(&self) -> Vec<String> {
+        self.sys
+            .runner
+            .seen
+            .iter()
+            .map(|(c, _)| file_name(&c.program))
+            .collect()
+    }
+
+    fn scoop_root(&self) -> PathBuf {
+        self.roots.profile.join("scoop")
+    }
+
+    fn with_scoop(&self) {
+        let shims = self.scoop_root().join("shims");
+        fs::create_dir_all(&shims).expect("shims");
+        fs::write(shims.join("scoop.ps1"), b"shim").expect("shim");
+    }
+
+    fn pin_bootstrap(&mut self, body: &[u8]) {
+        self.sys.runner.body = body.to_vec();
+        self.sys.catalog.bootstrap.scoop.sha256 = sha(body);
+    }
+
+    fn pin_script(&mut self, id: &str, body: &[u8]) {
+        self.sys.runner.body = body.to_vec();
+        let app = self
+            .sys
+            .catalog
+            .apps
+            .iter_mut()
+            .find(|a| a.id == id)
+            .expect("app");
+        if let Some(Source::Script { sha256, .. }) = &mut app.source {
+            *sha256 = sha(body);
+        }
+    }
+}
+
+const ENV: &str = "Environment";
+
+#[test]
+fn an_env_value_is_written_to_the_user_environment_and_announced() {
+    let mut u = user("env");
+    let step = step_of(&plan_for(&["hyperbox"], Themes::default()), "post:hyperbox");
+    let out = u.run(&step);
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    assert_eq!(
+        u.reg.get(Hive::Hkcu, ENV, "HYPERBOX_NO_ANALYTICS"),
+        Some("1".to_owned())
+    );
+    assert_eq!(u.reg.broadcasts.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        out.undo,
+        vec![UndoEntry::Registry {
+            run: "r1".into(),
+            step: "post:hyperbox".into(),
+            hive: Hive::Hkcu,
+            key: ENV.into(),
+            name: "HYPERBOX_NO_ANALYTICS".into(),
+            value_type: RegType::Sz,
+            before: None,
+            after: Some("1".into()),
+            owner: "hyperbox".into(),
+            target: None,
+        }]
+    );
+    let again = u.run(&step);
+    assert_eq!(again.status, StepStatus::AlreadyDone);
+    assert!(again.undo.is_empty());
+    assert_eq!(u.reg.broadcasts.load(Ordering::Relaxed), 1);
+    assert!(u.sys.runner.seen.is_empty());
+}
+
+#[test]
+fn a_registry_value_keeps_its_previous_value_and_its_target() {
+    let mut u = user("reg");
+    u.reg
+        .set(Hive::Hkcu, r"Software\rs-shell", "NativeDesktop", "0");
+    let plan = plan_for(
+        &["frame-rust", "topbar", "rust-explorer"],
+        Themes::default(),
+    );
+    let out = u.run(&step_of(&plan, "post:frame-rust"));
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    assert_eq!(
+        u.reg.get(Hive::Hkcu, r"Software\rs-shell", "NativeDesktop"),
+        Some("1".to_owned())
+    );
+    assert!(matches!(
+        &out.undo[..],
+        [UndoEntry::Registry { before: Some(b), after: Some(a), owner, target: Some(t), value_type: RegType::Dword, .. }]
+            if b == "0" && a == "1" && owner == "frame-rust" && t == "rust-explorer"
+    ));
+}
+
+#[test]
+fn json_merge_creates_or_merges_and_hands_back_what_it_cannot_read() {
+    let mut u = user("zed");
+    let step = step_of(&plan_for(&["zed"], Themes::default()), "post:zed");
+    let settings = u.roots.appdata.join("Zed").join("settings.json");
+    let out = u.run(&step);
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    let written: serde_json::Value =
+        serde_json::from_slice(&fs::read(&settings).expect("created")).expect("json");
+    assert_eq!(
+        written,
+        serde_json::json!({"telemetry": {"diagnostics": false, "metrics": false}})
+    );
+    assert!(
+        matches!(&out.undo[..], [UndoEntry::File { before: None, path, owner, .. }]
+        if path == r"%APPDATA%\Zed\settings.json" && owner == "zed")
+    );
+    assert_eq!(u.run(&step).status, StepStatus::AlreadyDone);
+
+    let mine = "{\"theme\": \"One Dark\", \"telemetry\": {\"metrics\": true}}";
+    fs::write(&settings, mine).expect("user settings");
+    let out = u.run(&step);
+    assert_eq!(out.status, StepStatus::Ok);
+    let merged: serde_json::Value =
+        serde_json::from_slice(&fs::read(&settings).expect("merged")).expect("json");
+    assert_eq!(merged["theme"], "One Dark");
+    assert_eq!(merged["telemetry"]["metrics"], false);
+    assert!(matches!(&out.undo[..], [UndoEntry::File { before: Some(b), .. }] if b == mine));
+
+    let commented = "// Zed settings\n{\n  \"theme\": \"One Dark\"\n}\n";
+    fs::write(&settings, commented).expect("commented");
+    let out = u.run(&step);
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(out.undo.is_empty());
+    assert_eq!(fs::read_to_string(&settings).expect("kept"), commented);
+    let text = out.tail.join("\n");
+    assert!(text.contains(r"%APPDATA%\Zed\settings.json"), "{text}");
+    assert!(text.contains("a mano"), "{text}");
+    assert!(text.contains("\"metrics\":false"), "{text}");
+}
+
+fn omp_plan() -> Plan {
+    plan_for(
+        &["oh-my-posh", "fastfetch"],
+        Themes {
+            prompt: Some(Prompt::Omp("catppuccin_mocha".into())),
+            fastfetch: Some("examples/13".into()),
+        },
+    )
+}
+
+#[test]
+fn the_profile_block_lands_in_both_profiles_and_keeps_the_user_lines() {
+    let mut u = user("profile");
+    let five = u
+        .roots
+        .documents
+        .join("WindowsPowerShell")
+        .join("Microsoft.PowerShell_profile.ps1");
+    let seven = u
+        .roots
+        .documents
+        .join("PowerShell")
+        .join("Microsoft.PowerShell_profile.ps1");
+    fs::create_dir_all(seven.parent().unwrap()).expect("dir");
+    fs::write(&seven, "Set-Alias ll Get-ChildItem\r\n").expect("user profile");
+    let plan = omp_plan();
+    let omp = step_of(&plan, "post:oh-my-posh");
+    let out = u.run(&omp);
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    let five_text = fs::read_to_string(&five).expect("5.1 profile");
+    let seven_text = fs::read_to_string(&seven).expect("7 profile");
+    assert!(five_text.contains("catppuccin_mocha.omp.json"));
+    assert!(seven_text.starts_with("Set-Alias ll Get-ChildItem\r\n# >>> winosrust:oh-my-posh >>>"));
+    assert_eq!(
+        u.reg.get(
+            Hive::Hkcu,
+            r"Software\Microsoft\PowerShell\1\ShellIds\Microsoft.PowerShell",
+            "ExecutionPolicy"
+        ),
+        Some("RemoteSigned".to_owned())
+    );
+    let befores: Vec<Option<String>> = out
+        .undo
+        .iter()
+        .filter_map(|e| match e {
+            UndoEntry::File { before, .. } => Some(before.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        befores,
+        [None, Some("Set-Alias ll Get-ChildItem\r\n".to_owned())]
+    );
+
+    let fastfetch = u.run(&step_of(&plan, "post:fastfetch"));
+    assert_eq!(fastfetch.status, StepStatus::Ok, "{:?}", fastfetch.tail);
+    let both = fs::read_to_string(&seven).expect("7 profile");
+    assert!(both.contains("catppuccin_mocha"));
+    assert!(both.contains("fastfetch --config examples/13"));
+
+    assert_eq!(u.run(&omp).status, StepStatus::AlreadyDone);
+    assert_eq!(fs::read_to_string(&seven).expect("same"), both);
+    assert!(u.sys.runner.seen.is_empty());
+}
+
+#[test]
+fn a_utf16_profile_stays_utf16() {
+    let mut u = user("utf16");
+    let five = u
+        .roots
+        .documents
+        .join("WindowsPowerShell")
+        .join("Microsoft.PowerShell_profile.ps1");
+    fs::create_dir_all(five.parent().unwrap()).expect("dir");
+    let mut bytes = vec![0xFF, 0xFE];
+    bytes.extend(
+        "Set-Alias g git\r\n"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes),
+    );
+    fs::write(&five, &bytes).expect("utf16");
+    let out = u.run(&step_of(&omp_plan(), "post:oh-my-posh"));
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    let after = fs::read(&five).expect("profile");
+    assert_eq!(&after[..2], [0xFF, 0xFE]);
+    let units: Vec<u16> = after[2..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .collect();
+    let text = String::from_utf16(&units).expect("utf16");
+    assert!(text.starts_with("Set-Alias g git\r\n# >>> winosrust:oh-my-posh >>>"));
+}
+
+#[test]
+fn a_broken_or_binary_profile_is_left_alone() {
+    let mut u = user("broken");
+    let seven = u
+        .roots
+        .documents
+        .join("PowerShell")
+        .join("Microsoft.PowerShell_profile.ps1");
+    fs::create_dir_all(seven.parent().unwrap()).expect("dir");
+    let broken = "# >>> winosrust:oh-my-posh >>>\r\nhalf\r\n";
+    fs::write(&seven, broken).expect("broken");
+    let out = u.run(&step_of(&omp_plan(), "post:oh-my-posh"));
+    assert_eq!(out.status, StepStatus::Failed);
+    assert_eq!(fs::read_to_string(&seven).expect("kept"), broken);
+    assert!(
+        out.tail.iter().any(|l| l.contains("a mano")),
+        "{:?}",
+        out.tail
+    );
+    fs::write(&seven, [0xC3, 0x28, 0x00]).expect("binary");
+    let out = u.run(&step_of(&omp_plan(), "post:oh-my-posh"));
+    assert_eq!(out.status, StepStatus::Failed);
+    assert_eq!(fs::read(&seven).expect("kept"), [0xC3, 0x28, 0x00]);
+}
+
+#[test]
+fn create_if_missing_never_overwrites_a_terminal_config() {
+    let mut u = user("alacritty");
+    let step = step_of(
+        &plan_for(&["alacritty", "oh-my-posh"], Themes::default()),
+        "post:alacritty",
+    );
+    let config = u.roots.appdata.join("alacritty").join("alacritty.toml");
+    let out = u.run(&step);
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    assert!(
+        fs::read_to_string(&config)
+            .expect("created")
+            .contains("Cascadia Mono NF")
+    );
+    assert!(matches!(
+        &out.undo[..],
+        [UndoEntry::File { before: None, .. }]
+    ));
+    fs::write(&config, "mine").expect("user config");
+    let again = u.run(&step);
+    assert_eq!(again.status, StepStatus::AlreadyDone);
+    assert!(again.undo.is_empty());
+    assert_eq!(fs::read_to_string(&config).expect("kept"), "mine");
+}
+
+#[test]
+fn config_without_user_folders_or_settings_fails_clearly() {
+    let mut u = user("nodirs");
+    u.sys.user = None;
+    let out = u.run(&step_of(&plan_for(&["zed"], Themes::default()), "post:zed"));
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(!out.tail.is_empty());
+    let mut v = user("noreg");
+    v.sys.settings = None;
+    let out = v.run(&step_of(
+        &plan_for(&["hyperbox"], Themes::default()),
+        "post:hyperbox",
+    ));
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(!out.tail.is_empty());
+}
+
+fn scoop_step() -> Step {
+    step_of(&plan_for(&["ouch"], Themes::default()), "scoop")
+}
+
+#[test]
+fn scoop_is_bootstrapped_from_the_pinned_installer_with_file() {
+    let mut u = user("bootstrap");
+    u.pin_bootstrap(b"pinned installer");
+    u.sys.runner.installer_leaves_scoop = true;
+    let out = u.run(&scoop_step());
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    assert_eq!(u.programs(), ["curl.exe", "powershell.exe"]);
+    let (cmd, timeout) = &u.sys.runner.seen[1];
+    assert_eq!(*timeout, INSTALL_TIMEOUT);
+    let script = arg(cmd, "-File");
+    assert!(
+        script.starts_with(u.home.join("runs").join("r1")),
+        "{script:?}"
+    );
+    assert_eq!(arg(cmd, "-ScoopDir"), u.scoop_root());
+    let curl = &u.sys.runner.seen[0].0;
+    assert!(
+        curl.args
+            .iter()
+            .any(|a| a.contains("ScoopInstaller/Install/"))
+    );
+    assert!(
+        u.sys
+            .runner
+            .seen
+            .iter()
+            .flat_map(|(c, _)| c.args.iter())
+            .all(|a| !a.contains("iex") && !a.contains("Invoke-Expression") && !a.contains("irm"))
+    );
+
+    let mut again = user("bootstrap2");
+    again.with_scoop();
+    assert_eq!(again.run(&scoop_step()).status, StepStatus::AlreadyDone);
+    assert!(again.sys.runner.seen.is_empty());
+}
+
+#[test]
+fn a_tampered_or_silent_scoop_installer_fails() {
+    let mut u = user("tampered");
+    u.pin_bootstrap(b"pinned installer");
+    u.sys.runner.body = b"something else".to_vec();
+    let out = u.run(&scoop_step());
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(out.tail.iter().any(|l| l == MISMATCH), "{:?}", out.tail);
+    assert_eq!(u.programs(), ["curl.exe"]);
+
+    let mut v = user("silent");
+    v.pin_bootstrap(b"pinned installer");
+    let out = v.run(&scoop_step());
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(
+        out.tail.iter().any(|l| l.contains("scoop")),
+        "{:?}",
+        out.tail
+    );
+
+    let mut w = user("redirect");
+    w.pin_bootstrap(b"pinned installer");
+    w.sys.runner.redirect = Some("https://evil.example/install.ps1".into());
+    assert_eq!(w.run(&scoop_step()).status, StepStatus::Failed);
+    assert_eq!(w.programs(), ["curl.exe"]);
+}
+
+#[test]
+fn scoop_steps_are_skipped_in_an_elevated_window() {
+    let mut u = user("elevated");
+    if let Some(dirs) = &mut u.sys.user {
+        dirs.elevated = true;
+    }
+    u.with_scoop();
+    let plan = plan_for(&["ouch"], Themes::default());
+    for id in ["scoop", "install:ouch"] {
+        let out = u.run(&step_of(&plan, id));
+        assert_eq!(out.status, StepStatus::Skipped, "{id}");
+        assert!(out.tail.iter().any(|l| l.contains("administrador")), "{id}");
+    }
+    assert!(u.sys.runner.seen.is_empty());
+}
+
+#[test]
+fn a_scoop_app_adds_its_bucket_once_and_is_recorded_for_the_user() {
+    let mut u = user("oculante");
+    u.with_scoop();
+    u.sys.runner.scoop_works = true;
+    let step = step_of(
+        &plan_for(&["oculante"], Themes::default()),
+        "install:oculante",
+    );
+    assert_eq!(step.process, Process::User);
+    let out = u.run(&step);
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    assert_eq!(u.scripts(), ["scoop.ps1", "scoop.ps1"]);
+    let shim = u.scoop_root().join("shims").join("scoop.ps1");
+    let rest: Vec<Vec<String>> = u
+        .sys
+        .runner
+        .seen
+        .iter()
+        .map(|(c, _)| {
+            assert_eq!(arg(c, "-Scoop"), shim);
+            let at = c.args.iter().position(|a| a == "-Scoop").unwrap();
+            c.args[at + 2..].to_vec()
+        })
+        .collect();
+    assert_eq!(
+        rest,
+        [
+            vec!["bucket".to_owned(), "add".to_owned(), "extras".to_owned()],
+            vec!["install".to_owned(), "extras/oculante".to_owned()],
+        ]
+    );
+    let wrapper = arg(&u.sys.runner.seen[0].0, "-File");
+    assert!(wrapper.starts_with(u.home.join("runs").join("r1")));
+    let body = fs::read_to_string(&wrapper).expect("wrapper");
+    assert!(body.contains("GetEnvironmentVariable('Path', 'Machine')"));
+    assert_eq!(
+        out.undo,
+        vec![UndoEntry::Scoop {
+            run: "r1".into(),
+            step: "install:oculante".into(),
+            app: "oculante".into(),
+        }]
+    );
+
+    u.sys.runner.seen.clear();
+    let retried = u.run(&step);
+    assert_eq!(retried.status, StepStatus::Ok);
+    assert_eq!(retried.undo, out.undo);
+    fs::remove_file(u.base.join("attempts")).expect("new run");
+    let again = u.run(&step);
+    assert_eq!(again.status, StepStatus::AlreadyDone);
+    assert!(again.undo.is_empty());
+    assert!(u.sys.runner.seen.is_empty());
+}
+
+#[test]
+fn a_main_bucket_app_installs_without_adding_a_bucket() {
+    let mut u = user("ouch");
+    u.with_scoop();
+    u.sys.runner.scoop_works = true;
+    let out = u.run(&step_of(
+        &plan_for(&["ouch"], Themes::default()),
+        "install:ouch",
+    ));
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    let last = &u.sys.runner.seen.last().unwrap().0;
+    assert_eq!(last.args[last.args.len() - 2..], ["install", "main/ouch"]);
+    assert_eq!(u.sys.runner.seen.len(), 1);
+}
+
+#[test]
+fn a_scoop_install_that_leaves_nothing_fails_and_records_nothing() {
+    let mut u = user("noop");
+    u.with_scoop();
+    let out = u.run(&step_of(
+        &plan_for(&["ouch"], Themes::default()),
+        "install:ouch",
+    ));
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(out.undo.is_empty());
+    let mut v = user("noscoop");
+    let out = v.run(&step_of(
+        &plan_for(&["ouch"], Themes::default()),
+        "install:ouch",
+    ));
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(v.sys.runner.seen.is_empty());
+}
+
+#[test]
+fn script_installers_are_pinned_and_run_with_file() {
+    let mut u = user("hermes");
+    u.pin_script("hermes", b"hermes installer");
+    let step = step_of(&plan_for(&["hermes"], Themes::default()), "install:hermes");
+    let out = u.run(&step);
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    assert_eq!(u.programs(), ["curl.exe", "powershell.exe"]);
+    let (cmd, timeout) = &u.sys.runner.seen[1];
+    assert_eq!(*timeout, INSTALL_TIMEOUT);
+    let file = arg(cmd, "-File");
+    assert!(file.starts_with(u.home.join("runs").join("r1")), "{file:?}");
+    assert_eq!(fs::read(&file).expect("kept"), b"hermes installer");
+    let Some(Source::Script { args, .. }) = Catalog::embedded()
+        .apps
+        .into_iter()
+        .find(|a| a.id == "hermes")
+        .and_then(|a| a.source)
+    else {
+        panic!("hermes is a script");
+    };
+    let at = cmd.args.iter().position(|a| a == "-File").unwrap();
+    assert_eq!(cmd.args[at + 2..], args[..]);
+    assert!(out.undo.is_empty());
+}
+
+#[test]
+fn a_script_with_the_wrong_hash_or_exit_code_fails() {
+    let mut u = user("hermes-bad");
+    u.pin_script("hermes", b"hermes installer");
+    u.sys.runner.body = b"changed upstream".to_vec();
+    let step = step_of(&plan_for(&["hermes"], Themes::default()), "install:hermes");
+    let out = u.run(&step);
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(out.tail.iter().any(|l| l == MISMATCH));
+    assert_eq!(u.programs(), ["curl.exe"]);
+
+    let mut v = user("openclaw");
+    v.pin_script("openclaw", b"openclaw installer");
+    v.sys.runner.installer_code = 1;
+    let out = v.run(&step_of(
+        &plan_for(&["openclaw"], Themes::default()),
+        "install:openclaw",
+    ));
+    assert_eq!(out.status, StepStatus::Failed);
+    assert_eq!(out.code, Some(1));
+
+    let mut w = user("hermes-redirect");
+    w.pin_script("hermes", b"hermes installer");
+    w.sys.runner.redirect = Some("https://github.com/x/y".into());
+    assert_eq!(w.run(&step).status, StepStatus::Failed);
+    assert_eq!(w.programs(), ["curl.exe"]);
+
+    let mut x = user("hermes-nodirs");
+    x.sys.user = None;
+    assert_eq!(x.run(&step).status, StepStatus::Failed);
+    assert!(x.sys.runner.seen.is_empty());
+}
+
+#[test]
+fn unknown_steps_still_fail_clearly() {
+    let mut u = user("assoc");
+    let out = u.run(&Step {
+        id: "assoc".into(),
+        phase: 8,
+        process: Process::Worker,
+        action: StepAction::Assoc(vec![]),
+        deps: vec![],
+    });
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(!out.tail.is_empty());
+}

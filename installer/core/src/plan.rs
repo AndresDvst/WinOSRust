@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{Action, App, Flag, Format, Hive, Role, Screen, Source};
+use crate::config::profile_actions;
 use crate::drivers::update_id;
 use crate::rules::{ItemId, Selection, TweakLevel, join};
 
@@ -310,12 +311,14 @@ pub(crate) fn build(sel: &Selection, selected: &[&App], owners: &[RoleOwner<'_>]
     for a in selected.iter().filter(|a| installable(a)) {
         let mut deps = Vec::new();
         install_deps(&a.id, &by_id, &mut deps);
-        let process = if matches!(a.source, Some(Source::Scoop { .. })) {
-            scoop = true;
-            deps.push("scoop".to_owned());
-            Process::User
-        } else {
-            Process::Worker
+        let process = match a.source {
+            Some(Source::Scoop { .. }) => {
+                scoop = true;
+                deps.push("scoop".to_owned());
+                Process::User
+            }
+            Some(Source::Script { .. }) => Process::User,
+            _ => Process::Worker,
         };
         let action = StepAction::Install(a.id.clone());
         steps.push(step(
@@ -340,6 +343,7 @@ pub(crate) fn build(sel: &Selection, selected: &[&App], owners: &[RoleOwner<'_>]
         let owns = owners.iter().any(|o| o.owner.id == a.id);
         let loses = owners.iter().any(|o| o.others.iter().any(|x| x.id == a.id));
         let mut post = a.post.clone();
+        post.extend(profile_actions(&a.id, &sel.themes));
         let mut post_deps = Vec::new();
         for when in &a.post_when {
             if when.any.iter().any(|id| by_id.contains_key(id.as_str())) {

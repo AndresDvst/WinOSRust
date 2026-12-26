@@ -136,7 +136,7 @@ fn powershell_runs_a_file_with_the_absolute_path() {
 #[test]
 fn plugin_launcher_installs_pieces_and_never_debloats() {
     let path = r"C:\ProgramData\WinOSRust\work\plugin-launcher.exe";
-    let launcher = &WinPath::new(path).expect("launcher");
+    let launcher = path;
     let pieces = [WinrustComponent::Topbar, WinrustComponent::RtaskmgrWin32];
     assert_eq!(
         plugin_launcher(launcher, &pieces, true).expect("pieces"),
@@ -189,19 +189,11 @@ fn component_ids_match_the_catalogue_spelling() {
 #[test]
 fn plugin_launcher_needs_at_least_one_piece() {
     assert_eq!(
-        plugin_launcher(
-            &WinPath::new(r"C:\x\plugin-launcher.exe").expect("path"),
-            &[],
-            false
-        ),
+        plugin_launcher(r"C:\x\plugin-launcher.exe", &[], false),
         None
     );
     assert_eq!(
-        plugin_launcher(
-            &WinPath::new(r"C:\x\plugin-launcher.exe").expect("path"),
-            &[],
-            true
-        ),
+        plugin_launcher(r"C:\x\plugin-launcher.exe", &[], true),
         None
     );
 }

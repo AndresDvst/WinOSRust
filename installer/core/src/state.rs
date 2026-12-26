@@ -11,6 +11,7 @@ use crate::run::{Event, Log, StepStatus};
 use crate::tweaks::TweakLevels;
 
 pub const SCHEMA: u32 = 1;
+pub const ENV_KEY: &str = "Environment";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -151,6 +152,11 @@ pub enum UndoEntry {
         paths: Vec<String>,
         product: Option<String>,
     },
+    Scoop {
+        run: String,
+        step: String,
+        app: String,
+    },
 }
 
 impl UndoEntry {
@@ -163,7 +169,8 @@ impl UndoEntry {
             | UndoEntry::Assoc { run, .. }
             | UndoEntry::Appx { run, .. }
             | UndoEntry::SelfInstall { run, .. }
-            | UndoEntry::App { run, .. } => run,
+            | UndoEntry::App { run, .. }
+            | UndoEntry::Scoop { run, .. } => run,
         }
     }
 
@@ -177,6 +184,7 @@ impl UndoEntry {
             UndoEntry::Appx { .. } => "appx",
             UndoEntry::SelfInstall { .. } => "selfinstall",
             UndoEntry::App { .. } => "app",
+            UndoEntry::Scoop { .. } => "scoop",
         }
     }
 
@@ -189,14 +197,15 @@ impl UndoEntry {
             | UndoEntry::Assoc { step, .. }
             | UndoEntry::Appx { step, .. }
             | UndoEntry::SelfInstall { step, .. }
-            | UndoEntry::App { step, .. } => step,
+            | UndoEntry::App { step, .. }
+            | UndoEntry::Scoop { step, .. } => step,
         }
     }
 
     fn undoable(&self) -> bool {
         match self {
             UndoEntry::Tweaks { undoable, .. } | UndoEntry::Appx { undoable, .. } => *undoable,
-            UndoEntry::App { .. } => false,
+            UndoEntry::App { .. } | UndoEntry::Scoop { .. } => false,
             _ => true,
         }
     }
@@ -208,6 +217,9 @@ impl UndoEntry {
             }
             UndoEntry::Appx { .. } => {
                 "Las apps de Windows quitadas no vuelven desde aquí. Reinstálala desde la Microsoft Store."
+            }
+            UndoEntry::Scoop { .. } => {
+                "Las apps de scoop se quedan. Si quieres quitarla, ejecuta «scoop uninstall» con su nombre en una terminal."
             }
             UndoEntry::Tweaks { .. } => "WinUtil no trae forma de deshacer este ajuste del todo.",
             _ => "",
@@ -391,6 +403,17 @@ fn checked<'p>(plan: &'p Plan, from: Process, event: &Event) -> Result<&'p Step,
             entry: foreign.step().to_owned(),
         });
     }
+    if step.process == Process::Worker
+        && let Some(bad) = event
+            .undo
+            .iter()
+            .find(|e| matches!(e, UndoEntry::Scoop { .. }))
+    {
+        return Err(StateError::Forbidden {
+            step: event.step.clone(),
+            entry: bad.kind().to_owned(),
+        });
+    }
     if step.process == Process::User {
         let actions: &[Action] = match &step.action {
             StepAction::Config { actions, .. } => actions,
@@ -416,13 +439,22 @@ fn checked<'p>(plan: &'p Plan, from: Process, event: &Event) -> Result<&'p Step,
                 key,
                 name,
                 ..
-            } => actions.iter().any(|a| {
-                matches!(a, Action::Registry { hive: Hive::Hkcu, key: k, name: n, .. }
-                    if k.eq_ignore_ascii_case(key) && n.eq_ignore_ascii_case(name))
+            } => actions.iter().any(|a| match a {
+                Action::Registry {
+                    hive: Hive::Hkcu,
+                    key: k,
+                    name: n,
+                    ..
+                } => k.eq_ignore_ascii_case(key) && n.eq_ignore_ascii_case(name),
+                Action::Env { name: n, .. } => {
+                    key.eq_ignore_ascii_case(ENV_KEY) && n.eq_ignore_ascii_case(name)
+                }
+                _ => false,
             }),
             UndoEntry::File { path, .. } => actions
                 .iter()
                 .any(|a| matches!(a, Action::File { path: p, .. } if p == path)),
+            UndoEntry::Scoop { .. } => matches!(step.action, StepAction::Install(_)),
             _ => false,
         };
         if let Some(bad) = event.undo.iter().find(|e| !allowed(e)) {

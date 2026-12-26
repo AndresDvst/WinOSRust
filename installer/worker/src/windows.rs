@@ -61,11 +61,12 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::System::WindowsProgramming::{GetComputerNameW, GetUserNameW};
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_CommonPrograms, FOLDERID_Documents, FOLDERID_LocalAppData, FOLDERID_Profile,
-    FOLDERID_ProgramData, FOLDERID_ProgramFiles, FOLDERID_ProgramFilesCommon,
-    FOLDERID_ProgramFilesCommonX86, FOLDERID_ProgramFilesX86, FOLDERID_Public,
-    FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC,
-    SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW,
+    FOLDERID_CommonPrograms, FOLDERID_CommonStartup, FOLDERID_Documents, FOLDERID_Fonts,
+    FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_ProgramData, FOLDERID_ProgramFiles,
+    FOLDERID_ProgramFilesCommon, FOLDERID_ProgramFilesCommonX86, FOLDERID_ProgramFilesX86,
+    FOLDERID_Public, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI,
+    SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHGetKnownFolderPath,
+    ShellExecuteExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MessageBoxW, SW_HIDE,
@@ -85,6 +86,7 @@ use crate::install::{EXE, Install, Removal, Removed, same_bytes, uninstall_self}
 use crate::installers::Dirs;
 use crate::lock::Lock;
 use crate::process::{Folders, ProcessRunner, clean_env};
+use crate::registry::WinSettings;
 use crate::resume::{Target, after_run, remove_task};
 use crate::system::{FAMILY, System, TAIL, pick_winget};
 use crate::worker::{self, Config};
@@ -97,7 +99,7 @@ const UNDO_LATER: &str = "Deshacer llega en M8.";
 const BOOT_KEY: &str =
     r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters";
 
-fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
+pub(crate) fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain(std::iter::once(0)).collect()
 }
 
@@ -121,7 +123,7 @@ pub fn restrict_dll_search() {
     unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
 }
 
-fn known_folder(id: &GUID) -> io::Result<PathBuf> {
+pub(crate) fn known_folder(id: &GUID) -> io::Result<PathBuf> {
     let mut out: PWSTR = null_mut();
     let hr = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT as u32, null_mut(), &mut out) };
     let result = if hr >= 0 && !out.is_null() {
@@ -1059,14 +1061,17 @@ fn apply(selection: &Path, held: bool, resume: bool) -> Result<worker::Report, W
             None
         }
     };
-    exec.dirs = program_files()
-        .and_then(|pf| Ok((pf, known_folder(&FOLDERID_CommonPrograms)?)))
-        .ok()
-        .map(|(pf, programs)| Dirs {
+    exec.settings = Some(Box::new(WinSettings));
+    exec.dirs = (|| {
+        Ok::<_, io::Error>(Dirs {
             machine: machine.clone(),
-            apps: pf.join("WinOSRust").join("apps"),
-            programs,
-        });
+            apps: program_files()?.join("WinOSRust").join("apps"),
+            programs: known_folder(&FOLDERID_CommonPrograms)?,
+            startup: known_folder(&FOLDERID_CommonStartup)?,
+            fonts: known_folder(&FOLDERID_Fonts)?,
+        })
+    })()
+    .ok();
     let report = worker::run_then(&cfg, &mut exec, &mut |report| {
         let Some(run) = &run else {
             return;

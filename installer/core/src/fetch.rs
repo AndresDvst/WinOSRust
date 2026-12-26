@@ -137,6 +137,7 @@ pub fn redirect_allowed(source: &Source, url: &str) -> bool {
                     .is_some_and(|sub| !sub.is_empty())
         }
         Source::Vendor { .. } => VENDOR_HOSTS.contains(&host.as_str()),
+        Source::Script { .. } => host == "raw.githubusercontent.com",
         _ => false,
     }
 }

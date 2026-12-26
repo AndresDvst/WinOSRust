@@ -10,6 +10,7 @@ use winosrust_core::fetch::{Sha256, hex, redirect_allowed};
 use winosrust_core::run::StepStatus;
 
 use crate::exec::Outcome;
+use crate::installers::MISMATCH;
 use crate::process::{CmdResult, Runner};
 use crate::system::{launch_failed, timed_out};
 
@@ -169,4 +170,28 @@ pub fn sha256_file(path: &Path) -> io::Result<String> {
         sha.update(&buf[..n]);
     }
     Ok(hex(&sha.finish()))
+}
+
+pub fn fetch_pinned<R: Runner>(
+    runner: &mut R,
+    root: &SystemRoot,
+    source: &Source,
+    url: &str,
+    sha256: &str,
+    out: &Path,
+) -> Result<(), Outcome> {
+    fetch(runner, root, source, url, &BTreeMap::new(), out)?;
+    match sha256_file(out) {
+        Ok(found) if found == sha256 => Ok(()),
+        Ok(_) => {
+            discard(out);
+            Err(Outcome::failed(MISMATCH))
+        }
+        Err(err) => {
+            discard(out);
+            Err(Outcome::failed(&format!(
+                "No se pudo leer la descarga: {err}"
+            )))
+        }
+    }
 }

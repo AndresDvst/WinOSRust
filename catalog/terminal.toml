@@ -20,6 +20,7 @@ roles = ["terminal"]
 rust = true
 savings = "ahorra"
 source = { kind = "winget", id = "Alacritty.Alacritty" }
+post_when = [{ any = ["cascadia-mono-nf"], actions = [{ kind = "file", path = '%APPDATA%\alacritty\alacritty.toml', mode = "create-if-missing", text = "[font]\nnormal = { family = \"Cascadia Mono NF\" }\n" }] }]
 
 [[app]]
 id = "wezterm"
@@ -32,6 +33,7 @@ roles = ["terminal"]
 rust = true
 savings = "ahorra"
 source = { kind = "winget", id = "wez.wezterm" }
+post_when = [{ any = ["cascadia-mono-nf"], actions = [{ kind = "file", path = '%USERPROFILE%\.wezterm.lua', mode = "create-if-missing", text = "local wezterm = require 'wezterm'\nreturn { font = wezterm.font('Cascadia Mono NF') }\n" }] }]
 
 [[app]]
 id = "rio"
@@ -43,6 +45,7 @@ screen = "terminal"
 roles = ["terminal"]
 rust = true
 source = { kind = "winget", id = "raphamorim.rio" }
+post_when = [{ any = ["cascadia-mono-nf"], actions = [{ kind = "file", path = '%LOCALAPPDATA%\rio\config.toml', mode = "create-if-missing", text = "[fonts]\nfamily = \"Cascadia Mono NF\"\n" }] }]
 
 [[app]]
 id = "warp"
@@ -56,6 +59,7 @@ rust = true
 flags = ["privacidad"]
 risk = "Warp: revisa la cuenta y la telemetría en sus ajustes."
 source = { kind = "winget", id = "Warp.Warp" }
+post = [{ kind = "manual", text = "Warp: apaga la telemetría en Settings › Privacy." }]
 
 [[app]]
 id = "windows-terminal"
@@ -66,6 +70,7 @@ screen = "terminal"
 roles = ["terminal"]
 rust = false
 source = { kind = "builtin" }
+post_when = [{ any = ["cascadia-mono-nf"], actions = [{ kind = "file", path = '%LOCALAPPDATA%\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json', mode = "json-merge", json = '{"profiles":{"defaults":{"font":{"face":"Cascadia Mono NF"}}}}' }] }]
 
 [[app]]
 id = "prompt-none"
@@ -109,7 +114,7 @@ mono = "Ca"
 screen = "terminal"
 group = "fonts"
 rust = false
-source = { kind = "github", url = "https://github.com/microsoft/cascadia-code/releases/download/v2407.24/CascadiaCode-2407.24.zip", sha256 = "e67a68ee3386db63f48b9054bd196ea752bc6a4ebb4df35adce6733da50c8474", format = "font" }
+source = { kind = "github", url = "https://github.com/microsoft/cascadia-code/releases/download/v2407.24/CascadiaCode-2407.24.zip", sha256 = "e67a68ee3386db63f48b9054bd196ea752bc6a4ebb4df35adce6733da50c8474", format = "font", exe = "ttf/CascadiaMonoNF.ttf" }
 
 [[app]]
 id = "fastfetch"

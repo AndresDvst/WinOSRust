@@ -19,6 +19,7 @@ use winosrust_core::tweaks::{
 };
 use winosrust_core::winget_codes::{WingetClass, classify};
 
+use crate::config::{Settings, UserDirs};
 use crate::exec::{Attempt, Executor, Outcome};
 use crate::files::{FILE_CAP, ensure_dir, machine_run, read_optional};
 use crate::install::{Install, self_install};
@@ -83,6 +84,8 @@ pub struct System<R: Runner> {
     pub work: PathBuf,
     pub install: Option<Install>,
     pub dirs: Option<Dirs>,
+    pub user: Option<UserDirs>,
+    pub settings: Option<Box<dyn Settings + Send>>,
     refreshed: bool,
 }
 
@@ -200,6 +203,8 @@ impl<R: Runner> System<R> {
             work,
             install: None,
             dirs: None,
+            user: None,
+            settings: None,
             refreshed: false,
         }
     }
@@ -497,6 +502,9 @@ impl<R: Runner> Executor for System<R> {
                 return self.tweaks(run, &step.id, *level, Pass::Machine);
             }
             StepAction::TweaksUser(level) => return self.tweaks(run, &step.id, *level, Pass::User),
+            StepAction::Scoop => return self.scoop_setup(run),
+            StepAction::Config { item, actions } => return self.config(run, step, item, actions),
+            StepAction::Summary => return Outcome::new(StepStatus::Ok),
             StepAction::Install(id) => id,
             StepAction::Drivers(ids) => return self.drivers(run, Some(ids)),
             StepAction::DriversAll => return self.drivers(run, None),
@@ -518,6 +526,9 @@ impl<R: Runner> Executor for System<R> {
             Source::Github { .. } | Source::Vendor { .. } => {
                 self.fetched(run, &step.id, &app, &source, attempt)
             }
+            Source::Scoop { bucket, name } => self.scoop_app(run, step, bucket, &name, attempt),
+            Source::Script { .. } => self.script_source(run, &app, &source, attempt),
+            Source::Winrust { component } => self.winrust(run, step, component, attempt),
             _ => Outcome::failed(
                 "Este tipo de instalación llega en una versión posterior de WinOSRust.",
             ),

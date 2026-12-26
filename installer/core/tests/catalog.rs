@@ -1136,6 +1136,47 @@ fn actions_are_checked() {
         );
     }
 
+    assert_eq!(
+        apps_errors(file, r#"path = '%USERPROFILE%\.frame.lua'"#),
+        vec![]
+    );
+    let merge = r#"mode = "json-merge", json = '{}'"#;
+    for (good, _) in [
+        (r#"mode = "create-if-missing", text = "a = 1""#, ""),
+        (r#"mode = "block", text = "frame --start""#, ""),
+        (r#"mode = "json-merge", json = '{"a":{"b":false}}'"#, ""),
+    ] {
+        assert_eq!(apps_errors(merge, good), vec![], "{good}");
+    }
+    for (bad, field) in [
+        (r#"mode = "json-merge", json = '[1]'"#, "json"),
+        (r#"mode = "json-merge", json = '{"a":'"#, "json"),
+        (r#"mode = "json-merge", json = '{}', text = "x""#, "text"),
+        (r#"mode = "create-if-missing", text = """#, "text"),
+        (r#"mode = "create-if-missing""#, "text"),
+        (
+            r#"mode = "create-if-missing", text = "x", json = '{}'"#,
+            "json",
+        ),
+        (r#"mode = "block", text = "  ""#, "text"),
+        (
+            r##"mode = "block", text = "# >>> winosrust:x >>>""##,
+            "text",
+        ),
+        (
+            r##"mode = "block", text = "a\n# <<< winosrust:frame-rust <<<""##,
+            "text",
+        ),
+    ] {
+        assert_only(
+            apps_errors(merge, bad),
+            CatalogError::BadAction {
+                id: id("frame-rust"),
+                field,
+            },
+        );
+    }
+
     for list in ["claim", "release"] {
         assert_only(
             apps_errors(

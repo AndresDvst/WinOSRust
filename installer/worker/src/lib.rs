@@ -8,6 +8,7 @@ use winosrust_core::run::LogError;
 use winosrust_core::state::StateError;
 
 pub mod archive;
+pub mod config;
 pub mod download;
 pub mod exec;
 pub mod files;
@@ -18,9 +19,13 @@ pub mod lock;
 pub mod process;
 pub mod resume;
 pub mod system;
+mod user;
 pub mod verify;
+mod winrust;
 pub mod worker;
 
+#[cfg(windows)]
+pub mod registry;
 #[cfg(windows)]
 pub mod windows;
 
