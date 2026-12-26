@@ -150,12 +150,123 @@ fn chromium_code_in_accesskit_is_credited() {
 }
 
 #[test]
-fn slint_comes_with_its_royalty_free_licence_only() {
+fn slint_comes_with_its_gpl_licence_only() {
     let text = &notices()[0].1;
     let linked = section(text, "\n6. Rust crates\n", "\n7. Other crates");
-    assert!(linked.contains("Royalty-free"));
+    assert!(linked.contains("Used under GPL-3.0-only."));
+    assert!(linked.contains("GPL-3.0-only.txt"));
+    assert!(!linked.contains("LicenseRef-Slint-Royalty-free-2.0.md"));
     assert!(!linked.contains("LicenseRef-Slint-Software-3.0.md"));
-    assert!(!linked.contains("GPL-3.0-only.txt"));
+}
+
+const COPYLEFT: [(&str, &str); 16] = [
+    ("aeri", "GPL-3.0"),
+    ("argus", "AGPL-3.0"),
+    ("cap", "AGPL-3.0"),
+    ("dorion", "GPL-3.0"),
+    ("frame-rust", "GPL-3.0"),
+    ("gitilla", "GPL-3.0"),
+    ("hyperbox", "GPL-3.0"),
+    ("kopuz", "EUPL-1.2"),
+    ("miro", "AGPL-3.0"),
+    ("qbittorrent", "GPL-2.0"),
+    ("rnote", "GPL-3.0"),
+    ("rowel", "GPL-3.0"),
+    ("smooth", "GPL-3.0"),
+    ("soia", "GPL-3.0"),
+    ("termusic", "GPL-3.0"),
+    ("zed", "GPL-3.0"),
+];
+
+fn icon_block<'a>(text: &'a str, name: &str) -> &'a str {
+    let head = format!("\n{name}\n  File:      installer/app/assets/icons/{name}.png\n");
+    let from = text
+        .find(&head)
+        .unwrap_or_else(|| panic!("no block for {name}"))
+        + 1;
+    let rest = &text[from + head.len()..];
+    let to = [rest.find("\n  File:      "), rest.find("\n=====")]
+        .into_iter()
+        .flatten()
+        .min()
+        .map_or(text.len(), |i| from + head.len() + i);
+    &text[from..to]
+}
+
+fn pinned(block: &str) -> bool {
+    block.split_whitespace().any(|w| {
+        w.starts_with("https://github.com/")
+            && w.split('/').nth(5) == Some("blob")
+            && w.split('/')
+                .nth(6)
+                .is_some_and(|c| c.len() == 40 && c.chars().all(|ch| ch.is_ascii_hexdigit()))
+    })
+}
+
+#[test]
+fn copyleft_icons_carry_their_licence_and_source() {
+    let icons = icons();
+    for (file, text) in notices() {
+        for (name, licence) in COPYLEFT {
+            assert!(icons.contains(&format!("{name}.png")), "{name}.png");
+            let block = icon_block(&text, name);
+            assert!(block.contains(licence), "{file}: {name} licence\n{block}");
+            assert!(
+                pinned(block),
+                "{file}: {name} has no pinned source link\n{block}"
+            );
+            assert!(block.contains("  Changes:   "), "{file}: {name}");
+        }
+    }
+    let text = &notices()[0].1;
+    let standard = section(text, "\n2. Standard licence texts\n", "\n3. WinUtil");
+    for needle in [
+        "GNU GENERAL PUBLIC LICENSE\n                       Version 3, 29 June 2007",
+        "GNU GENERAL PUBLIC LICENSE\n                       Version 2, June 1991",
+        "GNU AFFERO GENERAL PUBLIC LICENSE",
+        "EUROPEAN UNION PUBLIC LICENCE v. 1.2",
+    ] {
+        assert!(standard.contains(needle), "{needle}");
+    }
+    for (name, _) in COPYLEFT {
+        let block = icon_block(text, name);
+        assert!(
+            block.contains("Same text as the standard ")
+                || block.contains("GENERAL PUBLIC LICENSE")
+                || block.contains("EUROPEAN UNION PUBLIC LICENCE"),
+            "{name} has no licence text\n{block}"
+        );
+    }
+}
+
+#[test]
+fn the_notices_say_the_exe_is_gpl() {
+    let statement = "The WinOSRust source code is MIT (LICENSE). The compiled winosrust.exe includes GPL-3.0, AGPL-3.0, GPL-2.0-or-later and EUPL-1.2 artwork and is distributed under GPL-3.0; source: https://github.com/AndresDvst/WinOSRust.";
+    for (file, text) in notices() {
+        let head: String = text
+            .split("\n=====")
+            .next()
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(head.contains(statement), "{file}: {head}");
+    }
+}
+
+#[test]
+fn every_icon_file_is_a_logo() {
+    let logos = read(&app_dir().join("ui/components/logos.slint"));
+    for icon in icons() {
+        assert!(
+            logos.contains(&format!("\"{icon}\",")),
+            "{icon} not in Logos.names"
+        );
+        assert!(
+            logos.contains(&format!("@image-url(\"../../assets/icons/{icon}\"),")),
+            "{icon} not in Logos.images"
+        );
+    }
 }
 
 #[test]

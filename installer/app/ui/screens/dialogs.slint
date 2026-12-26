@@ -203,7 +203,7 @@ export component AboutDialog inherits Rectangle {
                         color: Theme.text;
                     }
                     Text {
-                        text: @tr("Versión {} · Licencia MIT · © 2026 AndresDvst", Wizard.version);
+                        text: @tr("Versión {} · © 2026 AndresDvst", Wizard.version);
                         font-size: 13px;
                         color: Theme.text2;
                     }
@@ -221,6 +221,13 @@ export component AboutDialog inherits Rectangle {
                 padding-right: 20px;
                 padding-bottom: 12px;
                 spacing: 4px;
+                Text {
+                    text: @tr("El código es MIT. Este .exe lleva logotipos GPL, AGPL y EUPL y se distribuye bajo la GPL-3.0; código fuente en github.com/AndresDvst/WinOSRust.");
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
                 Text {
                     text: @tr("WinOSRust no es un proyecto de Microsoft ni está afiliado a Microsoft. Windows es una marca de Microsoft Corporation.");
                     font-size: 13px;

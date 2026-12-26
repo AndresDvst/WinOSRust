@@ -1,35 +1,44 @@
-name	source	licence	copyright	files
+name	source	licence	copyright	files	changes	notice
+aeri	https://github.com/grapedjuice/ytm-rs/blob/1925c4ff233f48d44b3cce281a68ba34827d448b/assets/icon/icon.png	GPL-3.0	The ytm-rs (Aeri) authors, github.com/grapedjuice	aeri.txt	scaled to fit 64 x 64 px.	
 alacritty	https://github.com/alacritty/alacritty (extra/logo/)	MIT OR Apache-2.0, used under MIT	Copyright 2020 The Alacritty Project	alacritty.txt
 anicraft	https://github.com/storytold/anicraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the AniCraft contributors	anicraft.txt
+argus	https://github.com/Ray-lea/Argus/blob/d1a51772eccf8ddac732c35ab2008f27df204ae7/resources/icons/logo-48.svg	AGPL-3.0	Argus contributors	argus.txt	converted from SVG to a PNG and scaled to fit 64 x 64 px.	
 bat	https://github.com/sharkdp/bat (doc/logo-header.svg)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2018-2023 bat-developers (https://github.com/sharkdp/bat).	bat.txt
 beetroot	https://github.com/mnardit/beetroot-releases (icons/icon.png)	Apache-2.0	Copyright 2026 Max Nardit	beetroot.txt,beetroot.NOTICE.txt
 bottom	https://github.com/ClementTsang/bottom (assets/icons/)	MIT	Copyright (c) 2019 Clement Tsang	bottom.txt
 boxcraft	https://github.com/storytold/boxcraft (assets/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 BoxCraft contributors	boxcraft.txt
 broot	https://github.com/Canop/broot (website/src/img/)	MIT	Copyright (c) 2018 Canop	broot.txt
 cadcraft	https://github.com/storytold/cadcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the CADCraft contributors	cadcraft.txt
+cap	https://github.com/CapSoftware/Cap/blob/aaf9f9cf1ae37338b561d838c17ba9837f842856/apps/desktop-gpui/icons/icon.png	AGPL-3.0 (Cap's LICENSE: everything outside cap-camera* and scap-*)	Copyright (c) 2023-present Cap Software, Inc.	cap.txt	scaled to fit 64 x 64 px.	
 craft-anything	https://github.com/storytold/craft-anything (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the Craft Anything contributors	craft-anything.txt
 czkawka	https://github.com/qarmin/czkawka (data/icons/com.github.qarmin.czkawka.svg)	CC-BY-4.0 (Creative Commons Attribution 4.0 International)	Copyright (c) 2020 jannuary (https://github.com/jannuary)	czkawka.txt
 deckcraft	https://github.com/storytold/deckcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the DeckCraft contributors	deckcraft.txt
 designcraft	https://github.com/storytold/designcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the DesignCraft contributors	designcraft.txt
+dorion	https://github.com/SpikeHD/Dorion/blob/39488578c91d895c58182c2ac8fcaa0c10fb7fd4/src-tauri/icons/icon.svg	GPL-3.0	SpikeHD	dorion.txt	converted from SVG to a PNG and scaled to fit 64 x 64 px.	
 effectcraft	https://github.com/storytold/effectcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the EffectCraft contributors	effectcraft.txt
 fastfetch	https://github.com/fastfetch-cli/fastfetch (src/logo/logo.svg)	MIT	Copyright (c) 2021-2023 Linus Dierheimer	fastfetch.txt
 fd	https://github.com/sharkdp/fd (doc/logo.svg)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2017-present The fd developers	fd.txt
 figcraft	https://github.com/storytold/figcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the FigCraft contributors	figcraft.txt
 filmcraft	https://github.com/storytold/filmcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the FilmCraft contributors	filmcraft.txt
-firefox	https://www.mozilla.org/en-US/foundation/trademarks/	Mozilla trademark, used under the Mozilla Trademark Policy	Mozilla Foundation (trademark owner)	
+firefox	https://www.mozilla.org/en-US/foundation/trademarks/	Mozilla trademark, used under the Mozilla Trademark Policy	Mozilla Foundation (trademark owner)		scaled to 64 x 64 px.	Firefox and the Firefox logo are trademarks of the Mozilla Foundation in the U.S. and other countries.
 fontcraft	https://github.com/storytold/fontcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 the FontCraft contributors	fontcraft.txt
+frame-rust	https://github.com/aliumutidiz/frame-rust/blob/26da6f605968506027e401d8dc31ab7df33132cf/crates/ui/assets/logo.svg	GPL-3.0	The frame-rust authors, github.com/aliumutidiz	frame-rust.txt	converted from SVG to a PNG and scaled to fit 64 x 64 px.	
+gitilla	https://github.com/gitilla/gitilla/blob/0e90dfa24cfbef62161264de0374ffd7172cd58f/src-tauri/icons/app-icon.svg	GPL-3.0	Gitilla Contributors	gitilla.txt	converted from SVG to a PNG and scaled to fit 64 x 64 px.	
 gitui	https://github.com/gitui-org/gitui (assets/logo.png)	MIT	Copyright (c) 2025 gitui-org	gitui.txt
 glint	https://github.com/shadijhade/glint (crates/glint/msix/icon.png)	MIT	Copyright (c) 2025-2026 Shadi Sadi	glint.txt
 gridcraft	https://github.com/storytold/gridcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the GridCraft contributors	gridcraft.txt
 helix	https://github.com/helix-editor/helix (logo.svg)	MPL-2.0	not named in the upstream licence	helix.txt
 hermes	https://github.com/NousResearch/hermes-agent (apps/desktop/assets/icon.png)	MIT	Copyright (c) 2025 Nous Research	hermes.txt
+hyperbox	https://github.com/daedlock/hyperbox/blob/5b286488f6108649e619ee43e7052bf2b4d7d22f/crates/ui/images/hyperbox-icon@2x.png	GPL-3.0	The hyperbox authors, github.com/daedlock	hyperbox.txt	scaled to fit 64 x 64 px.	
 hyperdownload	https://github.com/gelenmedya/hyperdownload (assets/)	MIT	Copyright (c) 2026 Özer Güzel (gelenmedya)	hyperdownload.txt
 hypertask	https://github.com/gelenmedya/hypertask (assets/)	MIT	Copyright (c) 2026 denfry	hypertask.txt
+kopuz	https://github.com/Kopuz-org/kopuz/blob/b17f013869c2dc0cdf41466fe06b64f8febb3f33/apps/kopuz/assets/logo.svg	EUPL-1.2	The Kopuz authors, github.com/Kopuz-org	kopuz.txt	converted from SVG to a PNG and scaled to fit 64 x 64 px.	
 lapce	https://github.com/lapce/lapce (extra/images/logo.png)	Apache-2.0	not named in the upstream licence	lapce.txt
 lightcraft	https://github.com/storytold/lightcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the LightCraft contributors	lightcraft.txt
 loopcraft	https://github.com/storytold/loopcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the LoopCraft contributors	loopcraft.txt
 magnitude	https://github.com/magnitudedev/magnitude (assets/brand/)	Apache-2.0	Copyright 2026 Magnitude AI Inc.	magnitude.txt
 materialcraft	https://github.com/storytold/materialcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the MaterialCraft contributors	materialcraft.txt
+miro	https://github.com/vincent-uden/miro/blob/7d6ba45be186f8270b88be573418a089be4bdbc0/assets/logo.png	AGPL-3.0	The miro authors, github.com/vincent-uden	miro.txt	scaled to fit 64 x 64 px.	
 norbanner	https://github.com/NobodyNot543/Norbanner (assets/brand/)	MIT	Copyright (c) 2026 Norbanner contributors	norbanner.txt
 nushell	https://github.com/nushell/nushell (assets/nu_logo.ico)	MIT	Copyright (c) 2019 - 2025 The Nushell Project Developers	nushell.txt
 oculante	https://github.com/woelper/oculante (res/icons/icon.png)	MIT	Copyright (c) 2020 Johann Woelper	oculante.txt
@@ -40,13 +49,19 @@ orca	https://github.com/stablyai/orca (resources/build/icon.png)	MIT	Copyright (
 paperbat	https://github.com/TargetZero1/paperbat (docs/logo.png)	MIT	Copyright (c) 2026 Vijay Brara (TargetZero1) and Paperbat Contributors	paperbat.txt
 pdfcraft	https://github.com/storytold/pdfcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the PdfCraft contributors	pdfcraft.txt
 photocraft	https://github.com/storytold/photocraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the PhotoCraft contributors	photocraft.txt
+qbittorrent	https://github.com/qbittorrent/qBittorrent/blob/a423f85fc6eac2907716615091979cdde6aa3d3e/src/icons/qbittorrent-tray.svg	GPL-2.0-or-later (AUTHORS: src/icons/qbittorrent-tray.svg)	HVS (raster first proposal) and Atif Afzal (vectorized and modified), per qBittorrent AUTHORS	qbittorrent.txt,qbittorrent.GPLv2.txt,qbittorrent.GPLv3.txt	converted from SVG to a PNG and scaled to fit 64 x 64 px.	
 rio	https://github.com/raphamorim/rio (misc/logo.svg)	MIT	Copyright (c) 2022-present Raphael Amorim	rio.txt
+rnote	https://github.com/flxzt/rnote/blob/0eb3da68c800fea8c832ca666115ba15fe01b6c7/crates/rnote-ui/data/icons/scalable/apps/rnote.svg	GPL-3.0	The Rnote Authors	rnote.txt	converted from SVG to a PNG and scaled to fit 64 x 64 px.	
+rowel	https://github.com/fwdai/rowel/blob/e0b8cecb34282730ba041ab19726c23e16cfef38/src-tauri/icons/rowel.svg	GPL-3.0	Copyright (C) 2019 Alex Chaplinsky	rowel.txt	converted from SVG to a PNG and scaled to fit 64 x 64 px.	
 rqbit	https://github.com/ikatson/rqbit (desktop/src-tauri/icons/)	Apache-2.0	Copyright 2021 Igor Katson	rqbit.txt
 rusty-teams	https://github.com/danieldaeschle/rusty-teams (crates/app/assets/icon/)	MIT	Copyright (c) 2026 Daniel Däschle	rusty-teams.txt
 rustyfiles	https://github.com/gelenmedya/rustyfiles (packaging/msix/Assets/)	MIT	Copyright (c) 2026 Özer Güzel (gelenmedya)	rustyfiles.txt
 rustyrar	https://github.com/Sujalx77/Rustyrar (.github/assets/logo.png)	MIT	Copyright (c) 2026 Sujalx7	rustyrar.txt
+smooth	https://github.com/fursonek/smooth/blob/54532c464760170e32c128003fa35e560bff170e/crates/shell/res/smooth.ico	GPL-3.0	Smooth contributors	smooth.txt	took the 64 x 64 PNG image out of the ICO file, not scaled.	
+soia	https://github.com/FengZeng/soia/blob/9fbc6d6e65fd08cc7c4454fdd288646834a12542/src-tauri/icons/icon.png	GPL-3.0	FengZeng	soia.txt	scaled to fit 64 x 64 px.	
 soundcraft	https://github.com/storytold/soundcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the SoundCraft contributors	soundcraft.txt
 starship	https://github.com/starship/starship (docs/public/icon.png)	ISC	Copyright (c) 2019-2022, Starship Contributors	starship.txt
+termusic	https://github.com/tramhao/termusic/blob/a503d15ddb79606695c896cd3e08c791f32000e4/assets/discord/termusic.png	GPL-3.0 and MIT (the repository ships LICENSE_GPLv3 and LICENSE_MIT)	Copyright (c) 2021 Larry Hao (tramhao)	termusic.GPLv3.txt,termusic.txt	scaled to fit 64 x 64 px.	
 texturecraft	https://github.com/storytold/texturecraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the TextureCraft contributors	texturecraft.txt
 tinycorder	https://github.com/25Dark25/ObsLite (site/favicon.svg)	MIT	Copyright (c) 2026 Darkk	tinycorder.txt
 uutils	https://github.com/uutils/coreutils (docs/src/logo.svg)	MIT	Copyright (c) uutils developers	uutils.txt
@@ -55,5 +70,6 @@ warp	https://github.com/warpdotdev/brand-assets (Logos/)	MIT	Copyright (c) 2025 
 wezterm	https://github.com/wezterm/wezterm (assets/icon/wezterm-icon.svg)	MIT	Copyright (c) 2018-Present Wez Furlong	wezterm.txt
 wordcraft	https://github.com/storytold/wordcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the WordCraft contributors	wordcraft.txt
 yazi	https://github.com/sxyazi/yazi (assets/logo.png)	MIT	Copyright (c) 2023 - sxyazi	yazi.txt
+zed	https://github.com/zed-industries/zed/blob/653d9b9fb1201edc55902db5996e190e260f720c/assets/images/zed_logo.svg	GPL-3.0-or-later (crates/assets), plus the Zed trademark	Copyright 2022 - 2025 Zed Industries, Inc.	zed.txt	converted from SVG to a PNG and scaled to fit 64 x 64 px.	Zed and the Zed logo are trademarks of Zed Industries, Inc. Shown unmodified apart from scaling, next to its name, only to identify Zed.
 zellij	https://github.com/zellij-org/zellij (assets/logo.png)	MIT	Copyright (c) 2020 Zellij contributors	zellij.txt
 zoxide	https://github.com/ajeetdsouza/zoxide (contrib/logo-*.svg)	MIT	Copyright 2020 Ajeet D'Souza	zoxide.txt
