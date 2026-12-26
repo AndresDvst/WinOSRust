@@ -38,11 +38,22 @@ fn schtasks(runner: &mut dyn Runner, cmd: &Cmd) -> Result<(), String> {
     }
 }
 
+const NO_TASK: i32 = 1;
+
 fn drop_task(runner: &mut dyn Runner, root: &SystemRoot) -> Result<(), String> {
-    if schtasks(runner, &schtasks_query(root)).is_ok() {
-        schtasks(runner, &schtasks_delete(root))?;
+    let query = schtasks_query(root);
+    let found = runner
+        .run(&query, TIMEOUT)
+        .map_err(|err| format!("No se pudo ejecutar {}: {err}", query.program))?;
+    match (found.code, found.timed_out) {
+        (Some(0), false) => schtasks(runner, &schtasks_delete(root)),
+        (Some(NO_TASK), false) => Ok(()),
+        (code, _) => Err(format!(
+            "schtasks /Query devolvió {}: {}",
+            code.map_or("nada".to_owned(), |c| c.to_string()),
+            found.tail.join(" ")
+        )),
     }
-    Ok(())
 }
 
 pub fn remove_task(

@@ -44,6 +44,7 @@ pub enum Removed {
 }
 
 pub trait Removal {
+    fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()>;
     fn delete(&mut self, path: &Path) -> io::Result<()>;
     fn later(&mut self, path: &Path) -> io::Result<()>;
 }
@@ -226,20 +227,39 @@ pub fn uninstall_self(
 ) -> Result<Removed, String> {
     let failed =
         |path: &Path, err: io::Error| format!("No se pudo borrar {}: {err}", path.display());
-    register(runner, root, install, &machine.join(SCRIPTS), true)?;
-    remove_task(runner, root, machine, true)?;
-    let version = install.dir.join(VERSION_FILE);
-    match fs::remove_file(&version) {
-        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(failed(&version, err)),
-        _ => {}
-    }
     let exe = install.exe();
+    let old = install
+        .dir
+        .join(format!("{OLD}{}-{}", now(), std::process::id()));
+    let moved = exe.exists();
+    if moved {
+        files.rename(&exe, &old).map_err(|err| {
+            format!(
+                "No se desinstaló: {} está en uso ({err}). Cierra WinOSRust y vuelve a intentarlo.",
+                exe.display()
+            )
+        })?;
+    }
+    let unregistered = (|| {
+        register(runner, root, install, &machine.join(SCRIPTS), true)?;
+        remove_task(runner, root, machine, true)?;
+        let version = install.dir.join(VERSION_FILE);
+        match fs::remove_file(&version) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => Err(failed(&version, err)),
+            _ => Ok(()),
+        }
+    })();
+    if let Err(err) = unregistered {
+        if moved && let Err(back) = files.rename(&old, &exe) {
+            return Err(format!(
+                "{err}\nNo se pudo devolver {} a su sitio: {back}",
+                exe.display()
+            ));
+        }
+        return Err(err);
+    }
     let mut removed = Removed::Now;
-    if exe.exists() && files.delete(&exe).is_err() {
-        let old = install
-            .dir
-            .join(format!("{OLD}{}-{}", now(), std::process::id()));
-        fs::rename(&exe, &old).map_err(|err| failed(&exe, err))?;
+    if moved && files.delete(&old).is_err() {
         files.later(&old).map_err(|err| failed(&old, err))?;
         removed = Removed::AtReboot;
     }

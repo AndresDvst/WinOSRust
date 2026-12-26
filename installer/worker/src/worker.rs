@@ -405,12 +405,23 @@ fn locked(cfg: &Config, exec: &mut dyn Executor, id: String) -> Result<Report, W
         return Err(WorkerError::Superseded(newer.name.clone()));
     }
     let (current, applied) = load(cfg.machine, &dir, &prepared.selection)?;
+    let earlier = || -> Result<bool, WorkerError> {
+        let worker = read_events(&dir.join(WORKER_EVENTS))?;
+        let log = Log::from_files(&prepared.plan, &[], &worker);
+        Ok(prepared
+            .plan
+            .steps
+            .iter()
+            .filter(|s| s.process == Process::Worker)
+            .any(|s| log.rebooted(&s.id).is_some_and(|boot| boot != cfg.boot)))
+    };
     if cfg.resume
-        && !current
+        && !(current
             .0
             .pending
             .as_ref()
             .is_some_and(|p| p.reboot && p.run == id && p.boot != cfg.boot)
+            && earlier()?)
     {
         return Err(WorkerError::NotResumable(format!(
             "la instalación {id} no espera un reinicio de un arranque anterior"
@@ -510,7 +521,7 @@ fn locked(cfg: &Config, exec: &mut dyn Executor, id: String) -> Result<Report, W
             .steps
             .iter()
             .filter(|s| s.process == Process::Worker)
-            .any(|s| log.status(&s.id) == Some(StepStatus::RebootNeeded));
+            .any(|s| log.rebooted(&s.id) == Some(cfg.boot));
         return Ok(Report {
             exit,
             rejected,

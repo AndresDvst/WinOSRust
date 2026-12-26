@@ -7,11 +7,13 @@ use std::time::Duration;
 
 use winosrust_core::args::{Cmd, SystemRoot};
 use winosrust_core::catalog::Catalog;
+use winosrust_core::cli::WorkerTask;
 use winosrust_core::plan::{Process, Step, StepAction};
 use winosrust_core::run::StepStatus;
 use winosrust_core::state::UndoEntry;
 use winosrust_core::task::{RESUME_TASK, SELF_INSTALL_SCRIPT, UNINSTALL_KEY};
 use winosrust_worker::exec::{Attempt, Executor};
+use winosrust_worker::holds_exe;
 use winosrust_worker::install::{
     Copied, Install, Removal, Removed, VERSION_FILE, copy_verified, copy_with, uninstall_self,
 };
@@ -261,10 +263,18 @@ fn without_a_hold_on_its_own_exe_the_step_fails() {
 #[derive(Default)]
 struct Files {
     busy: bool,
+    stuck: bool,
     later: Vec<PathBuf>,
 }
 
 impl Removal for Files {
+    fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        if self.stuck {
+            return Err(io::Error::other("sharing violation"));
+        }
+        fs::rename(from, to)
+    }
+
     fn delete(&mut self, path: &Path) -> io::Result<()> {
         if self.busy {
             return Err(io::Error::other("in use"));
@@ -387,4 +397,38 @@ fn a_failed_unregistration_keeps_the_exe() {
     let result = uninstall_self(&mut runner, &root(), &install, &machine, &mut files);
     assert!(result.is_err());
     assert!(install.dir.join("winosrust.exe").exists());
+    let left: Vec<String> = fs::read_dir(&install.dir)
+        .expect("dir")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(left.iter().all(|n| !n.contains(".old-")), "{left:?}");
+    assert!(install.dir.join(VERSION_FILE).exists());
+    assert!(files.later.is_empty());
+}
+
+#[test]
+fn an_exe_that_cannot_be_moved_keeps_the_registration_and_says_it_is_in_use() {
+    let (_, install, machine) = installed("stuck");
+    let mut runner = Script::default();
+    let mut files = Files {
+        busy: true,
+        stuck: true,
+        ..Files::default()
+    };
+    let err =
+        uninstall_self(&mut runner, &root(), &install, &machine, &mut files).expect_err("in use");
+    assert!(err.contains("en uso"), "{err}");
+    assert!(runner.seen.is_empty(), "{:?}", runner.seen);
+    assert!(install.dir.join("winosrust.exe").exists());
+    assert!(install.dir.join(VERSION_FILE).exists());
+    assert!(files.later.is_empty());
+}
+
+#[test]
+fn only_apply_and_resume_hold_the_worker_exe() {
+    let selection = PathBuf::from("selection.json");
+    assert!(holds_exe(&WorkerTask::Apply(selection.clone())));
+    assert!(holds_exe(&WorkerTask::Resume(selection)));
+    assert!(!holds_exe(&WorkerTask::UninstallSelf));
+    assert!(!holds_exe(&WorkerTask::Undo));
 }

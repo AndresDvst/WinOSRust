@@ -1239,3 +1239,33 @@ fn the_finishing_hook_runs_while_the_lock_is_held_even_on_errors() {
     assert!(report.is_err());
     assert_eq!(seen, [(false, true)]);
 }
+
+#[test]
+fn a_resumed_run_that_finishes_leaves_no_task_behind() {
+    let d = dirs("resume-done");
+    let s = selection(&REBOOTING);
+    let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
+    let reboot = Fake::new().on("install:argus", Outcome::new(StepStatus::RebootNeeded));
+    let (report, _, _, _) = both(&d, "r1", &path, "b1", reboot, Fake::new());
+    assert!(report.worker_reboot);
+    let (report, _, _, _) = both(&d, "r1", &path, "b2", Fake::new(), Fake::new());
+    assert_eq!(report.exit, Exit::Done);
+    assert!(!report.worker_reboot);
+}
+
+#[test]
+fn a_user_reboot_alone_cannot_open_the_resume_gate() {
+    let d = dirs("resume-user");
+    let s = selection(&REBOOTING);
+    let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
+    let user = Fake::new().on("install:kopuz", Outcome::new(StepStatus::RebootNeeded));
+    let (report, _, _, _) = both(&d, "r1", &path, "b1", Fake::new(), user);
+    assert_eq!(report.exit, Exit::NeedReboot);
+    assert!(state(&d).pending.is_some_and(|p| p.reboot));
+    let (report, fake) = resumed(&d, &path, "b2", Fake::new());
+    assert!(
+        matches!(report, Err(WorkerError::NotResumable(_))),
+        "{report:?}"
+    );
+    assert!(fake.calls().is_empty());
+}

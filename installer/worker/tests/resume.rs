@@ -11,6 +11,7 @@ use winosrust_worker::resume::{TASK_MARK, TASK_XML, Target, after_run, remove_ta
 
 struct Schtasks {
     exists: bool,
+    query: i32,
     create: i32,
     delete: i32,
     mark: PathBuf,
@@ -21,6 +22,7 @@ impl Schtasks {
     fn new(machine: &std::path::Path, exists: bool) -> Schtasks {
         Schtasks {
             exists,
+            query: 0,
             create: 0,
             delete: 0,
             mark: machine.join(TASK_MARK),
@@ -38,6 +40,7 @@ impl Runner for Schtasks {
         let verb = cmd.args.first().cloned().unwrap_or_default();
         self.seen.push((verb.clone(), self.mark.exists()));
         let code = match verb.as_str() {
+            "/Query" if self.query != 0 => self.query,
             "/Query" => i32::from(!self.exists),
             "/Delete" if self.delete == 0 => {
                 self.exists = false;
@@ -159,4 +162,19 @@ fn forced_removal_ignores_the_mark() {
     let mut absent = Schtasks::new(&machine, false);
     remove_task(&mut absent, &root(), &machine, false).expect("no mark");
     assert!(absent.seen.is_empty());
+}
+
+#[test]
+fn a_query_that_fails_for_another_reason_keeps_the_mark() {
+    let machine = folder();
+    fs::write(machine.join(TASK_MARK), b"").expect("mark");
+    let mut runner = Schtasks::new(&machine, true);
+    runner.query = 5;
+    let err = after_run(&mut runner, &root(), &machine, "r1", None).expect_err("unknown");
+    assert!(err.contains("schtasks said no"), "{err}");
+    assert_eq!(runner.verbs(), ["/Query"]);
+    assert!(machine.join(TASK_MARK).exists());
+    let err = remove_task(&mut runner, &root(), &machine, true).expect_err("forced too");
+    assert!(err.contains("5"), "{err}");
+    assert!(machine.join(TASK_MARK).exists());
 }

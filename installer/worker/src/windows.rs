@@ -912,6 +912,10 @@ pub fn set_resume_at_logon(value: Option<&str>) -> io::Result<()> {
 struct AtBoot;
 
 impl Removal for AtBoot {
+    fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        fs::rename(from, to)
+    }
+
     fn delete(&mut self, path: &Path) -> io::Result<()> {
         fs::remove_file(path)
     }
@@ -1079,7 +1083,9 @@ fn apply(selection: &Path, held: bool, resume: bool) -> Result<worker::Report, W
 }
 
 pub fn worker_main(task: WorkerTask) -> ExitCode {
-    let held = std::env::current_exe().and_then(|exe| hold(&exe));
+    let held = crate::holds_exe(&task)
+        .then(|| std::env::current_exe().and_then(|exe| hold(&exe)))
+        .and_then(Result::ok);
     match task {
         WorkerTask::Undo => {
             if let Ok(machine) = machine_dir() {
@@ -1111,8 +1117,8 @@ pub fn worker_main(task: WorkerTask) -> ExitCode {
                 }
             }
         }
-        WorkerTask::Apply(selection) => applied(apply(&selection, held.is_ok(), false)),
-        WorkerTask::Resume(selection) => applied(apply(&selection, held.is_ok(), true)),
+        WorkerTask::Apply(selection) => applied(apply(&selection, held.is_some(), false)),
+        WorkerTask::Resume(selection) => applied(apply(&selection, held.is_some(), true)),
     }
 }
 

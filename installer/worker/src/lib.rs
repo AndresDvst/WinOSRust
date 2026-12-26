@@ -97,6 +97,10 @@ impl From<LogError> for WorkerError {
     }
 }
 
+pub fn holds_exe(task: &WorkerTask) -> bool {
+    matches!(task, WorkerTask::Apply(_) | WorkerTask::Resume(_))
+}
+
 #[cfg(windows)]
 pub fn restrict_dll_search() {
     windows::restrict_dll_search();

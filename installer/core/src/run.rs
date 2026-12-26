@@ -142,6 +142,13 @@ impl Log {
         self.last.get(step).map(|(status, _)| *status)
     }
 
+    pub fn rebooted(&self, step: &str) -> Option<&str> {
+        self.last
+            .get(step)
+            .filter(|(status, _)| *status == StepStatus::RebootNeeded)
+            .map(|(_, boot)| boot.as_str())
+    }
+
     fn finished(&self, step: &str) -> bool {
         self.status(step).is_some_and(StepStatus::finished)
     }
