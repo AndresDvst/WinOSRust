@@ -10,6 +10,7 @@ use winosrust_core::catalog::Catalog;
 use winosrust_core::drivers::Search;
 use winosrust_core::hw::Detected;
 use winosrust_core::task::{run_value, schtasks_run};
+use winosrust_worker::download::DOWNLOAD_LIMIT;
 use winosrust_worker::exec::Executor;
 use winosrust_worker::files::{READY, machine_run, run_id};
 use winosrust_worker::install::same_bytes;
@@ -25,11 +26,12 @@ use winosrust_worker::windows::{
 use crate::live::{Host, Launched};
 
 const NO_WINDOW: u32 = 0x0800_0000;
-const LONGEST: u64 = if DRIVERS_TIMEOUT.as_secs() > INSTALL_TIMEOUT.as_secs() {
-    DRIVERS_TIMEOUT.as_secs()
-} else {
-    INSTALL_TIMEOUT.as_secs()
-};
+const LONGEST: u64 =
+    if DRIVERS_TIMEOUT.as_secs() > DOWNLOAD_LIMIT.as_secs() + INSTALL_TIMEOUT.as_secs() {
+        DRIVERS_TIMEOUT.as_secs()
+    } else {
+        DOWNLOAD_LIMIT.as_secs() + INSTALL_TIMEOUT.as_secs()
+    };
 const QUIET: Duration = Duration::from_secs(2 * LIST_TIMEOUT.as_secs() + LONGEST + 5 * 60);
 const TASK_START: Duration = Duration::from_secs(60);
 

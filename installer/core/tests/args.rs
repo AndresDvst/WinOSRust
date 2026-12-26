@@ -2,8 +2,9 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use winosrust_core::args::{
-    ArgError, Cmd, SystemRoot, WinPath, curl, curl_status, msiexec, plugin_launcher, powershell,
-    reboot, tar_extract, winget_install, winget_list, winget_source_update,
+    ArgError, Cmd, MAX_DOWNLOAD, SystemRoot, WinPath, curl, curl_response, msiexec,
+    plugin_launcher, powershell, reboot, tar_extract, winget_install, winget_list,
+    winget_source_update,
 };
 use winosrust_core::catalog::{Catalog, Format, Source, WinrustComponent};
 
@@ -275,6 +276,7 @@ fn curl_downloads_one_hop_over_https_without_a_config_file() {
         &root(),
         "https://github.com/a/b/releases/download/v1/a.msi",
         r"C:\ProgramData\WinOSRust\runs\1\downloads\a.msi",
+        r"C:\ProgramData\WinOSRust\runs\1\downloads\a.headers",
         &headers,
         Duration::from_secs(600),
     );
@@ -283,37 +285,51 @@ fn curl_downloads_one_hop_over_https_without_a_config_file() {
     let has = |pair: &[&str]| cmd.args.windows(pair.len()).any(|w| w == pair);
     assert!(has(&["--proto", "=https"]), "{:?}", cmd.args);
     assert!(has(&["--max-time", "600"]));
+    assert!(has(&["--globoff"]));
+    assert!(has(&["--max-filesize", &MAX_DOWNLOAD.to_string()]));
+    assert_eq!(MAX_DOWNLOAD, 2 << 30);
     assert!(has(&["--header", "Referer: https://www.amd.com/"]));
     assert!(has(&[
         "--output",
         r"C:\ProgramData\WinOSRust\runs\1\downloads\a.msi"
     ]));
     assert!(has(&[
+        "--dump-header",
+        r"C:\ProgramData\WinOSRust\runs\1\downloads\a.headers"
+    ]));
+    assert!(has(&[
         "--url",
         "https://github.com/a/b/releases/download/v1/a.msi"
     ]));
-    assert!(
-        !cmd.args
-            .iter()
-            .any(|a| a == "-L" || a == "--location" || a == "--insecure" || a == "-k")
-    );
+    assert!(!cmd.args.iter().any(|a| matches!(
+        a.as_str(),
+        "-L" | "--location" | "--insecure" | "-k" | "--write-out" | "-w"
+    )));
 }
 
 #[test]
-fn the_curl_status_line_gives_the_code_and_the_redirect() {
-    let tail = |lines: &[&str]| lines.iter().map(|l| l.to_string()).collect::<Vec<_>>();
-    assert_eq!(
-        curl_status(&tail(&[
-            "winosrust-http 302 https://objects.githubusercontent.com/a"
-        ])),
-        Some((302, "https://objects.githubusercontent.com/a".to_string()))
+fn the_dumped_headers_give_the_last_status_and_its_location() {
+    let long = format!(
+        "https://objects.githubusercontent.com/github-production-release-asset/{}",
+        "a".repeat(950)
     );
     assert_eq!(
-        curl_status(&tail(&["noise", "winosrust-http 200 "])),
-        Some((200, String::new()))
+        curl_response(&format!(
+            "HTTP/1.1 302 Found\r\nServer: x\r\nLocation: {long}\r\n\r\n"
+        )),
+        Some((302, Some(long.clone())))
     );
-    assert_eq!(curl_status(&tail(&["winosrust-http 2x0 "])), None);
-    assert_eq!(curl_status(&tail(&["HTTP 200"])), None);
+    assert_eq!(
+        curl_response("HTTP/1.1 100 Continue\r\n\r\nHTTP/2 200\r\ncontent-type: a\r\n\r\n"),
+        Some((200, None))
+    );
+    assert_eq!(
+        curl_response("HTTP/2 301\r\nlocation:   https://github.com/x  \r\n\r\n"),
+        Some((301, Some("https://github.com/x".to_string())))
+    );
+    assert_eq!(curl_response(""), None);
+    assert_eq!(curl_response("HTTP/1.1 2x0 OK\r\n"), None);
+    assert_eq!(curl_response("garbage\r\n"), None);
 }
 
 #[test]

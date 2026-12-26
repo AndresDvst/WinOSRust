@@ -132,7 +132,7 @@ screen = "drivers"
 group = "vendor"
 rust = false
 requires_hw = "nvidia"
-source = { kind = "vendor", url = "https://us.download.nvidia.com/nvapp/client/11.0.9.603/x64/NVIDIA_app.exe", publisher = "NVIDIA Corporation", args = ["-s"], headers = { Referer = "https://www.nvidia.com/" } }
+source = { kind = "vendor", url = "https://us.download.nvidia.com/nvapp/client/11.0.9.603/x64/NVIDIA_app.exe", publisher = "NVIDIA Corporation", min_version = "11.0.9.603", args = ["-s"], headers = { Referer = "https://www.nvidia.com/" } }
 
 [[app]]
 id = "ouch"
@@ -918,6 +918,40 @@ fn vendor_downloads_are_https_from_allowed_hosts_with_publisher() {
             id: id("nvidia-app"),
         },
     );
+}
+
+#[test]
+fn vendor_downloads_are_pinned_by_hash_or_minimum_version() {
+    assert_only(
+        apps_errors(r#", min_version = "11.0.9.603""#, ""),
+        CatalogError::VendorUnpinned {
+            id: id("nvidia-app"),
+        },
+    );
+    assert!(
+        apps_errors(
+            r#"min_version = "11.0.9.603""#,
+            r#"sha256 = "2142bf9b6c1c6e4132f14cdd695248a179b3ea2cff2774b63d69c8c2f6ff8915""#
+        )
+        .is_empty()
+    );
+    assert_only(
+        apps_errors(r#"min_version = "11.0.9.603""#, r#"sha256 = "ABC""#),
+        CatalogError::BadSha256 {
+            id: id("nvidia-app"),
+        },
+    );
+    for bad in ["", "11", "11.x.9", "11..9", "1.2.3.4.5", "-1.0"] {
+        assert_only(
+            apps_errors(
+                r#"min_version = "11.0.9.603""#,
+                &format!(r#"min_version = "{bad}""#),
+            ),
+            CatalogError::BadMinVersion {
+                id: id("nvidia-app"),
+            },
+        );
+    }
 }
 
 #[test]

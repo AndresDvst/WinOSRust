@@ -2,19 +2,23 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use winosrust_core::args::{SystemRoot, curl, curl_status};
+use winosrust_core::args::{SystemRoot, curl, curl_response};
 use winosrust_core::catalog::Source;
 use winosrust_core::fetch::{Sha256, hex, redirect_allowed};
 use winosrust_core::run::StepStatus;
 
 use crate::exec::Outcome;
-use crate::process::Runner;
+use crate::process::{CmdResult, Runner};
 use crate::system::{launch_failed, timed_out};
 
-pub const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+pub const DOWNLOAD_BUDGET: Duration = Duration::from_secs(30 * 60);
+const GRACE: Duration = Duration::from_secs(60);
+pub const DOWNLOAD_LIMIT: Duration =
+    Duration::from_secs(DOWNLOAD_BUDGET.as_secs() + GRACE.as_secs());
 const HOPS: usize = 5;
+const HEADERS_CAP: u64 = 64 << 10;
 
 pub fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
@@ -43,26 +47,60 @@ pub fn fetch<R: Runner>(
             "La cabecera «{name}» del catálogo no es válida."
         )));
     }
+    let dump = out.with_extension("headers");
+    let result = hops(runner, root, source, url, headers, out, &dump);
+    discard(&dump);
+    if result.is_err() {
+        discard(out);
+    }
+    result
+}
+
+fn read_headers(path: &Path) -> io::Result<String> {
+    let mut text = String::new();
+    File::open(path)?
+        .take(HEADERS_CAP)
+        .read_to_string(&mut text)?;
+    Ok(text)
+}
+
+fn hops<R: Runner>(
+    runner: &mut R,
+    root: &SystemRoot,
+    source: &Source,
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    out: &Path,
+    dump: &Path,
+) -> Result<(), Outcome> {
+    let deadline = Instant::now() + DOWNLOAD_BUDGET;
     let mut url = url.to_owned();
     for _ in 0..=HOPS {
         if !redirect_allowed(source, &url) {
-            discard(out);
             return Err(Outcome::failed(&format!(
                 "La descarga intentó ir a un sitio no permitido: {url}"
             )));
         }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(timed_out(
+                CmdResult {
+                    code: None,
+                    tail: Vec::new(),
+                    timed_out: true,
+                },
+                DOWNLOAD_BUDGET,
+            ));
+        }
         discard(out);
-        let cmd = curl(root, &url, &text(out), headers, DOWNLOAD_TIMEOUT);
-        let result = match runner.run(&cmd, DOWNLOAD_TIMEOUT + Duration::from_secs(60)) {
+        discard(dump);
+        let cmd = curl(root, &url, &text(out), &text(dump), headers, left);
+        let result = match runner.run(&cmd, left + GRACE) {
             Err(err) => return Err(launch_failed(&cmd, &err)),
-            Ok(result) if result.timed_out => {
-                discard(out);
-                return Err(timed_out(result, DOWNLOAD_TIMEOUT));
-            }
+            Ok(result) if result.timed_out => return Err(timed_out(result, DOWNLOAD_BUDGET)),
             Ok(result) => result,
         };
         if result.code != Some(0) {
-            discard(out);
             let mut tail = result.tail;
             tail.push(format!(
                 "La descarga falló (curl devolvió {}).",
@@ -76,11 +114,15 @@ pub fn fetch<R: Runner>(
                 ..Outcome::new(StepStatus::Failed)
             });
         }
-        match curl_status(&result.tail) {
+        let response = read_headers(dump).map_err(|err| {
+            Outcome::failed(&format!(
+                "No se pudo leer la respuesta de la descarga: {err}"
+            ))
+        })?;
+        match curl_response(&response) {
             Some((200, _)) => return Ok(()),
-            Some((301 | 302 | 303 | 307 | 308, next)) if !next.is_empty() => url = next,
+            Some((301 | 302 | 303 | 307 | 308, Some(next))) if !next.is_empty() => url = next,
             other => {
-                discard(out);
                 let code = other.map_or_else(|| "ninguna".to_owned(), |(c, _)| c.to_string());
                 return Err(Outcome::failed(&format!(
                     "La descarga respondió con un código inesperado ({code})."
@@ -88,7 +130,6 @@ pub fn fetch<R: Runner>(
             }
         }
     }
-    discard(out);
     Err(Outcome::failed("La descarga dio demasiadas redirecciones."))
 }
 

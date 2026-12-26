@@ -140,3 +140,15 @@ pub fn redirect_allowed(source: &Source, url: &str) -> bool {
         _ => false,
     }
 }
+
+pub fn version(text: &str) -> Option<Vec<u32>> {
+    let parts: Option<Vec<u32>> = text
+        .split('.')
+        .map(|p| {
+            (!p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+                .then(|| p.parse().ok())
+                .flatten()
+        })
+        .collect();
+    parts.filter(|p| (2..=4).contains(&p.len()))
+}

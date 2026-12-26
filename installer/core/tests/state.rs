@@ -244,12 +244,19 @@ fn undo_runs_in_reverse_and_lists_what_cannot_be_undone() {
         run: "r2".into(),
         step: "install:hypertask".into(),
         paths: vec![r"C:\Program Files\WinOSRust\apps\hypertask".into()],
-        uninstall: None,
+        product: None,
     };
     record.push(Process::Worker, app.clone());
     let undo = undo_plan(&record);
     assert_eq!(undo.steps, vec![assoc, claim, piece, tweaks]);
-    assert_eq!(undo.cannot, vec![appx, widgets]);
+    assert_eq!(
+        undo.cannot,
+        vec![app.clone(), appx.clone(), widgets.clone()]
+    );
+    for entry in [&app, &appx, &widgets] {
+        assert!(!entry.why_not().is_empty(), "{entry:?}");
+    }
+    assert!(app.why_not().contains("Aplicaciones"));
     let back = UndoRecord::from_bytes(&record.to_bytes().expect("bytes")).expect("parse");
     assert!(back.entries().contains(&app));
 }

@@ -18,6 +18,7 @@ pub mod lock;
 pub mod process;
 pub mod resume;
 pub mod system;
+pub mod verify;
 pub mod worker;
 
 #[cfg(windows)]

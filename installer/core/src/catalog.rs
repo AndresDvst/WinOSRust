@@ -180,6 +180,8 @@ pub enum Source {
     Vendor {
         url: String,
         publisher: String,
+        sha256: Option<String>,
+        min_version: Option<String>,
         #[serde(default)]
         args: Vec<String>,
         #[serde(default)]

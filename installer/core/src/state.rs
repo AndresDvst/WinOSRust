@@ -149,7 +149,7 @@ pub enum UndoEntry {
         step: String,
         #[serde(default)]
         paths: Vec<String>,
-        uninstall: Option<String>,
+        product: Option<String>,
     },
 }
 
@@ -196,7 +196,21 @@ impl UndoEntry {
     fn undoable(&self) -> bool {
         match self {
             UndoEntry::Tweaks { undoable, .. } | UndoEntry::Appx { undoable, .. } => *undoable,
+            UndoEntry::App { .. } => false,
             _ => true,
+        }
+    }
+
+    pub fn why_not(&self) -> &'static str {
+        match self {
+            UndoEntry::App { .. } => {
+                "Las apps instaladas se quedan. Si quieres quitarla, desinstálala desde Configuración › Aplicaciones."
+            }
+            UndoEntry::Appx { .. } => {
+                "Las apps de Windows quitadas no vuelven desde aquí. Reinstálala desde la Microsoft Store."
+            }
+            UndoEntry::Tweaks { .. } => "WinUtil no trae forma de deshacer este ajuste del todo.",
+            _ => "",
         }
     }
 }
@@ -598,7 +612,7 @@ pub fn undo_plan(record: &UndoRecord) -> UndoPlan {
                     .chain(target)
                     .any(|id| pieces.contains(format!("winrust:{id}").as_str()))
             }
-            UndoEntry::SelfInstall { .. } | UndoEntry::App { .. } => false,
+            UndoEntry::SelfInstall { .. } => false,
             _ => true,
         };
         if !keep {

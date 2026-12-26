@@ -49,6 +49,12 @@ pub enum CatalogError {
     EmptyPublisher {
         id: String,
     },
+    VendorUnpinned {
+        id: String,
+    },
+    BadMinVersion {
+        id: String,
+    },
     ZipWithoutExe {
         id: String,
     },
@@ -161,6 +167,12 @@ impl fmt::Display for CatalogError {
             }
             CatalogError::BadVendorUrl { id } => write!(f, "{id}: url is not an allowed vendor"),
             CatalogError::EmptyPublisher { id } => write!(f, "{id}: empty publisher"),
+            CatalogError::VendorUnpinned { id } => {
+                write!(f, "{id}: vendor download needs sha256 or min_version")
+            }
+            CatalogError::BadMinVersion { id } => {
+                write!(f, "{id}: min_version is not 2 to 4 dotted numbers")
+            }
             CatalogError::ZipWithoutExe { id } => write!(f, "{id}: zip without exe"),
             CatalogError::BadId { kind, id } => write!(f, "bad {kind} id {id:?}"),
             CatalogError::BadExe { id } => write!(f, "{id}: exe is not a relative path"),
@@ -612,12 +624,30 @@ fn check_source(id: &str, source: &Source, errs: &mut Vec<CatalogError>) {
                 errs.push(CatalogError::BadPackageId { id: id.to_owned() });
             }
         }
-        Source::Vendor { url, publisher, .. } => {
+        Source::Vendor {
+            url,
+            publisher,
+            sha256,
+            min_version,
+            ..
+        } => {
             if !is_vendor_url(url) {
                 errs.push(CatalogError::BadVendorUrl { id: id.to_owned() });
             }
             if publisher.trim().is_empty() {
                 errs.push(CatalogError::EmptyPublisher { id: id.to_owned() });
+            }
+            if sha256.is_none() && min_version.is_none() {
+                errs.push(CatalogError::VendorUnpinned { id: id.to_owned() });
+            }
+            if sha256.as_deref().is_some_and(|h| !is_hex(h, 64)) {
+                errs.push(CatalogError::BadSha256 { id: id.to_owned() });
+            }
+            if min_version
+                .as_deref()
+                .is_some_and(|v| crate::fetch::version(v).is_none())
+            {
+                errs.push(CatalogError::BadMinVersion { id: id.to_owned() });
             }
         }
         Source::Winrust { .. } | Source::Builtin {} | Source::Feature {} => {}

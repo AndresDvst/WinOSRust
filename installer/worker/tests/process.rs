@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use winosrust_core::args::{Cmd, SystemRoot};
+use winosrust_core::args::{Cmd, SystemRoot, curl_response};
 use winosrust_worker::process::{Folders, LINE, ProcessRunner, Runner, clean_env};
 
 fn sh(script: &str) -> Cmd {
@@ -236,4 +236,32 @@ fn the_worker_environment_comes_only_from_known_folders() {
     let all = keys.len();
     keys.dedup();
     assert_eq!(keys.len(), all);
+}
+
+#[test]
+fn a_redirect_longer_than_a_log_line_survives_through_the_header_file() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("long-redirect");
+    std::fs::create_dir_all(&dir).expect("dir");
+    let headers = dir.join("a.headers");
+    let long = format!(
+        "https://objects.githubusercontent.com/a?sig={}",
+        "b".repeat(1200)
+    );
+    let mut runner = ProcessRunner {
+        tail: 3,
+        dir: None,
+        env: None,
+        kill_on_close: false,
+    };
+    let script = format!(
+        "printf 'HTTP/1.1 302 Found\\r\\nLocation: {long}\\r\\n\\r\\n' > '{}'; echo '{long}'",
+        headers.display()
+    );
+    let out = runner
+        .run(&sh(&script), Duration::from_secs(10))
+        .expect("run");
+    assert_eq!(out.code, Some(0));
+    assert_eq!(out.tail[0].len(), LINE);
+    let text = std::fs::read_to_string(&headers).expect("headers");
+    assert_eq!(curl_response(&text), Some((302, Some(long))));
 }

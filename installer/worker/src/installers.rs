@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use winosrust_core::args::{Cmd, powershell, tar_extract};
 use winosrust_core::atomic::write_atomic;
@@ -14,10 +14,12 @@ use crate::exec::{Attempt, Outcome};
 use crate::files::{machine_run, plain};
 use crate::process::Runner;
 use crate::system::{INSTALL_TIMEOUT, LIST_TIMEOUT, System, launch_failed, timed_out};
+use crate::verify::{msi_log, trusted};
 
 pub const MISMATCH: &str = "El sha256 no coincide con el del catálogo. No se ha instalado nada.";
 const NO_DIRS: &str = "No se encontraron las carpetas de instalación de WinOSRust.";
 const LATER: &str = "Este tipo de instalación llega en una versión posterior de WinOSRust.";
+const OUTSIDE: &str = "La app quedaría fuera de las carpetas de WinOSRust: no se instala.";
 const SIGNATURE: &str = include_str!("../scripts/signature.ps1");
 const SHORTCUT: &str = include_str!("../scripts/shortcut.ps1");
 const LOG_CAP: u64 = 64 << 20;
@@ -50,6 +52,44 @@ impl Kind<'_> {
             Kind::Zip(exe) => Some(exe),
             Kind::Bin(exe) => Some(exe),
             _ => None,
+        }
+    }
+}
+
+struct Job<'a> {
+    run: &'a str,
+    step: &'a str,
+    app: &'a App,
+    dirs: Dirs,
+    work: PathBuf,
+    earlier: bool,
+}
+
+impl Job<'_> {
+    fn done(&self) -> StepStatus {
+        if self.earlier {
+            StepStatus::Ok
+        } else {
+            StepStatus::AlreadyDone
+        }
+    }
+
+    fn home(&self) -> PathBuf {
+        self.dirs.apps.join(&self.app.id)
+    }
+
+    fn link(&self) -> PathBuf {
+        self.dirs
+            .programs
+            .join(format!("{}.lnk", link_name(self.app)))
+    }
+
+    fn undo(&self, paths: Vec<String>, product: Option<String>) -> UndoEntry {
+        UndoEntry::App {
+            run: self.run.to_owned(),
+            step: self.step.to_owned(),
+            paths,
+            product,
         }
     }
 }
@@ -88,31 +128,12 @@ fn link_name(app: &App) -> String {
     }
 }
 
-fn product_code(log: &[u8]) -> Option<String> {
-    let text = match log {
-        [0xFF, 0xFE, rest @ ..] => String::from_utf16_lossy(
-            &rest
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|c| u16::from_le_bytes(*c))
-                .collect::<Vec<_>>(),
-        ),
-        _ => String::from_utf8_lossy(log).into_owned(),
-    };
-    text.lines().find_map(|line| {
-        let code = line.split_once("ProductCode = ")?.1.trim();
-        let inner = code.strip_prefix('{')?.strip_suffix('}')?;
-        let parts: Vec<&str> = inner.split('-').collect();
-        let shape = parts.iter().map(|p| p.len()).eq([8, 4, 4, 4, 12]);
-        let hex = parts
-            .iter()
-            .all(|p| p.chars().all(|c| c.is_ascii_hexdigit()));
-        (shape && hex).then(|| code.to_ascii_uppercase())
-    })
+fn inside(dir: &Path, path: &Path) -> bool {
+    path.parent() == Some(dir)
+        && matches!(path.components().next_back(), Some(Component::Normal(_)))
 }
 
-fn read_log(path: &Path) -> io::Result<Vec<u8>> {
+fn read_capped(path: &Path) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     fs::File::open(path)?
         .take(LOG_CAP)
@@ -187,19 +208,26 @@ impl<R: Runner> System<R> {
             Ok(earlier) => earlier,
             Err(err) => return io_failed("No se pudo leer el registro de intentos", &err),
         };
-        let done = if earlier {
-            StepStatus::Ok
-        } else {
-            StepStatus::AlreadyDone
+        let job = Job {
+            run,
+            step,
+            app,
+            work: machine_run(&dirs.machine, run),
+            dirs,
+            earlier,
         };
-        let home = dirs.apps.join(&app.id);
-        if let Some(exe) = kind.portable()
-            && home.join(exe).is_file()
-        {
-            return Outcome::new(done);
+        if let Some(exe) = kind.portable() {
+            if !inside(&job.dirs.apps, &job.home()) || !inside(&job.dirs.programs, &job.link()) {
+                return Outcome::failed(OUTSIDE);
+            }
+            if job.home().join(exe).is_file() {
+                if !earlier {
+                    return Outcome::new(StepStatus::AlreadyDone);
+                }
+                return self.linked(&job, exe, Outcome::new(StepStatus::Ok));
+            }
         }
-        let work = machine_run(&dirs.machine, run);
-        let downloads = match folder(&work.join("downloads")) {
+        let downloads = match folder(&job.work.join("downloads")) {
             Ok(dir) => dir,
             Err(err) => return io_failed("No se pudo preparar la carpeta de descargas", &err),
         };
@@ -207,63 +235,77 @@ impl<R: Runner> System<R> {
         if let Err(out) = fetch(&mut self.runner, &self.root, source, url, headers, &file) {
             return out;
         }
-        let checked = match source {
-            Source::Github { sha256, .. } => match sha256_file(&file) {
-                Ok(found) if &found == sha256 => Ok(()),
-                Ok(_) => Err(Outcome::failed(MISMATCH)),
-                Err(err) => Err(io_failed("No se pudo leer la descarga", &err)),
-            },
-            Source::Vendor { publisher, .. } => self.signed(&work, &file, publisher),
-            _ => Err(Outcome::failed(LATER)),
-        };
-        if let Err(out) = checked {
+        if let Err(out) = self.verified(&job, source, &file) {
             discard(&file);
             return out;
         }
         if let Err(err) = attempt.mark() {
             return io_failed("No se pudo apuntar el intento de instalación", &err);
         }
-        let undo = |paths: Vec<String>, uninstall: Option<String>| UndoEntry::App {
-            run: run.to_owned(),
-            step: step.to_owned(),
-            paths,
-            uninstall,
-        };
-        match kind {
-            Kind::Msi => {
-                let logs = match folder(&work.join("logs")) {
-                    Ok(dir) => dir,
-                    Err(err) => {
-                        return io_failed("No se pudo preparar la carpeta de registros", &err);
-                    }
-                };
-                let log = logs.join(format!("{}.msi.log", app.id));
-                let mut out = self.msi(&text(&file), &text(&log));
-                if out.status == StepStatus::AlreadyDone {
-                    out.status = done;
-                    return out;
-                }
-                if matches!(out.status, StepStatus::Ok | StepStatus::RebootNeeded) {
-                    match read_log(&log).ok().as_deref().and_then(product_code) {
-                        Some(code) => out.undo.push(undo(
-                            vec![],
-                            Some(format!(
-                                r#""{}\System32\msiexec.exe" /x {code} /qn /norestart"#,
-                                self.root.as_str().trim_end_matches('\\')
-                            )),
-                        )),
-                        None => out.tail.push(
-                            "No se encontró el código de producto en el registro de msiexec."
-                                .to_owned(),
-                        ),
-                    }
-                }
-                out
-            }
+        let out = match kind {
+            Kind::Msi => self.msi_job(&job, &file),
             Kind::Exe(args) => self.installer(&file, args),
-            Kind::Zip(exe) => self.portable(&dirs, app, &work, &file, exe, true, undo),
-            Kind::Bin(exe) => self.portable(&dirs, app, &work, &file, &exe, false, undo),
+            Kind::Zip(exe) => self.portable(&job, &file, exe, true),
+            Kind::Bin(exe) => self.portable(&job, &file, &exe, false),
+        };
+        if out.status != StepStatus::Failed {
+            discard(&file);
         }
+        out
+    }
+
+    fn verified(&mut self, job: &Job<'_>, source: &Source, file: &Path) -> Result<(), Outcome> {
+        let (pin, signer) = match source {
+            Source::Github { sha256, .. } => (Some(sha256), None),
+            Source::Vendor {
+                sha256,
+                publisher,
+                min_version,
+                ..
+            } => (sha256.as_ref(), Some((publisher, min_version))),
+            _ => return Err(Outcome::failed(LATER)),
+        };
+        if let Some(pin) = pin {
+            match sha256_file(file) {
+                Ok(found) if &found == pin => {}
+                Ok(_) => return Err(Outcome::failed(MISMATCH)),
+                Err(err) => return Err(io_failed("No se pudo leer la descarga", &err)),
+            }
+        }
+        match signer {
+            Some((publisher, min_version)) => {
+                self.signed(&job.work, file, publisher, min_version.as_deref())
+            }
+            None => Ok(()),
+        }
+    }
+
+    fn msi_job(&mut self, job: &Job<'_>, file: &Path) -> Outcome {
+        let logs = match folder(&job.work.join("logs")) {
+            Ok(dir) => dir,
+            Err(err) => return io_failed("No se pudo preparar la carpeta de registros", &err),
+        };
+        let log_path = logs.join(format!("{}.msi.log", job.app.id));
+        let mut out = self.msi(&text(file), &text(&log_path));
+        if out.status == StepStatus::Failed {
+            return out;
+        }
+        let log = read_capped(&log_path)
+            .map(|b| msi_log(&b))
+            .unwrap_or_default();
+        if out.status == StepStatus::AlreadyDone || log.installed {
+            out.status = job.done();
+            if !job.earlier {
+                return out;
+            }
+        }
+        match log.product {
+            Some(code) => out.undo.push(job.undo(vec![], Some(code))),
+            None => out
+                .tail
+                .push("No se encontró el código de producto en el registro de msiexec.".to_owned()),
+        }
+        out
     }
 
     fn installer(&mut self, file: &Path, args: &[String]) -> Outcome {
@@ -318,40 +360,42 @@ impl<R: Runner> System<R> {
         }
     }
 
-    fn signed(&mut self, work: &Path, file: &Path, publisher: &str) -> Result<(), Outcome> {
-        let tail = self.script(
-            work,
-            "signature.ps1",
-            SIGNATURE,
-            &["-Path".to_owned(), text(file)],
-        )?;
-        let value = |key: &str| tail.iter().find_map(|l| l.strip_prefix(key)).map(str::trim);
-        if value("status=") == Some("Valid") && value("signer=") == Some(publisher) {
-            return Ok(());
-        }
-        let mut out = Outcome::failed(&format!(
-            "La firma del instalador no es válida o no es de «{publisher}». No se ha instalado nada."
-        ));
-        out.tail.extend(tail);
-        Err(out)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn portable(
+    fn signed(
         &mut self,
-        dirs: &Dirs,
-        app: &App,
         work: &Path,
         file: &Path,
-        exe: &str,
-        zipped: bool,
-        undo: impl Fn(Vec<String>, Option<String>) -> UndoEntry,
-    ) -> Outcome {
+        publisher: &str,
+        min_version: Option<&str>,
+    ) -> Result<(), Outcome> {
+        let report = file.with_extension("signature");
+        discard(&report);
+        let args = [
+            "-Path".to_owned(),
+            text(file),
+            "-Out".to_owned(),
+            text(&report),
+        ];
+        let checked = self
+            .script(work, "signature.ps1", SIGNATURE, &args)
+            .map(|_| {
+                let text = read_capped(&report).unwrap_or_default();
+                trusted(&String::from_utf8_lossy(&text), publisher, min_version)
+            });
+        discard(&report);
+        match checked? {
+            true => Ok(()),
+            false => Err(Outcome::failed(&format!(
+                "La firma del instalador no es válida, no es de «{publisher}» o es una versión antigua. No se ha instalado nada."
+            ))),
+        }
+    }
+
+    fn portable(&mut self, job: &Job<'_>, file: &Path, exe: &str, zipped: bool) -> Outcome {
         if zipped && let Err(err) = check_zip(file) {
             return io_failed("El zip no es seguro y no se ha instalado nada", &err);
         }
-        let home = dirs.apps.join(&app.id);
-        let staging = dirs.apps.join(format!("{}.part", app.id));
+        let home = job.home();
+        let staging = job.dirs.apps.join(format!("{}.part", job.app.id));
         let prepared = clear(&staging).and_then(|()| folder(&staging));
         if let Err(err) = prepared {
             return io_failed("No se pudo preparar la carpeta de la app", &err);
@@ -379,24 +423,35 @@ impl<R: Runner> System<R> {
             let _ = clear(&staging);
             return out;
         }
+        self.linked(job, exe, Outcome::new(StepStatus::Ok))
+    }
+
+    fn linked(&mut self, job: &Job<'_>, exe: &str, mut out: Outcome) -> Outcome {
+        let home = job.home();
+        let link = job.link();
         let mut paths = vec![text(&home)];
-        let mut out = Outcome::new(StepStatus::Ok);
-        let link = dirs.programs.join(format!("{}.lnk", link_name(app)));
-        let args = [
-            "-Link".to_owned(),
-            text(&link),
-            "-Target".to_owned(),
-            text(&home.join(exe)),
-        ];
-        match self.script(work, "shortcut.ps1", SHORTCUT, &args) {
-            Ok(_) => paths.push(text(&link)),
-            Err(failed) => {
-                out.tail = failed.tail;
-                out.tail
-                    .push("No se pudo crear el acceso directo en el menú Inicio.".to_owned());
+        if link.exists() && !job.earlier {
+            out.tail.push(format!(
+                "Ya había un acceso directo «{}» en el menú Inicio: se deja como estaba.",
+                link_name(job.app)
+            ));
+        } else {
+            let args = [
+                "-Link".to_owned(),
+                text(&link),
+                "-Target".to_owned(),
+                text(&home.join(exe)),
+            ];
+            match self.script(&job.work, "shortcut.ps1", SHORTCUT, &args) {
+                Ok(_) => paths.push(text(&link)),
+                Err(failed) => {
+                    out.tail.extend(failed.tail);
+                    out.tail
+                        .push("No se pudo crear el acceso directo en el menú Inicio.".to_owned());
+                }
             }
         }
-        out.undo.push(undo(paths, None));
+        out.undo.push(job.undo(paths, None));
         out
     }
 

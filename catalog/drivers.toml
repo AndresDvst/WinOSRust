@@ -10,7 +10,7 @@ rust = false
 requires_hw = "nvidia"
 status = "en-espera"
 why_off = "Falta confirmar cómo se instala sin preguntas."
-source = { kind = "vendor", url = "https://us.download.nvidia.com/nvapp/client/11.0.9.603/x64/NVIDIA_app_v11.0.9.603_x64.exe", publisher = "NVIDIA Corporation" }
+source = { kind = "vendor", url = "https://us.download.nvidia.com/nvapp/client/11.0.9.603/x64/NVIDIA_app_v11.0.9.603_x64.exe", publisher = "NVIDIA Corporation", min_version = "11.0.9.603" }
 
 [[app]]
 id = "intel-dsa"
@@ -36,4 +36,4 @@ rust = false
 requires_hw = "amd"
 status = "en-espera"
 why_off = "Falta confirmar cómo se instala sin preguntas."
-source = { kind = "vendor", url = "https://drivers.amd.com/drivers/installer/26.20/whql/amd-software-adrenalin-edition-26.12.1-minimalsetup-261214_web.exe", publisher = "Advanced Micro Devices", headers = { Referer = "https://www.amd.com/" } }
+source = { kind = "vendor", url = "https://drivers.amd.com/drivers/installer/26.20/whql/amd-software-adrenalin-edition-26.12.1-minimalsetup-261214_web.exe", publisher = "Advanced Micro Devices", min_version = "26.12.1", headers = { Referer = "https://www.amd.com/" } }

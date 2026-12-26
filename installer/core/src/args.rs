@@ -133,12 +133,13 @@ pub fn msiexec(system_root: &SystemRoot, msi: &str, log: &str) -> Cmd {
     }
 }
 
-pub const CURL_STATUS: &str = "winosrust-http";
+pub const MAX_DOWNLOAD: u64 = 2 << 30;
 
 pub fn curl(
     system_root: &SystemRoot,
     url: &str,
     out: &str,
+    dump: &str,
     headers: &BTreeMap<String, String>,
     max: Duration,
 ) -> Cmd {
@@ -147,38 +148,46 @@ pub fn curl(
         "--silent",
         "--show-error",
         "--fail",
+        "--globoff",
         "--proto",
         "=https",
         "--tlsv1.2",
         "--connect-timeout",
         "30",
-        "--max-time",
+        "--max-filesize",
     ]);
-    args.push(max.as_secs().to_string());
+    args.push(MAX_DOWNLOAD.to_string());
+    args.push("--max-time".to_owned());
+    args.push(max.as_secs().max(1).to_string());
     for (name, value) in headers {
         args.push("--header".to_owned());
         args.push(format!("{name}: {value}"));
     }
-    args.extend([
-        "--output".to_owned(),
-        out.to_owned(),
-        "--write-out".to_owned(),
-        format!("\\n{CURL_STATUS} %{{http_code}} %{{redirect_url}}\\n"),
-        "--url".to_owned(),
-        url.to_owned(),
-    ]);
+    args.extend(["--output", out, "--dump-header", dump, "--url", url].map(str::to_owned));
     Cmd {
         program: format!(r"{}\System32\curl.exe", system_root.base()),
         args,
     }
 }
 
-pub fn curl_status(tail: &[String]) -> Option<(u16, String)> {
-    tail.iter().rev().find_map(|line| {
-        let rest = line.strip_prefix(CURL_STATUS)?.strip_prefix(' ')?;
-        let (code, redirect) = rest.split_once(' ').unwrap_or((rest, ""));
-        Some((code.parse().ok()?, redirect.trim().to_owned()))
-    })
+pub fn curl_response(headers: &str) -> Option<(u16, Option<String>)> {
+    let mut last: Option<(u16, Option<String>)> = None;
+    for line in headers.lines().map(|l| l.trim_end_matches('\r')) {
+        if line.starts_with("HTTP/") {
+            last = line
+                .split_whitespace()
+                .nth(1)
+                .filter(|code| code.len() == 3)
+                .and_then(|code| code.parse().ok())
+                .map(|code| (code, None));
+        } else if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("location")
+            && let Some((_, location)) = &mut last
+        {
+            *location = Some(value.trim().to_owned());
+        }
+    }
+    last
 }
 
 pub fn tar_extract(system_root: &SystemRoot, archive: &str, into: &str) -> Cmd {

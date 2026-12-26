@@ -60,6 +60,8 @@ fn vendor() -> Source {
     Source::Vendor {
         url: "https://us.download.nvidia.com/a/b.exe".into(),
         publisher: "NVIDIA Corporation".into(),
+        sha256: None,
+        min_version: Some("1.0".into()),
         args: vec![],
         headers: Default::default(),
     }

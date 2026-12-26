@@ -65,7 +65,16 @@ impl Runner for Fake {
                 let (code, to) = self.hops.pop_front().unwrap_or((200, String::new()));
                 let body: &[u8] = if code == 200 { &self.body } else { b"moved" };
                 fs::write(arg(cmd, "--output"), body)?;
-                ok(0, vec![format!("winosrust-http {code} {to}")])
+                let location = if to.is_empty() {
+                    String::new()
+                } else {
+                    format!("Location: {to}\r\n")
+                };
+                fs::write(
+                    arg(cmd, "--dump-header"),
+                    format!("HTTP/1.1 {code} X\r\nServer: fake\r\n{location}\r\n"),
+                )?;
+                ok(0, vec![])
             }
             "tar.exe" => {
                 let dir = arg(cmd, "-C");
@@ -88,7 +97,8 @@ impl Runner for Fake {
             }
             "powershell.exe" => {
                 if cmd.args.iter().any(|a| a.ends_with("signature.ps1")) {
-                    return ok(0, self.signature.iter().map(|s| s.to_string()).collect());
+                    fs::write(arg(cmd, "-Out"), self.signature.join("\r\n"))?;
+                    return ok(0, vec![]);
                 }
                 fs::write(arg(cmd, "-Link"), b"lnk")?;
                 ok(0, vec![])
@@ -140,8 +150,12 @@ fn case(tag: &str, id: &str, body: &[u8], hash: Option<&str>) -> Case {
         .iter_mut()
         .find(|a| a.id == id)
         .expect("app in catalog");
-    if let Some(Source::Github { sha256, .. }) = &mut app.source {
-        *sha256 = hash.map_or_else(|| sha(body), str::to_owned);
+    match &mut app.source {
+        Some(Source::Github { sha256, .. }) => {
+            *sha256 = hash.map_or_else(|| sha(body), str::to_owned);
+        }
+        Some(Source::Vendor { sha256, .. }) => *sha256 = hash.map(str::to_owned),
+        _ => {}
     }
     let mut sys = System::new(
         catalog,
@@ -168,12 +182,21 @@ fn install(id: &str) -> Step {
 }
 
 impl Case {
-    fn run(&mut self, id: &str) -> Outcome {
-        let attempt = Attempt::new(
+    fn attempt(&self, id: &str) -> Attempt {
+        Attempt::new(
             self.dirs.machine.parent().expect("base").join("attempts"),
             &format!("install:{id}"),
-        );
+        )
+    }
+
+    fn run(&mut self, id: &str) -> Outcome {
+        let attempt = self.attempt(id);
         self.sys.run("r1", &install(id), &attempt)
+    }
+
+    fn rerun(&mut self, id: &str) -> Outcome {
+        self.attempt(id).mark().expect("mark");
+        self.run(id)
     }
 
     fn ran(&self) -> Vec<String> {
@@ -185,37 +208,68 @@ impl Case {
     }
 }
 
-fn zip(entries: &[(&str, u16, u32)]) -> Vec<u8> {
+#[derive(Clone, Copy)]
+struct Entry {
+    name: &'static str,
+    local: &'static str,
+    made_by: u16,
+    external: u32,
+    central_extra: &'static [u8],
+    local_extra: &'static [u8],
+}
+
+fn entry(name: &'static str, made_by: u16, external: u32) -> Entry {
+    Entry {
+        name,
+        local: name,
+        made_by,
+        external,
+        central_extra: &[],
+        local_extra: &[],
+    }
+}
+
+fn zip(entries: &[(&'static str, u16, u32)]) -> Vec<u8> {
+    let entries: Vec<Entry> = entries.iter().map(|&(n, m, e)| entry(n, m, e)).collect();
+    build_zip(&entries, &[], b"")
+}
+
+fn build_zip(entries: &[Entry], gap: &[u8], comment: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut central = Vec::new();
-    for (name, made_by, external) in entries {
+    for e in entries {
         let offset = out.len() as u32;
         out.extend(0x0403_4b50u32.to_le_bytes());
         out.extend([20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         out.extend([0u8; 12]);
-        out.extend((name.len() as u16).to_le_bytes());
-        out.extend(0u16.to_le_bytes());
-        out.extend(name.as_bytes());
+        out.extend((e.local.len() as u16).to_le_bytes());
+        out.extend((e.local_extra.len() as u16).to_le_bytes());
+        out.extend(e.local.as_bytes());
+        out.extend(e.local_extra);
         central.extend(0x0201_4b50u32.to_le_bytes());
-        central.extend(made_by.to_le_bytes());
+        central.extend(e.made_by.to_le_bytes());
         central.extend([20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         central.extend([0u8; 12]);
-        central.extend((name.len() as u16).to_le_bytes());
-        central.extend([0u8; 8]);
-        central.extend(external.to_le_bytes());
+        central.extend((e.name.len() as u16).to_le_bytes());
+        central.extend((e.central_extra.len() as u16).to_le_bytes());
+        central.extend([0u8; 6]);
+        central.extend(e.external.to_le_bytes());
         central.extend(offset.to_le_bytes());
-        central.extend(name.as_bytes());
+        central.extend(e.name.as_bytes());
+        central.extend(e.central_extra);
     }
     let at = out.len() as u32;
     let size = central.len() as u32;
     out.extend(central);
+    out.extend(gap);
     out.extend(0x0605_4b50u32.to_le_bytes());
     out.extend([0u8; 4]);
     out.extend((entries.len() as u16).to_le_bytes());
     out.extend((entries.len() as u16).to_le_bytes());
     out.extend(size.to_le_bytes());
     out.extend(at.to_le_bytes());
-    out.extend([0u8; 2]);
+    out.extend((comment.len() as u16).to_le_bytes());
+    out.extend(comment);
     out
 }
 
@@ -268,6 +322,99 @@ fn unsafe_zip_entries_are_rejected_before_anything_is_extracted() {
 }
 
 #[test]
+fn zips_whose_local_headers_or_layout_disagree_are_rejected() {
+    let exe = entry("hypertask.exe", 0x0014, 0x20);
+    let unicode: &'static [u8] = &[0x75, 0x70, 5, 0, 1, 0, 0, 0, 0];
+    let xl: &'static [u8] = &[0x78, 0x6c, 2, 0, 0, 0];
+    let broken: &'static [u8] = &[0x0a, 0x00, 9, 0];
+    let mut trailing = build_zip(&[exe], &[], b"");
+    trailing.extend(b"trailing");
+    let mut lying = build_zip(&[exe], &[], b"abc");
+    lying.pop();
+    let cases = [
+        (
+            "local name differs",
+            build_zip(
+                &[
+                    exe,
+                    Entry {
+                        local: "../evil.exe",
+                        ..entry("data/ok.dat", 0x0014, 0x20)
+                    },
+                ],
+                &[],
+                b"",
+            ),
+        ),
+        (
+            "unicode path in the index",
+            build_zip(
+                &[Entry {
+                    central_extra: unicode,
+                    ..exe
+                }],
+                &[],
+                b"",
+            ),
+        ),
+        (
+            "unicode path in the local header",
+            build_zip(
+                &[Entry {
+                    local_extra: unicode,
+                    ..exe
+                }],
+                &[],
+                b"",
+            ),
+        ),
+        (
+            "xl field",
+            build_zip(
+                &[Entry {
+                    central_extra: xl,
+                    ..exe
+                }],
+                &[],
+                b"",
+            ),
+        ),
+        (
+            "extra field runs past its end",
+            build_zip(
+                &[Entry {
+                    central_extra: broken,
+                    ..exe
+                }],
+                &[],
+                b"",
+            ),
+        ),
+        (
+            "bytes between index and end",
+            build_zip(&[exe], b"junk", b""),
+        ),
+        ("bytes after the end", trailing),
+        ("comment length lies", lying),
+    ];
+    for (why, zip) in cases {
+        let mut c = case("layout", "hypertask", &zip, None);
+        c.sys.runner.entries = vec!["hypertask.exe"];
+        assert_eq!(c.run("hypertask").status, StepStatus::Failed, "{why}");
+        assert_eq!(c.ran(), ["curl.exe"], "{why}");
+    }
+    let mut c = case(
+        "comment",
+        "hypertask",
+        &build_zip(&[exe], &[], b"a comment"),
+        None,
+    );
+    c.sys.runner.entries = vec!["hypertask.exe"];
+    let out = c.run("hypertask");
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+}
+
+#[test]
 fn a_zip_lands_in_its_own_folder_with_a_shortcut_and_an_undo_entry() {
     let mut c = case("zip", "hypertask", &good_zip(), None);
     c.sys.runner.entries = vec!["hypertask.exe", "data/x.dat"];
@@ -284,15 +431,60 @@ fn a_zip_lands_in_its_own_folder_with_a_shortcut_and_an_undo_entry() {
     assert_eq!(arg(tar, "-f"), c.downloads().join("hypertask.zip"));
     let shortcut = &c.sys.runner.seen[2].0;
     assert_eq!(arg(shortcut, "-Target"), folder.join("hypertask.exe"));
-    assert_eq!(
-        out.undo,
-        vec![UndoEntry::App {
-            run: "r1".into(),
-            step: "install:hypertask".into(),
-            paths: vec![shown(&folder), shown(&link)],
-            uninstall: None,
-        }]
+    let recorded = vec![UndoEntry::App {
+        run: "r1".into(),
+        step: "install:hypertask".into(),
+        paths: vec![shown(&folder), shown(&link)],
+        product: None,
+    }];
+    assert_eq!(out.undo, recorded);
+    assert!(!c.downloads().join("hypertask.zip").exists());
+
+    fs::remove_file(&link).expect("drop link");
+    c.sys.runner.seen.clear();
+    let again = c.rerun("hypertask");
+    assert_eq!(again.status, StepStatus::Ok, "{:?}", again.tail);
+    assert_eq!(c.ran(), ["powershell.exe"]);
+    assert!(link.is_file());
+    assert_eq!(again.undo, recorded);
+}
+
+#[test]
+fn a_shortcut_that_is_not_ours_is_left_alone() {
+    let mut c = case("collision", "hypertask", &good_zip(), None);
+    c.sys.runner.entries = vec!["hypertask.exe"];
+    let link = c.dirs.programs.join("HyperTask.lnk");
+    fs::write(&link, b"someone else").expect("lnk");
+    let out = c.run("hypertask");
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    assert_eq!(fs::read(&link).expect("lnk"), b"someone else");
+    assert_eq!(c.ran(), ["curl.exe", "tar.exe"]);
+    assert!(
+        out.tail.iter().any(|l| l.contains("acceso directo")),
+        "{:?}",
+        out.tail
     );
+    let UndoEntry::App { paths, .. } = &out.undo[0] else {
+        panic!("{:?}", out.undo);
+    };
+    assert_eq!(paths, &[shown(&c.dirs.apps.join("hypertask"))]);
+}
+
+#[test]
+fn an_app_id_that_would_leave_the_apps_folder_is_refused() {
+    let mut c = case("escape", "miro", b"bin", None);
+    let app = c
+        .sys
+        .catalog
+        .apps
+        .iter_mut()
+        .find(|a| a.id == "miro")
+        .expect("miro");
+    app.id = "../escape".into();
+    let out = c.run("../escape");
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(!c.dirs.apps.parent().expect("base").join("escape").exists());
+    assert!(c.ran().is_empty());
 }
 
 #[test]
@@ -337,13 +529,39 @@ fn apps_already_in_place_are_left_alone_for_each_source() {
     let out = c.run("tinycorder");
     assert_eq!(out.status, StepStatus::AlreadyDone, "{:?}", out.tail);
     assert!(out.undo.is_empty());
+
+    let maintenance = format!(
+        "Property(S): ProductCode = {GUID}\r\nProperty(S): Installed = 2026/12/26 10:00:00\r\n"
+    );
+    let mut c = case("same-msi", "tinycorder", b"msi", None);
+    c.sys.runner.msi_log = Some(maintenance.clone().into_bytes());
+    let out = c.run("tinycorder");
+    assert_eq!(out.status, StepStatus::AlreadyDone, "{:?}", out.tail);
+    assert!(out.undo.is_empty());
+
+    let mut c = case("same-msi-ours", "tinycorder", b"msi", None);
+    c.sys.runner.msi_log = Some(maintenance.into_bytes());
+    let out = c.rerun("tinycorder");
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    assert_eq!(out.undo.len(), 1);
+
+    let mut c = case("fresh-msi", "tinycorder", b"msi", None);
+    c.sys.runner.msi_log = Some(
+        format!("Property(S): Installed = \r\nProperty(S): ProductCode = {GUID}\r\n").into_bytes(),
+    );
+    let out = c.run("tinycorder");
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    assert_eq!(out.undo.len(), 1);
 }
 
 #[test]
-fn an_msi_install_records_its_product_uninstall() {
+fn an_msi_install_records_its_product_code() {
+    let older = "{11111111-2222-3333-4444-555555555555}";
     for log in [
-        format!("MSI (s) (A0:B0) [10:00:00:000]: Property(S): ProductCode = {GUID}\r\n")
-            .into_bytes(),
+        format!(
+            "Property(C): ProductCode = {older}\r\nMSI (s) (A0:B0) [10:00:00:000]: Property(S): ProductCode = {older}\r\nProperty(S): ProductCode = {GUID}\r\n"
+        )
+        .into_bytes(),
         std::iter::once(0xFEFFu16)
             .chain(format!("Property(S): ProductCode = {GUID}\r\n").encode_utf16())
             .flat_map(u16::to_le_bytes)
@@ -362,11 +580,10 @@ fn an_msi_install_records_its_product_uninstall() {
                 run: "r1".into(),
                 step: "install:tinycorder".into(),
                 paths: vec![],
-                uninstall: Some(format!(
-                    r#""C:\Windows\System32\msiexec.exe" /x {GUID} /qn /norestart"#
-                )),
+                product: Some(GUID.to_string()),
             }]
         );
+        assert!(!c.downloads().join("tinycorder.msi").exists());
     }
     let mut c = case("msi-reboot", "tinycorder", b"msi bytes", None);
     c.sys.runner.code = 3010;
@@ -412,6 +629,18 @@ fn a_bin_is_copied_into_its_folder_and_recorded() {
         panic!("{:?}", out.undo);
     };
     assert_eq!(paths[0], shown(&folder));
+}
+
+#[test]
+fn a_long_signed_redirect_reaches_curl_whole() {
+    let long = format!(
+        "https://objects.githubusercontent.com/github-production-release-asset-2e65be/1?X-Amz-Signature={}",
+        "f".repeat(950)
+    );
+    let mut c = case("long", "norbanner", b"setup", None);
+    c.sys.runner.hops = VecDeque::from([(302, long.clone())]);
+    assert_eq!(c.run("norbanner").status, StepStatus::Ok);
+    assert_eq!(arg(&c.sys.runner.seen[1].0, "--url"), PathBuf::from(long));
 }
 
 #[test]
@@ -504,10 +733,17 @@ fn a_download_or_install_that_times_out_fails_with_a_reason() {
     );
 }
 
+const NVIDIA: &str =
+    "subject=CN=NVIDIA Corporation, O=NVIDIA Corporation, L=Santa Clara, S=California, C=US";
+
+fn trusted(subject: &'static str, version: &'static str) -> Vec<&'static str> {
+    vec!["status=Valid", "chain=True", "root=True", subject, version]
+}
+
 #[test]
 fn vendor_installers_need_a_valid_signature_from_the_publisher() {
     let mut c = case("vendor", "nvidia-app", b"nvidia setup", None);
-    c.sys.runner.signature = vec!["status=Valid", "signer=NVIDIA Corporation"];
+    c.sys.runner.signature = trusted(NVIDIA, "version=11.0.9.603");
     let out = c.run("nvidia-app");
     assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
     assert_eq!(c.ran(), ["curl.exe", "powershell.exe", "nvidia-app.exe"]);
@@ -523,10 +759,48 @@ fn vendor_installers_need_a_valid_signature_from_the_publisher() {
         r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
     );
     assert_eq!(arg(check, "-Path"), c.downloads().join("nvidia-app.exe"));
+    assert!(!c.downloads().join("nvidia-app.exe").exists());
+
+    let mut c = case("vendor-newer", "nvidia-app", b"nvidia setup", None);
+    c.sys.runner.signature = trusted(NVIDIA, "version=11.1.0.1");
+    assert_eq!(c.run("nvidia-app").status, StepStatus::Ok);
 
     for signature in [
-        vec!["status=HashMismatch", "signer=NVIDIA Corporation"],
-        vec!["status=Valid", "signer=NVIDIA Corporation Evil"],
+        vec![
+            "status=HashMismatch",
+            "chain=True",
+            "root=True",
+            NVIDIA,
+            "version=11.0.9.603",
+        ],
+        vec![
+            "status=Valid",
+            "chain=False",
+            "root=True",
+            NVIDIA,
+            "version=11.0.9.603",
+        ],
+        vec![
+            "status=Valid",
+            "chain=True",
+            "root=False",
+            NVIDIA,
+            "version=11.0.9.603",
+        ],
+        trusted(
+            "subject=CN=NVIDIA Corporation, O=Evil Corp, C=US",
+            "version=11.0.9.603",
+        ),
+        trusted(
+            "subject=CN=NVIDIA Corporation Evil, O=NVIDIA Corporation",
+            "version=11.0.9.603",
+        ),
+        trusted(
+            "subject=CN=NVIDIA Corporation, CN=Other, O=NVIDIA Corporation",
+            "version=11.0.9.603",
+        ),
+        trusted(NVIDIA, "version=11.0.8.999"),
+        trusted(NVIDIA, "version="),
         vec!["status=NotSigned"],
         vec![],
     ] {
@@ -545,9 +819,40 @@ fn vendor_installers_need_a_valid_signature_from_the_publisher() {
 }
 
 #[test]
+fn a_pinned_vendor_hash_is_checked_before_the_signature() {
+    let body = b"amd setup";
+    let mut c = case("amd-pin", "amd-software", body, Some(&"0".repeat(64)));
+    let out = c.run("amd-software");
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(out.tail.iter().any(|l| l == MISMATCH), "{:?}", out.tail);
+    assert_eq!(c.ran(), ["curl.exe"]);
+    let good = sha(body);
+    let mut c = case("amd-pin-ok", "amd-software", body, Some(&good));
+    c.sys.runner.signature = trusted(
+        r#"subject=CN="Advanced Micro Devices, Inc.", O="Advanced Micro Devices, Inc.", C=US"#,
+        "version=26.12.1.0",
+    );
+    let app = c
+        .sys
+        .catalog
+        .apps
+        .iter_mut()
+        .find(|a| a.id == "amd-software")
+        .expect("amd");
+    if let Some(Source::Vendor { publisher, .. }) = &mut app.source {
+        *publisher = "Advanced Micro Devices, Inc.".into();
+    }
+    let out = c.run("amd-software");
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+}
+
+#[test]
 fn the_amd_download_sends_its_referer() {
     let mut c = case("amd", "amd-software", b"amd", None);
-    c.sys.runner.signature = vec!["status=Valid", "signer=Advanced Micro Devices"];
+    c.sys.runner.signature = trusted(
+        "subject=CN=Advanced Micro Devices, O=Advanced Micro Devices",
+        "version=26.12.1",
+    );
     c.run("amd-software");
     let curl = &c.sys.runner.seen[0].0;
     assert!(
