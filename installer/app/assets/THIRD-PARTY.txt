@@ -2732,6 +2732,27 @@ SOFTWARE
 The names and logos belong to their owners. WinOSRust is not affiliated
 with or endorsed by any of them.
 
+Other logos are not part of winosrust.exe. WinOSRust shows the icon of the
+app when it is already installed, or downloads the logo once at run time
+from its owner (catalog field icon_download, checked by SHA-256) into
+%LOCALAPPDATA%\WinOSRust\icons. Without them it shows the initials.
+
+7-zip
+  File:      installer/app/assets/icons/7-zip.png
+  Source:    https://www.7-zip.org/7ziplogo.png
+  Licence:   Public domain
+  Copyright: Robert Martinez
+  Changes:   scaled to fit 64 x 64 px.
+
+  --- upstream licence ---
+7-Zip logo by Robert Martinez, published on 7-zip.org (logos.html).
+
+Wikimedia Commons, File:7ziplogo.svg
+https://commons.wikimedia.org/wiki/File:7ziplogo.svg
+  Author:  Robert Martinez, vectorized by CryptWizard, chris and Vulphere
+  Licence: Public domain
+  Source:  7-zip.org/logos.html
+
 aeri
   File:      installer/app/assets/icons/aeri.png
   Source:
@@ -6891,6 +6912,26 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+vivaldi
+  File:      installer/app/assets/icons/vivaldi.png
+  Source:
+  https://vivaldi.com/wp-content/themes/vivaldicom-theme/img/press/icons/vivaldi_icon.png
+  (press page https://vivaldi.com/press/)
+  Licence:   CC-BY-4.0 (Creative Commons Attribution 4.0 International)
+  Copyright: Vivaldi Technologies
+  Changes:   scaled from 3072 x 3072 to 64 x 64 px.
+  Notice:    Logos are also subject to Vivaldi Technologies' trademark
+  restrictions.
+  Link:      https://creativecommons.org/licenses/by/4.0/
+
+  --- upstream licence ---
+Vivaldi press page, https://vivaldi.com/press/:
+
+The screenshots and image resources on this page are released under the
+CC-BY-4.0 (Creative Commons Attribution 4.0) licence. For attribution,
+screenshots and images must be credited to "Vivaldi Technologies". Note that
+logos are also subject to trademark restrictions.
 
 warp
   File:      installer/app/assets/icons/warp.png

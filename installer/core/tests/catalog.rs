@@ -1,4 +1,11 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+use winosrust_core::args::ICON_CAPS;
 use winosrust_core::catalog::{Catalog, CatalogError, EMBEDDED, Sources};
+use winosrust_core::fetch::{Sha256, hex};
 
 const ROLES: &str = r#"
 [[role]]
@@ -933,6 +940,54 @@ fn vendor_downloads_are_https_from_allowed_hosts_with_publisher() {
 }
 
 #[test]
+fn downloaded_icons_are_pinned_https_from_allowed_hosts() {
+    let icon = r#"icon = "nvidia.png""#;
+    let sha = "1abaf2cae987f9fbe9025a54ed434d63d42b07c41acbe2f336537ac365494ccd";
+    let with = |url: &str, sha: &str| {
+        apps_errors(
+            icon,
+            &format!("{icon}\nicon_download = {{ url = {url:?}, sha256 = {sha:?} }}"),
+        )
+    };
+    for good in [
+        "https://avatars.githubusercontent.com/u/191904",
+        "https://www.google.com/chrome/static/images/chrome-logo-m100.svg",
+        "https://raw.githubusercontent.com/HuhDept/WinRust/1a9070ebfd8a78c68b69f12c1495bfad9d2b959f/assets/logo.svg",
+    ] {
+        assert_eq!(with(good, sha), vec![], "{good}");
+    }
+    for bad in [
+        "http://avatars.githubusercontent.com/u/191904",
+        "https://example.com/logo.png",
+        "https://avatars.githubusercontent.com.evil.example/u/191904",
+        "https://avatars.githubusercontent.com@evil.example/u/191904",
+        "https://avatars.githubusercontent.com/u/191904?s=64",
+        "https://raw.githubusercontent.com/HuhDept/WinRust/main/assets/logo.svg",
+    ] {
+        assert_only(
+            with(bad, sha),
+            CatalogError::BadIconUrl {
+                id: id("nvidia-app"),
+            },
+        );
+    }
+    assert_only(
+        with("https://avatars.githubusercontent.com/u/191904", ""),
+        CatalogError::BadSha256 {
+            id: id("nvidia-app"),
+        },
+    );
+    let err = load_error(&swap(
+        APPS,
+        icon,
+        &format!(
+            "{icon}\nicon_download = {{ url = \"https://avatars.githubusercontent.com/u/191904\" }}"
+        ),
+    ));
+    assert!(err.source.to_string().contains("sha256"), "{}", err.source);
+}
+
+#[test]
 fn vendor_downloads_are_pinned_by_hash_or_minimum_version() {
     assert_only(
         apps_errors(r#", min_version = "11.0.9.603""#, ""),
@@ -1635,4 +1690,56 @@ fn owns_when_required_needs_an_owning_role_and_a_requirer() {
             id: id("alacritty"),
         },
     );
+}
+
+#[test]
+#[ignore = "release gate: cargo test -p winosrust-core --test catalog -- --ignored"]
+fn pinned_logos_still_match_their_sha256() {
+    let mut pins: BTreeMap<String, String> = BTreeMap::new();
+    for app in Catalog::embedded().apps {
+        if let Some(icon) = app.icon_download {
+            let pinned = pins.entry(icon.url.clone()).or_insert(icon.sha256.clone());
+            assert_eq!(*pinned, icon.sha256, "{}: {}", app.id, icon.url);
+        }
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("pinned-logos");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("dir");
+    let mut changed = Vec::new();
+    for (i, (url, sha256)) in pins.iter().enumerate() {
+        let out = dir.join(i.to_string());
+        let ok = Command::new("curl")
+            .args([
+                "--disable",
+                "--silent",
+                "--show-error",
+                "--fail",
+                "--location",
+            ])
+            .args([
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--max-redirs",
+                "5",
+            ])
+            .args(["--max-filesize", &ICON_CAPS.max_size.to_string()])
+            .args(["--max-time", &ICON_CAPS.budget.as_secs().to_string()])
+            .arg("--output")
+            .arg(&out)
+            .args(["--url", url])
+            .status()
+            .expect("curl")
+            .success();
+        let found = fs::read(&out).ok().filter(|_| ok).map(|bytes| {
+            let mut sha = Sha256::default();
+            sha.update(&bytes);
+            hex(&sha.finish())
+        });
+        if found.as_deref() != Some(sha256.as_str()) {
+            changed.push(format!("{url}: {found:?}"));
+        }
+    }
+    assert!(changed.is_empty(), "{changed:#?}");
 }

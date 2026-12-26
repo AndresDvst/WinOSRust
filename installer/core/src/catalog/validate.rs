@@ -8,6 +8,15 @@ use super::{
 };
 
 pub(crate) const VENDOR_HOSTS: &[&str] = &["us.download.nvidia.com", "drivers.amd.com"];
+pub(crate) const ICON_HOSTS: &[&str] = &[
+    "antigravity.google",
+    "avatars.githubusercontent.com",
+    "brave.com",
+    "claude.ai",
+    "git-scm.com",
+    "raw.githubusercontent.com",
+    "www.google.com",
+];
 const PLACEHOLDER: &str = "COMPROBAR";
 const MAX_DESC: usize = 90;
 const CONFIG_ROOTS: &[&str] = &["%APPDATA%\\", "%LOCALAPPDATA%\\", "%USERPROFILE%\\"];
@@ -46,6 +55,9 @@ pub enum CatalogError {
         id: String,
     },
     BadVendorUrl {
+        id: String,
+    },
+    BadIconUrl {
         id: String,
     },
     EmptyPublisher {
@@ -171,6 +183,9 @@ impl fmt::Display for CatalogError {
                 write!(f, "{id}: url is not a raw GitHub file at a pinned commit")
             }
             CatalogError::BadVendorUrl { id } => write!(f, "{id}: url is not an allowed vendor"),
+            CatalogError::BadIconUrl { id } => {
+                write!(f, "{id}: icon_download url is not an allowed logo source")
+            }
             CatalogError::EmptyPublisher { id } => write!(f, "{id}: empty publisher"),
             CatalogError::VendorUnpinned { id } => {
                 write!(f, "{id}: vendor download needs sha256 or min_version")
@@ -485,6 +500,14 @@ fn check_app(app: &App, index: &Index<'_>, errs: &mut Vec<CatalogError>) {
     }
     if let Some(source) = &app.source {
         check_source(id, source, errs);
+    }
+    if let Some(icon) = &app.icon_download {
+        if !is_hex(&icon.sha256, 64) {
+            errs.push(CatalogError::BadSha256 { id: id.to_owned() });
+        }
+        if !is_icon_url(&icon.url) {
+            errs.push(CatalogError::BadIconUrl { id: id.to_owned() });
+        }
     }
     let actions = (app.claim.iter())
         .chain(&app.release)
@@ -875,6 +898,15 @@ fn is_script_url(url: &str) -> bool {
         }
         _ => false,
     }
+}
+
+fn is_icon_url(url: &str) -> bool {
+    if url.starts_with("https://raw.githubusercontent.com/") {
+        return is_script_url(url);
+    }
+    url.strip_prefix("https://")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(host, path)| ICON_HOSTS.contains(&host) && is_clean_path(path))
 }
 
 fn is_vendor_url(url: &str) -> bool {

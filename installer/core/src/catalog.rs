@@ -73,6 +73,7 @@ pub struct App {
     pub name: String,
     pub desc: String,
     pub icon: Option<String>,
+    pub icon_download: Option<Download>,
     pub mono: String,
     pub screen: Screen,
     pub group: Option<String>,

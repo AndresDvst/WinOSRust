@@ -13,13 +13,14 @@ use winosrust_core::hw::{Detected, Device, DeviceKind, vendors_of};
 use winosrust_core::rules::{self, Avail, Env, Reason, Resolution, RuleError, Selection};
 use winosrust_core::text::fold;
 
+pub mod icons;
 mod preview;
 
 use crate::live::{ELEVATED, Host};
 use crate::sys::fake;
 use crate::{
     AppWindow, Card, CardState, ChipData, ChipKind, DriverScan, LogoKind, Logos, PromptTheme,
-    Question, Section, SectionLive, Wizard,
+    Question, Section, SectionLive, StepRow, Wizard,
 };
 
 pub const SEARCH_CRASHED: &str = "La búsqueda se detuvo por un fallo interno.";
@@ -68,6 +69,10 @@ pub struct Choices {
     all_drivers: bool,
     inbox: Option<Receiver<Search>>,
     pub poll: Timer,
+    fetched: HashMap<String, Image>,
+    icon_inbox: Option<Receiver<(String, icons::Found)>>,
+    icons_asked: bool,
+    pub icon_poll: Timer,
 }
 
 fn is_winrust(app: &App) -> bool {
@@ -125,6 +130,8 @@ fn same(a: &Card, b: &Card) -> bool {
         && a.reason == b.reason
         && a.name == b.name
         && a.desc == b.desc
+        && a.logo == b.logo
+        && a.icon == b.icon
         && a.chips.iter().eq(b.chips.iter())
 }
 
@@ -159,7 +166,9 @@ impl Choices {
     }
 
     pub fn with_host(app: &AppWindow, host: Option<Arc<dyn Host>>) -> Self {
-        let cat = Catalog::embedded();
+        let cat = host
+            .as_deref()
+            .map_or_else(Catalog::embedded, |h| h.catalog());
         let logos = app.global::<Logos>();
         let icons = logos
             .get_names()
@@ -194,6 +203,10 @@ impl Choices {
             all_drivers: true,
             inbox: None,
             poll: Timer::default(),
+            fetched: HashMap::new(),
+            icon_inbox: None,
+            icons_asked: false,
+            icon_poll: Timer::default(),
         };
         this.detect(app);
         this.build(app);
@@ -243,6 +256,88 @@ impl Choices {
         app.global::<Wizard>()
             .set_driver_scan(DriverScan::Searching);
         self.poll.restart();
+    }
+
+    pub fn fetch_icons(&mut self) {
+        let Some(host) = self
+            .host
+            .clone()
+            .filter(|h| !self.icons_asked && !h.elevated())
+        else {
+            return;
+        };
+        self.icons_asked = true;
+        let apps: Vec<App> = self
+            .cat
+            .apps
+            .iter()
+            .filter(|a| {
+                a.screen != Screen::Drivers
+                    && !matches!(a.source, Some(Source::Builtin {}))
+                    && !a.icon.as_ref().is_some_and(|f| self.icons.contains_key(f))
+            })
+            .cloned()
+            .collect();
+        let (tx, rx) = mpsc::channel();
+        self.icon_inbox = Some(rx);
+        thread::spawn(move || icons::look_up(&*host, &apps, &tx));
+        self.icon_poll.restart();
+    }
+
+    pub fn poll_icons(&mut self, app: &AppWindow) -> bool {
+        let mut got = false;
+        loop {
+            let next = match &self.icon_inbox {
+                Some(rx) => rx.try_recv(),
+                None => Err(TryRecvError::Disconnected),
+            };
+            match next {
+                Ok((id, found)) => {
+                    if let Some(image) = icons::image(&found) {
+                        self.fetched.insert(id, image);
+                        got = true;
+                    }
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.icon_inbox = None;
+                    self.icon_poll.stop();
+                    break;
+                }
+            }
+        }
+        if got {
+            self.refresh(app);
+            self.relogo_steps(app);
+        }
+        got
+    }
+
+    fn relogo(&self, row: &mut StepRow) -> bool {
+        match self.fetched.get(row.item.as_str()) {
+            Some(image) if row.logo == LogoKind::Mono => {
+                row.logo = LogoKind::Image;
+                row.icon = image.clone();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn relogo_steps(&self, app: &AppWindow) {
+        let wizard = app.global::<Wizard>();
+        let steps = wizard.get_steps();
+        for i in 0..steps.row_count() {
+            if let Some(mut row) = steps.row_data(i)
+                && self.relogo(&mut row)
+            {
+                steps.set_row_data(i, row);
+            }
+        }
+        let mut current = wizard.get_current();
+        if self.relogo(&mut current) {
+            wizard.set_current(current);
+        }
     }
 
     pub fn searching(&self) -> bool {
@@ -498,7 +593,10 @@ impl Choices {
         match app.icon.as_ref().and_then(|f| self.icons.get_key_value(f)) {
             Some((file, image)) if INK.contains(&file.as_str()) => (LogoKind::Ink, image.clone()),
             Some((_, image)) => (LogoKind::Image, image.clone()),
-            None => (LogoKind::Mono, Image::default()),
+            None => match self.fetched.get(&app.id) {
+                Some(image) => (LogoKind::Image, image.clone()),
+                None => (LogoKind::Mono, Image::default()),
+            },
         }
     }
 

@@ -3,6 +3,7 @@ id = "git"
 name = "Git for Windows"
 desc = "Se instala siempre: lo necesitan otras herramientas."
 icon = "git.png"
+icon_download = { url = "https://git-scm.com/images/logos/downloads/Git-Icon-1788C.svg", sha256 = "1080a5430edb6278dc03e4b04efc16c8bed5b943408d648ad721a28836814220" }
 mono = "Gi"
 screen = "terminal"
 rust = false
@@ -186,6 +187,7 @@ id = "eza"
 name = "eza"
 desc = "ls moderno"
 icon = "eza.png"
+icon_download = { url = "https://avatars.githubusercontent.com/u/141388427", sha256 = "2104a79d0f3d6682b322dead51d631ecffd01c9295f9d3a1aa41e6fe72be09b3" }
 mono = "Ez"
 screen = "terminal"
 group = "cli"
@@ -294,6 +296,7 @@ id = "ouch"
 name = "ouch"
 desc = "comprimir"
 icon = "ouch.png"
+icon_download = { url = "https://avatars.githubusercontent.com/u/88866076", sha256 = "124720e6b3fdc9e46ad6ce08e8292d1a38eddb64e5d57b9c7bb55d5c144e2ca1" }
 mono = "Ou"
 screen = "terminal"
 group = "cli"

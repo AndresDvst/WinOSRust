@@ -1,5 +1,5 @@
 use crate::catalog::Source;
-use crate::catalog::validate::VENDOR_HOSTS;
+use crate::catalog::validate::{ICON_HOSTS, VENDOR_HOSTS};
 
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -140,6 +140,10 @@ pub fn redirect_allowed(source: &Source, url: &str) -> bool {
         Source::Script { .. } => host == "raw.githubusercontent.com",
         _ => false,
     }
+}
+
+pub fn icon_allowed(url: &str) -> bool {
+    https_host(url).is_some_and(|host| ICON_HOSTS.contains(&host.to_ascii_lowercase().as_str()))
 }
 
 pub fn version(text: &str) -> Option<Vec<u32>> {

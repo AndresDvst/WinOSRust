@@ -13,7 +13,7 @@ use winosrust_core::plan::{Process, Step, StepAction};
 use winosrust_core::run::StepStatus;
 use winosrust_core::state::{UndoEntry, UndoRecord};
 use winosrust_worker::config::Settings;
-use winosrust_worker::download::sha256_file;
+use winosrust_worker::download::{fetch_icon, sha256_file};
 use winosrust_worker::exec::{Attempt, Executor, Outcome};
 use winosrust_worker::files::record_path;
 use winosrust_worker::installers::{Dirs, MISMATCH, removable};
@@ -910,6 +910,61 @@ fn redirects_are_followed_only_to_github_hosts() {
     c.sys.runner.hops = VecDeque::from([(404, String::new())]);
     assert_eq!(c.run("norbanner").status, StepStatus::Failed);
     assert_eq!(c.ran(), ["curl.exe"]);
+}
+
+#[test]
+fn logo_redirects_stay_on_the_logo_hosts_with_small_caps() {
+    let root = SystemRoot::new(r"C:\Windows").expect("root");
+    let out = tmp("logo-redirect").join("logo.part");
+    let mut fake = Fake {
+        body: b"logo".to_vec(),
+        hops: VecDeque::from([(
+            302,
+            "https://raw.githubusercontent.com/a/b/c/logo.svg".to_string(),
+        )]),
+        ..Fake::default()
+    };
+    fetch_icon(
+        &mut fake,
+        &root,
+        "https://avatars.githubusercontent.com/u/1",
+        &out,
+    )
+    .expect("logo");
+    assert_eq!(fs::read(&out).expect("kept"), b"logo");
+    let (second, timeout) = &fake.seen[1];
+    assert_eq!(
+        arg(second, "--url"),
+        PathBuf::from("https://raw.githubusercontent.com/a/b/c/logo.svg")
+    );
+    assert_eq!(arg(second, "--max-filesize"), PathBuf::from("2097152"));
+    let seconds: u64 = arg(second, "--max-time")
+        .to_string_lossy()
+        .parse()
+        .expect("seconds");
+    assert!((1..=30).contains(&seconds), "{seconds}");
+    assert!(*timeout <= Duration::from_secs(60), "{timeout:?}");
+
+    let mut fake = Fake {
+        body: b"logo".to_vec(),
+        hops: VecDeque::from([(302, "https://evil.example/logo.png".to_string())]),
+        ..Fake::default()
+    };
+    let err = fetch_icon(
+        &mut fake,
+        &root,
+        "https://avatars.githubusercontent.com/u/1",
+        &out,
+    )
+    .expect_err("evil redirect");
+    assert_eq!(err.status, StepStatus::Failed);
+    assert!(
+        err.tail.iter().any(|l| l.contains("evil.example")),
+        "{:?}",
+        err.tail
+    );
+    assert_eq!(fake.seen.len(), 1);
+    assert!(!out.exists());
 }
 
 #[test]

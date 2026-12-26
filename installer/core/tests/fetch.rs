@@ -1,5 +1,5 @@
 use winosrust_core::catalog::{Format, Scope, Source};
-use winosrust_core::fetch::{Sha256, hex, redirect_allowed, version};
+use winosrust_core::fetch::{Sha256, hex, icon_allowed, redirect_allowed, version};
 
 fn digest(parts: &[&[u8]]) -> String {
     let mut sha = Sha256::default();
@@ -92,6 +92,27 @@ fn github_downloads_only_redirect_to_github_hosts() {
         "",
     ] {
         assert!(!redirect_allowed(&github(), bad), "{bad}");
+    }
+}
+
+#[test]
+fn logo_downloads_stay_on_the_logo_hosts() {
+    for good in [
+        "https://avatars.githubusercontent.com/u/191904",
+        "https://Claude.ai/images/claude_app_icon.png",
+        "https://raw.githubusercontent.com/a/b/c",
+    ] {
+        assert!(icon_allowed(good), "{good}");
+    }
+    for bad in [
+        "http://avatars.githubusercontent.com/u/191904",
+        "https://objects.githubusercontent.com/a",
+        "https://claude.ai.evil.com/a",
+        "https://user@claude.ai/a",
+        "https://claude.ai",
+        "",
+    ] {
+        assert!(!icon_allowed(bad), "{bad}");
     }
 }
 

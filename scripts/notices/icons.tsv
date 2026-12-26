@@ -1,4 +1,5 @@
 name	source	licence	copyright	files	changes	notice
+7-zip	https://www.7-zip.org/7ziplogo.png	Public domain	Robert Martinez	7-zip.txt	scaled to fit 64 x 64 px.	
 aeri	https://github.com/grapedjuice/ytm-rs/blob/1925c4ff233f48d44b3cce281a68ba34827d448b/assets/icon/icon.png	GPL-3.0	The ytm-rs (Aeri) authors, github.com/grapedjuice	aeri.txt	scaled to fit 64 x 64 px.	
 alacritty	https://github.com/alacritty/alacritty (extra/logo/)	MIT OR Apache-2.0, used under MIT	Copyright 2020 The Alacritty Project	alacritty.txt
 anicraft	https://github.com/storytold/anicraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the AniCraft contributors	anicraft.txt
@@ -67,6 +68,7 @@ texturecraft	https://github.com/storytold/texturecraft (assets/app-icon/)	MIT OR
 tinycorder	https://github.com/25Dark25/ObsLite (site/favicon.svg)	MIT	Copyright (c) 2026 Darkk	tinycorder.txt
 uutils	https://github.com/uutils/coreutils (docs/src/logo.svg)	MIT	Copyright (c) uutils developers	uutils.txt
 vectorcraft	https://github.com/storytold/vectorcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the VectorCraft contributors	vectorcraft.txt
+vivaldi	https://vivaldi.com/wp-content/themes/vivaldicom-theme/img/press/icons/vivaldi_icon.png (press page https://vivaldi.com/press/)	CC-BY-4.0 (Creative Commons Attribution 4.0 International)	Vivaldi Technologies	vivaldi.txt	scaled from 3072 x 3072 to 64 x 64 px.	Logos are also subject to Vivaldi Technologies' trademark restrictions.
 warp	https://github.com/warpdotdev/brand-assets (Logos/)	MIT	Copyright (c) 2025 Warp	warp.txt
 wezterm	https://github.com/wezterm/wezterm (assets/icon/wezterm-icon.svg)	MIT	Copyright (c) 2018-Present Wez Furlong	wezterm.txt
 wordcraft	https://github.com/storytold/wordcraft (assets/app-icon/)	MIT OR Apache-2.0, used under MIT	Copyright (c) 2026 ArtCraft Team and the WordCraft contributors	wordcraft.txt

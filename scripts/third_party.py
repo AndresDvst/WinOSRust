@@ -246,11 +246,18 @@ def main():
     full += rule("4. winget-cli return codes") + winget
     short += rule("4. winget-cli return codes") + winget
 
+    runtime = [
+        "",
+        "Other logos are not part of winosrust.exe. WinOSRust shows the icon of the",
+        "app when it is already installed, or downloads the logo once at run time",
+        "from its owner (catalog field icon_download, checked by SHA-256) into",
+        "%LOCALAPPDATA%\\WinOSRust\\icons. Without them it shows the initials.",
+    ]
     full += rule("5. Icons") + [
         "The names and logos belong to their owners. WinOSRust is not affiliated",
         "with or endorsed by any of them.",
-    ]
-    short += rule("5. Icons")
+    ] + runtime
+    short += rule("5. Icons") + runtime[1:]
     for icon in icons():
         head = icon_head(icon)
         full += [""] + head

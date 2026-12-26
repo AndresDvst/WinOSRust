@@ -142,12 +142,32 @@ pub fn msiexec_uninstall(system_root: &SystemRoot, product: &str) -> Cmd {
 
 pub const MAX_DOWNLOAD: u64 = 2 << 30;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Caps {
+    pub max_size: u64,
+    pub connect: Duration,
+    pub budget: Duration,
+}
+
+pub const DOWNLOAD_CAPS: Caps = Caps {
+    max_size: MAX_DOWNLOAD,
+    connect: Duration::from_secs(30),
+    budget: Duration::from_secs(30 * 60),
+};
+
+pub const ICON_CAPS: Caps = Caps {
+    max_size: 2 << 20,
+    connect: Duration::from_secs(10),
+    budget: Duration::from_secs(30),
+};
+
 pub fn curl(
     system_root: &SystemRoot,
     url: &str,
     out: &str,
     dump: &str,
     headers: &BTreeMap<String, String>,
+    caps: &Caps,
     max: Duration,
 ) -> Cmd {
     let mut args = strings(&[
@@ -160,10 +180,10 @@ pub fn curl(
         "=https",
         "--tlsv1.2",
         "--connect-timeout",
-        "30",
-        "--max-filesize",
     ]);
-    args.push(MAX_DOWNLOAD.to_string());
+    args.push(caps.connect.as_secs().max(1).to_string());
+    args.push("--max-filesize".to_owned());
+    args.push(caps.max_size.to_string());
     args.push("--max-time".to_owned());
     args.push(max.as_secs().max(1).to_string());
     for (name, value) in headers {

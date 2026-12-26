@@ -6,7 +6,7 @@ use winosrust_core::plan::Step;
 use winosrust_core::run::StepStatus;
 use winosrust_core::state::UndoEntry;
 
-use crate::config::{NO_SETTINGS, NO_USER, UserDirs};
+use crate::config::{NO_SETTINGS, NO_USER, Settings, UserDirs};
 use crate::download::{fetch_pinned, text};
 use crate::exec::{Attempt, Outcome};
 use crate::files::user_run;
@@ -19,6 +19,7 @@ const ELEVATED: &str = "Omitido: scoop no se instala desde una ventana de admini
 const NO_SCOOP: &str = "scoop no está instalado: su paso falló o se omitió.";
 const ELEVATED_USER: &str = "Omitido: este instalador es solo para tu usuario y no se ejecuta como administrador. Abre WinOSRust sin «Ejecutar como administrador» y usa «Reintentar».";
 pub(crate) const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+const UNINSTALL32: &str = r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
 const NO_ENTRY: &str = "No se encontró su entrada de desinstalación en tu usuario: si quieres quitarla, hazlo desde Configuración › Aplicaciones.";
 
 fn skipped(text: &str) -> Outcome {
@@ -26,6 +27,60 @@ fn skipped(text: &str) -> Outcome {
         tail: vec![text.to_owned()],
         ..Outcome::new(StepStatus::Skipped)
     }
+}
+
+fn named(name: &str, display: &str) -> bool {
+    let (name, display) = (name.to_lowercase(), display.to_lowercase());
+    display == name || display.starts_with(&format!("{name} "))
+}
+
+fn shown_as(name: &str, display: &str) -> bool {
+    let (name, display) = (name.trim().to_lowercase(), display.trim().to_lowercase());
+    display == name
+        || display
+            .strip_prefix(&format!("{name} "))
+            .is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+fn icon_file(text: &str) -> Option<(PathBuf, i32)> {
+    let text = text.trim();
+    let (path, index) = text
+        .rsplit_once(',')
+        .and_then(|(path, index)| Some((path, index.trim().parse().ok()?)))
+        .unwrap_or((text, 0));
+    let path = path.trim().trim_matches('"');
+    let lower = path.to_ascii_lowercase();
+    let usable = path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        && path.get(1..3) == Some(":\\")
+        && !path.contains('%')
+        && (lower.ends_with(".exe") || lower.ends_with(".ico"));
+    usable.then(|| (PathBuf::from(path), index))
+}
+
+pub fn display_icons(settings: &dyn Settings, apps: &[App]) -> Vec<(String, PathBuf, i32)> {
+    let mut found: Vec<(String, PathBuf, i32)> = Vec::new();
+    for (hive, root) in [
+        (Hive::Hkcu, UNINSTALL),
+        (Hive::Hklm, UNINSTALL),
+        (Hive::Hklm, UNINSTALL32),
+    ] {
+        for key in settings.subkeys(hive, root).unwrap_or_default() {
+            let at = format!(r"{root}\{key}");
+            let read = |value: &str| settings.read(hive, &at, value).ok().flatten();
+            let display = read("DisplayName").unwrap_or_default();
+            let owner = apps
+                .iter()
+                .find(|a| a.check.as_ref().is_some_and(|c| c.uninstall == key))
+                .or_else(|| apps.iter().find(|a| shown_as(&a.name, &display)));
+            let Some(app) = owner.filter(|a| !found.iter().any(|(id, ..)| *id == a.id)) else {
+                continue;
+            };
+            if let Some((path, index)) = read("DisplayIcon").as_deref().and_then(icon_file) {
+                found.push((app.id.clone(), path, index));
+            }
+        }
+    }
+    found
 }
 
 pub(crate) fn scoop_root(user: &UserDirs) -> PathBuf {
@@ -220,16 +275,11 @@ impl<R: Runner> System<R> {
         {
             return Ok(Some(found));
         }
-        let name = app.name.to_lowercase();
-        let named = |display: String| {
-            let display = display.to_lowercase();
-            display == name || display.starts_with(&format!("{name} "))
-        };
         for key in settings.subkeys(Hive::Hkcu, UNINSTALL).map_err(failed)? {
             let at = format!(r"{UNINSTALL}\{key}");
             let shown = settings
                 .read(Hive::Hkcu, &at, "DisplayName")
-                .is_ok_and(|d| d.is_some_and(named));
+                .is_ok_and(|d| d.is_some_and(|d| named(&app.name, &d)));
             if shown && let Some(found) = entry(key)? {
                 return Ok(Some(found));
             }

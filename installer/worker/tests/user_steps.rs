@@ -19,6 +19,7 @@ use winosrust_worker::exec::{Attempt, Executor, Outcome};
 use winosrust_worker::installers::MISMATCH;
 use winosrust_worker::process::{CmdResult, Runner};
 use winosrust_worker::system::{INSTALL_TIMEOUT, System};
+use winosrust_worker::user::display_icons;
 
 #[derive(Clone, Default)]
 struct Reg {
@@ -1207,4 +1208,144 @@ fn a_per_user_installer_is_verified_and_never_runs_elevated() {
     x.sys.user = None;
     assert_eq!(x.run(&rustyrar()).status, StepStatus::Failed);
     assert!(x.sys.runner.seen.is_empty());
+}
+
+#[test]
+fn installed_apps_lend_their_icons_to_their_own_name_and_version() {
+    let reg = Reg::default();
+    let wow = r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
+    for (hive, root, key, name, icon) in [
+        (
+            Hive::Hkcu,
+            UNINSTALL,
+            "Opera GX 115.0",
+            "Opera GX 115.0.5322.68",
+            r#""C:\Users\a\AppData\Local\Programs\Opera GX\opera.exe",0"#,
+        ),
+        (
+            Hive::Hkcu,
+            UNINSTALL,
+            "Opera 115.0",
+            "  opera 115.0.5322.68 ",
+            r"C:\Users\a\AppData\Local\Programs\Opera\opera.exe",
+        ),
+        (
+            Hive::Hklm,
+            UNINSTALL,
+            "7-Zip",
+            "7-Zip 24.08 (x64)",
+            r"C:\Program Files\7-Zip\7zFM.exe",
+        ),
+        (
+            Hive::Hklm,
+            wow,
+            "WinRAR archiver",
+            "WinRAR 7.01 (64-bit)",
+            r"C:\Program Files\WinRAR\WinRAR.exe,-2",
+        ),
+        (
+            Hive::Hklm,
+            UNINSTALL,
+            "Brave",
+            "Brave",
+            "%ProgramFiles%\\b.exe",
+        ),
+        (
+            Hive::Hklm,
+            wow,
+            "Google Chrome",
+            "Google Chrome",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe,0",
+        ),
+        (
+            Hive::Hklm,
+            UNINSTALL,
+            "Firefox",
+            "Mozilla Firefox",
+            r"C:\f.exe",
+        ),
+    ] {
+        let at = format!(r"{root}\{key}");
+        reg.set(hive, &at, "DisplayName", name);
+        reg.set(hive, &at, "DisplayIcon", icon);
+    }
+    let catalog = Catalog::embedded();
+    let apps: Vec<_> = catalog
+        .apps
+        .iter()
+        .filter(|a| {
+            ["opera", "opera-gx", "7zip", "winrar", "brave", "chrome"].contains(&a.id.as_str())
+        })
+        .cloned()
+        .collect();
+    let mut found = display_icons(&reg, &apps);
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            (
+                "7zip".to_owned(),
+                PathBuf::from(r"C:\Program Files\7-Zip\7zFM.exe"),
+                0
+            ),
+            (
+                "chrome".to_owned(),
+                PathBuf::from(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+                0
+            ),
+            (
+                "opera".to_owned(),
+                PathBuf::from(r"C:\Users\a\AppData\Local\Programs\Opera\opera.exe"),
+                0
+            ),
+            (
+                "opera-gx".to_owned(),
+                PathBuf::from(r"C:\Users\a\AppData\Local\Programs\Opera GX\opera.exe"),
+                0
+            ),
+            (
+                "winrar".to_owned(),
+                PathBuf::from(r"C:\Program Files\WinRAR\WinRAR.exe"),
+                -2
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_name_that_only_starts_like_an_app_or_a_bad_path_lends_nothing() {
+    let reg = Reg::default();
+    for (key, name, icon) in [
+        (
+            "Chrome Remote Desktop Host",
+            "Chrome Remote Desktop Host",
+            r"C:\Program Files (x86)\Google\Chrome Remote Desktop\remoting_host.exe",
+        ),
+        (
+            "Opera GX Stable 116.0",
+            "Opera GX Stable 116.0",
+            r"C:\Users\a\AppData\Local\Programs\Opera GX\opera.exe",
+        ),
+        (
+            "WinRAR archiver",
+            "WinRAR 7.01 (64-bit)",
+            r"1:\WinRAR\WinRAR.exe",
+        ),
+        ("7-Zip", "7-Zip 24.08 (x64)", "\u{202e}C:\\7-Zip\\7zFM.exe"),
+        ("Brave", "Brave", r"\\server\share\brave.exe"),
+    ] {
+        let at = format!(r"{UNINSTALL}\{key}");
+        reg.set(Hive::Hklm, &at, "DisplayName", name);
+        reg.set(Hive::Hklm, &at, "DisplayIcon", icon);
+    }
+    let catalog = Catalog::embedded();
+    let apps: Vec<_> = catalog
+        .apps
+        .iter()
+        .filter(|a| {
+            ["opera", "opera-gx", "7zip", "winrar", "brave", "chrome"].contains(&a.id.as_str())
+        })
+        .cloned()
+        .collect();
+    assert!(display_icons(&reg, &apps).is_empty());
 }

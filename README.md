@@ -211,3 +211,5 @@ To test the commands offline, `-From` is read from the PowerShell process comman
 ## Licencia
 
 El código fuente de WinOSRust es MIT (ver [LICENSE](LICENSE)). El `winosrust.exe` compilado incluye ilustraciones GPL-3.0, AGPL-3.0, GPL-2.0-or-later y EUPL-1.2 y se distribuye bajo la GPL-3.0; código fuente: https://github.com/AndresDvst/WinOSRust. Cada ilustración conserva su propia licencia y no se concede ningún derecho de marca. Los avisos completos están en [NOTICES](NOTICES) e `installer/app/assets/THIRD-PARTY.txt`.
+
+Otros logotipos no van dentro del `.exe`: WinOSRust muestra el icono del programa si ya está instalado o descarga una sola vez el logotipo desde su dueño (campo `icon_download` del catálogo, comprobado con SHA-256) a `%LOCALAPPDATA%\WinOSRust\icons`. Si no puede, muestra las iniciales.

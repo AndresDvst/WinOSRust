@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use winosrust_core::args::{
-    ArgError, Cmd, MAX_DOWNLOAD, SystemRoot, WinPath, curl, curl_response, msiexec,
-    plugin_launcher, powershell, reboot, tar_extract, winget_install, winget_list,
-    winget_source_update,
+    ArgError, Cmd, DOWNLOAD_CAPS, ICON_CAPS, MAX_DOWNLOAD, SystemRoot, WinPath, curl,
+    curl_response, msiexec, plugin_launcher, powershell, reboot, tar_extract, winget_install,
+    winget_list, winget_source_update,
 };
 use winosrust_core::catalog::{Catalog, Format, Scope, Source, WinrustComponent};
 
@@ -263,6 +263,25 @@ fn reboot_runs_shutdown_from_system32_at_once() {
 }
 
 #[test]
+fn logos_download_with_their_own_small_caps() {
+    let cmd = curl(
+        &root(),
+        "https://avatars.githubusercontent.com/u/1",
+        r"C:\Users\a\AppData\Local\WinOSRust\icons\x.1.part",
+        r"C:\Users\a\AppData\Local\WinOSRust\icons\x.1.headers",
+        &BTreeMap::new(),
+        &ICON_CAPS,
+        ICON_CAPS.budget,
+    );
+    let has = |pair: &[&str]| cmd.args.windows(pair.len()).any(|w| w == pair);
+    assert!(has(&["--max-filesize", "2097152"]), "{:?}", cmd.args);
+    assert!(has(&["--max-time", "30"]));
+    assert!(has(&["--connect-timeout", "10"]));
+    assert!(has(&["--proto", "=https"]));
+    assert!(!cmd.args.iter().any(|a| a == "--header"));
+}
+
+#[test]
 fn curl_downloads_one_hop_over_https_without_a_config_file() {
     let headers = BTreeMap::from([("Referer".to_string(), "https://www.amd.com/".to_string())]);
     let cmd = curl(
@@ -271,6 +290,7 @@ fn curl_downloads_one_hop_over_https_without_a_config_file() {
         r"C:\ProgramData\WinOSRust\runs\1\downloads\a.msi",
         r"C:\ProgramData\WinOSRust\runs\1\downloads\a.headers",
         &headers,
+        &DOWNLOAD_CAPS,
         Duration::from_secs(600),
     );
     assert_eq!(cmd.program, r"C:\Windows\System32\curl.exe");
@@ -280,6 +300,7 @@ fn curl_downloads_one_hop_over_https_without_a_config_file() {
     assert!(has(&["--max-time", "600"]));
     assert!(has(&["--globoff"]));
     assert!(has(&["--max-filesize", &MAX_DOWNLOAD.to_string()]));
+    assert!(has(&["--connect-timeout", "30"]));
     assert_eq!(MAX_DOWNLOAD, 2 << 30);
     assert!(has(&["--header", "Referer: https://www.amd.com/"]));
     assert!(has(&[

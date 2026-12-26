@@ -4,7 +4,7 @@
 #[path = "../../../worker/tests/common/mod.rs"]
 mod worker_fake;
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -14,11 +14,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, Model};
-use winosrust_app::live::{Host, Launched};
+use winosrust_app::live::{Host, Launched, Pixels};
 use winosrust_app::sys::fake;
 use winosrust_app::ui::{self, Options};
 use winosrust_app::{AppWindow, DriverScan, StepState, Wizard};
-use winosrust_core::catalog::Catalog;
+use winosrust_core::catalog::{App, Catalog};
 use winosrust_core::drivers::Search;
 use winosrust_core::hw::{Detected, Device, vendors_of};
 use winosrust_core::plan::{Plan, Process, Step};
@@ -201,6 +201,12 @@ pub struct TestHost {
     pub undo_gate: Option<Arc<Gate>>,
     pub undo_panics: AtomicBool,
     pub undo_note: Mutex<Option<String>>,
+    pub served: Mutex<BTreeMap<String, Vec<u8>>>,
+    pub fetched: Mutex<Vec<String>>,
+    pub installed: Mutex<Vec<String>>,
+    pub icon_lookups: AtomicUsize,
+    pub icon_gate: Option<Arc<Gate>>,
+    pub catalog: Catalog,
 }
 
 pub const SID: &str = "S-1-5-21-1000";
@@ -287,6 +293,12 @@ impl TestHost {
             undo_gate: None,
             undo_panics: AtomicBool::new(false),
             undo_note: Mutex::new(None),
+            served: Mutex::new(BTreeMap::new()),
+            fetched: Mutex::new(Vec::new()),
+            installed: Mutex::new(Vec::new()),
+            icon_lookups: AtomicUsize::new(0),
+            icon_gate: None,
+            catalog: Catalog::embedded(),
         }
     }
 
@@ -536,6 +548,39 @@ impl Host for TestHost {
 
     fn user_sid(&self) -> Result<String, String> {
         Ok(SID.to_owned())
+    }
+
+    fn catalog(&self) -> Catalog {
+        self.catalog.clone()
+    }
+
+    fn installed_icons(&self, apps: &[App]) -> Vec<(String, Pixels)> {
+        self.icon_lookups.fetch_add(1, Ordering::SeqCst);
+        if let Some(gate) = &self.icon_gate {
+            gate.pass();
+        }
+        let installed = self.installed.lock().expect("installed");
+        apps.iter()
+            .filter(|a| installed.contains(&a.id))
+            .map(|a| {
+                (
+                    a.id.clone(),
+                    Pixels {
+                        width: 2,
+                        height: 2,
+                        rgba: [200, 30, 30, 255].repeat(4),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn fetch_icon(&self, url: &str, out: &Path) -> bool {
+        self.fetched.lock().expect("fetched").push(url.to_owned());
+        match self.served.lock().expect("served").get(url) {
+            Some(bytes) => fs::write(out, bytes).is_ok(),
+            None => false,
+        }
     }
 
     fn launch_undo(&self) -> Launched {

@@ -6,28 +6,30 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use winosrust_core::args::{SystemRoot, WinPath, reboot};
-use winosrust_core::catalog::Catalog;
+use winosrust_core::catalog::{App, Catalog};
 use winosrust_core::drivers::Search;
 use winosrust_core::hw::Detected;
 use winosrust_core::plan::Process;
 use winosrust_core::task::{run_value, schtasks_run};
 use winosrust_worker::config::UserDirs;
-use winosrust_worker::download::DOWNLOAD_LIMIT;
+use winosrust_worker::download::{DOWNLOAD_LIMIT, fetch_icon};
 use winosrust_worker::exec::Executor;
 use winosrust_worker::files::{READY, machine_run, run_id};
+use winosrust_worker::icon::exe_icon;
 use winosrust_worker::install::same_bytes;
 use winosrust_worker::process::ProcessRunner;
 use winosrust_worker::registry::{WinSettings, user_roots};
 use winosrust_worker::system::drivers::{DRIVERS_TIMEOUT, search_drivers};
 use winosrust_worker::system::{INSTALL_TIMEOUT, LIST_TIMEOUT, System, TAIL};
 use winosrust_worker::undo::{Revert, Undoer};
+use winosrust_worker::user::display_icons;
 use winosrust_worker::windows::{
     LaunchError, boot_id, detect, documents, elevated, install_dir, installed_exe, launch_undo,
     launch_worker, local_app_data, machine_trusted, program_data, program_files,
     set_resume_at_logon, system_root, user_sid, winget_path, worker_alive,
 };
 
-use crate::live::{Host, Launched};
+use crate::live::{Host, Launched, Pixels};
 
 const NO_WINDOW: u32 = 0x0800_0000;
 const LONGEST: u64 =
@@ -38,6 +40,7 @@ const LONGEST: u64 =
     };
 const QUIET: Duration = Duration::from_secs(2 * LIST_TIMEOUT.as_secs() + LONGEST + 5 * 60);
 const TASK_START: Duration = Duration::from_secs(60);
+const ICON_SIZE: u32 = 64;
 
 pub struct WindowsHost {
     machine: PathBuf,
@@ -250,6 +253,27 @@ impl Host for WindowsHost {
 
     fn hardware(&self, catalog: &Catalog) -> Detected {
         detect(catalog)
+    }
+
+    fn installed_icons(&self, apps: &[App]) -> Vec<(String, Pixels)> {
+        display_icons(&WinSettings, apps)
+            .into_iter()
+            .filter_map(|(id, path, index)| {
+                let (width, height, rgba) = exe_icon(&path, index, ICON_SIZE)?;
+                Some((
+                    id,
+                    Pixels {
+                        width,
+                        height,
+                        rgba,
+                    },
+                ))
+            })
+            .collect()
+    }
+
+    fn fetch_icon(&self, url: &str, out: &Path) -> bool {
+        fetch_icon(&mut self.runner(true), &self.root, url, out).is_ok()
     }
 
     fn search_drivers(&self) -> Search {

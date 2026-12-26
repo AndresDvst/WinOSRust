@@ -26,6 +26,7 @@ mod undoing;
 
 use live_run::Live;
 
+pub const PERSONAL: i32 = 5;
 pub const QUESTIONS: i32 = 8;
 pub const PREVIEW: i32 = 9;
 pub const PROGRESS: i32 = 10;
@@ -69,6 +70,7 @@ impl Options {
 
 pub const LATER: &str = "Llega en una versión posterior.";
 pub const DRIVER_POLL: Duration = Duration::from_millis(250);
+pub const ICON_POLL: Duration = Duration::from_millis(250);
 pub const SEARCHING: &str = "Buscando drivers… espera a que termine para instalar.";
 
 #[derive(Default)]
@@ -175,6 +177,26 @@ pub fn build_with(
                 preview(&app, &choices.borrow(), &run, &packages);
             }
         });
+    let weak = app.as_weak();
+    let polled = Rc::downgrade(&choices);
+    let shared = Rc::downgrade(&run);
+    let packages = appx.clone();
+    choices
+        .borrow()
+        .icon_poll
+        .start(TimerMode::Repeated, ICON_POLL, move || {
+            let (Some(app), Some(choices)) = (weak.upgrade(), polled.upgrade()) else {
+                return;
+            };
+            let got = choices.borrow_mut().poll_icons(&app);
+            if got
+                && app.global::<Wizard>().get_screen() == PREVIEW
+                && let Some(run) = shared.upgrade()
+            {
+                preview(&app, &choices.borrow(), &run, &packages);
+            }
+        });
+    choices.borrow().icon_poll.stop();
 
     let nav = {
         let weak = app.as_weak();
@@ -184,6 +206,9 @@ pub fn build_with(
         Rc::new(move |target: Target| {
             if let Some(app) = weak.upgrade() {
                 go(&app, &choices.borrow(), &run, &appx, target);
+                if (PERSONAL..=PREVIEW).contains(&app.global::<Wizard>().get_screen()) {
+                    choices.borrow_mut().fetch_icons();
+                }
             }
         })
     };

@@ -13,6 +13,7 @@ id = "winrust"
 name = "WinRust"
 desc = "Barra, Inicio y explorador propios. Puede dejar a Explorer fuera."
 icon = "winrust.png"
+icon_download = { url = "https://raw.githubusercontent.com/HuhDept/WinRust/1a9070ebfd8a78c68b69f12c1495bfad9d2b959f/assets/logo.svg", sha256 = "df4bee03918568cf67a3b50d43054cfe45ea22fb3519d1e725bf85382213a017" }
 mono = "WR"
 screen = "personalizacion"
 roles = ["interface"]
@@ -54,6 +55,7 @@ id = "topbar"
 name = "topbar"
 desc = "Barra e Inicio de WinRust; capturas y video con Win+Mayús+S y Win+Mayús+R."
 icon = "winrust.png"
+icon_download = { url = "https://raw.githubusercontent.com/HuhDept/WinRust/1a9070ebfd8a78c68b69f12c1495bfad9d2b959f/assets/logo.svg", sha256 = "df4bee03918568cf67a3b50d43054cfe45ea22fb3519d1e725bf85382213a017" }
 mono = "WR"
 screen = "personalizacion"
 group = "winrust"
@@ -71,6 +73,7 @@ id = "rust-explorer"
 name = "rust-explorer"
 desc = "Explorador y escritorio; Explorer deja de ser el shell."
 icon = "winrust.png"
+icon_download = { url = "https://raw.githubusercontent.com/HuhDept/WinRust/1a9070ebfd8a78c68b69f12c1495bfad9d2b959f/assets/logo.svg", sha256 = "df4bee03918568cf67a3b50d43054cfe45ea22fb3519d1e725bf85382213a017" }
 mono = "WR"
 screen = "personalizacion"
 group = "winrust"
@@ -88,6 +91,7 @@ id = "rust-explorer-app"
 name = "rust-explorer-app"
 desc = "Solo el explorador, en lugar de rust-explorer."
 icon = "winrust.png"
+icon_download = { url = "https://raw.githubusercontent.com/HuhDept/WinRust/1a9070ebfd8a78c68b69f12c1495bfad9d2b959f/assets/logo.svg", sha256 = "df4bee03918568cf67a3b50d43054cfe45ea22fb3519d1e725bf85382213a017" }
 mono = "WR"
 screen = "personalizacion"
 group = "winrust"
@@ -104,6 +108,7 @@ id = "rust-search"
 name = "rust-search"
 desc = "Alt+Espacio y Win+S. Apaga Windows Search."
 icon = "winrust.png"
+icon_download = { url = "https://raw.githubusercontent.com/HuhDept/WinRust/1a9070ebfd8a78c68b69f12c1495bfad9d2b959f/assets/logo.svg", sha256 = "df4bee03918568cf67a3b50d43054cfe45ea22fb3519d1e725bf85382213a017" }
 mono = "WR"
 screen = "personalizacion"
 group = "winrust"
@@ -119,6 +124,7 @@ id = "rtaskmgr-win32"
 name = "rtaskmgr-win32"
 desc = "Administrador de tareas con página Speed y limpiador rs-du."
 icon = "winrust.png"
+icon_download = { url = "https://raw.githubusercontent.com/HuhDept/WinRust/1a9070ebfd8a78c68b69f12c1495bfad9d2b959f/assets/logo.svg", sha256 = "df4bee03918568cf67a3b50d43054cfe45ea22fb3519d1e725bf85382213a017" }
 mono = "WR"
 screen = "personalizacion"
 group = "winrust"
@@ -134,6 +140,7 @@ id = "wiztree"
 name = "wiztree"
 desc = "Mapa de disco. Ya lo trae Glint: elige uno."
 icon = "winrust.png"
+icon_download = { url = "https://raw.githubusercontent.com/HuhDept/WinRust/1a9070ebfd8a78c68b69f12c1495bfad9d2b959f/assets/logo.svg", sha256 = "df4bee03918568cf67a3b50d43054cfe45ea22fb3519d1e725bf85382213a017" }
 mono = "WR"
 screen = "personalizacion"
 group = "winrust"
@@ -147,6 +154,7 @@ id = "rust-settings"
 name = "rust-settings"
 desc = "Ajustes y fondos animados; hace lo mismo que frame-rust."
 icon = "winrust.png"
+icon_download = { url = "https://raw.githubusercontent.com/HuhDept/WinRust/1a9070ebfd8a78c68b69f12c1495bfad9d2b959f/assets/logo.svg", sha256 = "df4bee03918568cf67a3b50d43054cfe45ea22fb3519d1e725bf85382213a017" }
 mono = "WR"
 screen = "personalizacion"
 group = "winrust"
@@ -162,6 +170,7 @@ id = "wintools"
 name = "wintools"
 desc = "Bloc de notas, calculadora, regedit, visores…"
 icon = "winrust.png"
+icon_download = { url = "https://raw.githubusercontent.com/HuhDept/WinRust/1a9070ebfd8a78c68b69f12c1495bfad9d2b959f/assets/logo.svg", sha256 = "df4bee03918568cf67a3b50d43054cfe45ea22fb3519d1e725bf85382213a017" }
 mono = "WR"
 screen = "personalizacion"
 group = "winrust"
@@ -224,6 +233,7 @@ id = "brave"
 name = "Brave"
 desc = "Para lo personal. Bloqueador integrado."
 icon = "brave.png"
+icon_download = { url = "https://brave.com/static-assets/images/brave-logo-sans-text.svg", sha256 = "2530f80fdf2144b62f96953a81c6988c9c31a6cc7c9de72e069079485817cbe7" }
 mono = "Br"
 screen = "personalizacion"
 roles = ["browser"]
@@ -246,11 +256,13 @@ id = "chrome"
 name = "Chrome"
 desc = "El más usado y el que más RAM gasta."
 icon = "chrome.png"
+icon_download = { url = "https://www.google.com/chrome/static/images/chrome-logo-m100.svg", sha256 = "1357dd965397a99cbc937ddd2345a9897d527f7229c8b0f2aeebac97680cc66d" }
 mono = "Ch"
 screen = "personalizacion"
 roles = ["browser"]
 rust = false
 source = { kind = "winget", id = "Google.Chrome" }
+check = { uninstall = "Google Chrome" }
 
 [[app]]
 id = "vivaldi"
@@ -268,6 +280,7 @@ id = "opera"
 name = "Opera"
 desc = "VPN integrada (proxy)."
 icon = "opera.png"
+icon_download = { url = "https://avatars.githubusercontent.com/u/191904", sha256 = "1abaf2cae987f9fbe9025a54ed434d63d42b07c41acbe2f336537ac365494ccd" }
 mono = "Op"
 screen = "personalizacion"
 roles = ["browser"]
@@ -525,6 +538,7 @@ source = { kind = "winget", id = "flxzt.rnote" }
 id = "notecraft"
 name = "NoteCraft"
 desc = "Cuadernos al estilo OneNote, en Rust."
+icon_download = { url = "https://raw.githubusercontent.com/AlienTechSoftware/notecraft/5e6b880681c04e804052aac7c8d26d4c045e96a8/website/assets/icon-256.png", sha256 = "9836cbf36e8927e402763e9e63eb9b2734d6b1654118cd6332692e089acfbd18" }
 mono = "NC"
 screen = "personalizacion"
 roles = ["notes"]

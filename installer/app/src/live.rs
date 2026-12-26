@@ -8,7 +8,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use winosrust_core::atomic::write_atomic;
-use winosrust_core::catalog::Catalog;
+use winosrust_core::catalog::{App, Catalog};
 use winosrust_core::drivers::Search;
 use winosrust_core::hw::Detected;
 use winosrust_core::plan::{Plan, Process, StepAction};
@@ -49,6 +49,12 @@ pub enum Launched {
     Failed(String),
 }
 
+pub struct Pixels {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
 pub trait Host: Send + Sync {
     fn machine(&self) -> PathBuf;
     fn trusted(&self, machine: &Path) -> bool;
@@ -74,6 +80,11 @@ pub trait Host: Send + Sync {
     fn undoer(&self) -> Box<dyn Revert + Send>;
     fn launch_undo(&self) -> Launched;
     fn user_sid(&self) -> Result<String, String>;
+    fn catalog(&self) -> Catalog {
+        Catalog::embedded()
+    }
+    fn installed_icons(&self, apps: &[App]) -> Vec<(String, Pixels)>;
+    fn fetch_icon(&self, url: &str, out: &Path) -> bool;
 }
 
 pub fn machine_root(host: &dyn Host) -> Option<PathBuf> {

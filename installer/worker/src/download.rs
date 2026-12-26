@@ -4,9 +4,9 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use winosrust_core::args::{SystemRoot, curl, curl_response};
+use winosrust_core::args::{Caps, DOWNLOAD_CAPS, ICON_CAPS, SystemRoot, curl, curl_response};
 use winosrust_core::catalog::Source;
-use winosrust_core::fetch::{Sha256, hex, redirect_allowed};
+use winosrust_core::fetch::{Sha256, hex, icon_allowed, redirect_allowed};
 use winosrust_core::run::StepStatus;
 
 use crate::exec::Outcome;
@@ -14,7 +14,7 @@ use crate::installers::MISMATCH;
 use crate::process::{CmdResult, Runner};
 use crate::system::{launch_failed, timed_out};
 
-pub const DOWNLOAD_BUDGET: Duration = Duration::from_secs(30 * 60);
+pub const DOWNLOAD_BUDGET: Duration = DOWNLOAD_CAPS.budget;
 const GRACE: Duration = Duration::from_secs(60);
 pub const DOWNLOAD_LIMIT: Duration =
     Duration::from_secs(DOWNLOAD_BUDGET.as_secs() + GRACE.as_secs());
@@ -43,13 +43,50 @@ pub fn fetch<R: Runner>(
     headers: &BTreeMap<String, String>,
     out: &Path,
 ) -> Result<(), Outcome> {
+    fetch_from(
+        runner,
+        root,
+        &DOWNLOAD_CAPS,
+        &|next| redirect_allowed(source, next),
+        url,
+        headers,
+        out,
+    )
+}
+
+pub fn fetch_icon<R: Runner>(
+    runner: &mut R,
+    root: &SystemRoot,
+    url: &str,
+    out: &Path,
+) -> Result<(), Outcome> {
+    fetch_from(
+        runner,
+        root,
+        &ICON_CAPS,
+        &icon_allowed,
+        url,
+        &BTreeMap::new(),
+        out,
+    )
+}
+
+fn fetch_from<R: Runner>(
+    runner: &mut R,
+    root: &SystemRoot,
+    caps: &Caps,
+    allowed: &dyn Fn(&str) -> bool,
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    out: &Path,
+) -> Result<(), Outcome> {
     if let Some((name, _)) = headers.iter().find(|(n, v)| !header_ok(n, v)) {
         return Err(Outcome::failed(&format!(
             "La cabecera «{name}» del catálogo no es válida."
         )));
     }
     let dump = out.with_extension("headers");
-    let result = hops(runner, root, source, url, headers, out, &dump);
+    let result = hops(runner, root, caps, allowed, url, headers, out, &dump);
     discard(&dump);
     if result.is_err() {
         discard(out);
@@ -85,19 +122,21 @@ fn resolve(current: &str, location: &str) -> String {
     format!("https://{host}{dir}{location}")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn hops<R: Runner>(
     runner: &mut R,
     root: &SystemRoot,
-    source: &Source,
+    caps: &Caps,
+    allowed: &dyn Fn(&str) -> bool,
     url: &str,
     headers: &BTreeMap<String, String>,
     out: &Path,
     dump: &Path,
 ) -> Result<(), Outcome> {
-    let deadline = Instant::now() + DOWNLOAD_BUDGET;
+    let deadline = Instant::now() + caps.budget;
     let mut url = url.to_owned();
     for _ in 0..=HOPS {
-        if !redirect_allowed(source, &url) {
+        if !allowed(&url) {
             return Err(Outcome::failed(&format!(
                 "La descarga intentó ir a un sitio no permitido: {url}"
             )));
@@ -110,15 +149,15 @@ fn hops<R: Runner>(
                     tail: Vec::new(),
                     timed_out: true,
                 },
-                DOWNLOAD_BUDGET,
+                caps.budget,
             ));
         }
         discard(out);
         discard(dump);
-        let cmd = curl(root, &url, &text(out), &text(dump), headers, left);
-        let result = match runner.run(&cmd, left + GRACE) {
+        let cmd = curl(root, &url, &text(out), &text(dump), headers, caps, left);
+        let result = match runner.run(&cmd, left + GRACE.min(caps.budget)) {
             Err(err) => return Err(launch_failed(&cmd, &err)),
-            Ok(result) if result.timed_out => return Err(timed_out(result, DOWNLOAD_BUDGET)),
+            Ok(result) if result.timed_out => return Err(timed_out(result, caps.budget)),
             Ok(result) => result,
         };
         if result.code != Some(0) {

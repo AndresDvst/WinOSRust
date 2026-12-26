@@ -1,0 +1,6 @@
+Vivaldi press page, https://vivaldi.com/press/:
+
+The screenshots and image resources on this page are released under the
+CC-BY-4.0 (Creative Commons Attribution 4.0) licence. For attribution,
+screenshots and images must be credited to "Vivaldi Technologies". Note that
+logos are also subject to trademark restrictions.

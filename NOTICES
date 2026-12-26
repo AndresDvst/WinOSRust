@@ -91,6 +91,17 @@ SOFTWARE
 5. Icons
 ============================================================
 
+Other logos are not part of winosrust.exe. WinOSRust shows the icon of the
+app when it is already installed, or downloads the logo once at run time
+from its owner (catalog field icon_download, checked by SHA-256) into
+%LOCALAPPDATA%\WinOSRust\icons. Without them it shows the initials.
+
+7-zip
+  File:      installer/app/assets/icons/7-zip.png
+  Source:    https://www.7-zip.org/7ziplogo.png
+  Licence:   Public domain
+  Copyright: Robert Martinez
+  Changes:   scaled to fit 64 x 64 px.
 
 aeri
   File:      installer/app/assets/icons/aeri.png
@@ -611,6 +622,18 @@ vectorcraft
   Licence:   MIT OR Apache-2.0, used under MIT
   Copyright: Copyright (c) 2026 ArtCraft Team and the VectorCraft contributors
   Changes:   converted to a PNG and scaled to fit 64 x 64 px.
+
+vivaldi
+  File:      installer/app/assets/icons/vivaldi.png
+  Source:
+  https://vivaldi.com/wp-content/themes/vivaldicom-theme/img/press/icons/vivaldi_icon.png
+  (press page https://vivaldi.com/press/)
+  Licence:   CC-BY-4.0 (Creative Commons Attribution 4.0 International)
+  Copyright: Vivaldi Technologies
+  Changes:   scaled from 3072 x 3072 to 64 x 64 px.
+  Notice:    Logos are also subject to Vivaldi Technologies' trademark
+  restrictions.
+  Link:      https://creativecommons.org/licenses/by/4.0/
 
 warp
   File:      installer/app/assets/icons/warp.png
