@@ -85,7 +85,7 @@ impl<R: Runner> System<R> {
             return Outcome {
                 code: checked.code.map(i64::from),
                 tail,
-                ..Outcome::new(StepStatus::Skipped)
+                ..Outcome::new(StepStatus::Failed)
             };
         }
         if let Err(err) = attempt.mark() {

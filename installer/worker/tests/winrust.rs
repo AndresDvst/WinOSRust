@@ -183,11 +183,11 @@ fn a_piece_is_dry_run_then_installed_with_the_pinned_launcher() {
 }
 
 #[test]
-fn a_failing_dry_run_skips_the_piece() {
+fn a_failing_dry_run_fails_the_piece() {
     let mut c = case("dry");
     c.sys.runner.dry_run_code = 2;
     let out = c.run("rust-search");
-    assert_eq!(out.status, StepStatus::Skipped);
+    assert_eq!(out.status, StepStatus::Failed);
     assert!(
         out.tail.iter().any(|l| l.contains("--dry-run")),
         "{:?}",

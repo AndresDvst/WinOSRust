@@ -11,6 +11,11 @@ use crate::run::{Event, Log, StepStatus};
 use crate::tweaks::TweakLevels;
 
 pub const SCHEMA: u32 = 1;
+
+pub fn backup_name(sha256: &str) -> String {
+    format!(r"backups\{sha256}.bak")
+}
+
 pub const ENV_KEY: &str = "Environment";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,6 +128,8 @@ pub enum UndoEntry {
         step: String,
         path: String,
         before: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sha256: Option<String>,
         owner: ItemId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<ItemId>,
@@ -461,9 +468,26 @@ fn checked<'p>(plan: &'p Plan, from: Process, event: &Event) -> Result<&'p Step,
                 }
                 _ => false,
             }),
-            UndoEntry::File { path, .. } => actions
-                .iter()
-                .any(|a| matches!(a, Action::File { path: p, .. } if p == path)),
+            UndoEntry::File {
+                path,
+                before,
+                sha256,
+                ..
+            } => {
+                let saved = match (before, sha256) {
+                    (None, None) => true,
+                    (Some(name), Some(hash)) => {
+                        hash.len() == 64
+                            && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                            && *name == backup_name(hash)
+                    }
+                    _ => false,
+                };
+                saved
+                    && actions
+                        .iter()
+                        .any(|a| matches!(a, Action::File { path: p, .. } if p == path))
+            }
             UndoEntry::Scoop { .. } | UndoEntry::Uninstall { .. } => {
                 matches!(step.action, StepAction::Install(_))
             }

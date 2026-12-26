@@ -13,7 +13,7 @@ use winosrust_core::fetch::{Sha256, hex};
 use winosrust_core::plan::{Plan, Process, Step, StepAction};
 use winosrust_core::rules::{Env, Prompt, Resolution, Selection, Themes, resolve};
 use winosrust_core::run::StepStatus;
-use winosrust_core::state::UndoEntry;
+use winosrust_core::state::{UndoEntry, backup_name};
 use winosrust_worker::config::{Settings, UserDirs};
 use winosrust_worker::exec::{Attempt, Executor, Outcome};
 use winosrust_worker::installers::MISMATCH;
@@ -24,6 +24,7 @@ use winosrust_worker::system::{INSTALL_TIMEOUT, System};
 struct Reg {
     values: Arc<Mutex<BTreeMap<String, String>>>,
     keys: Arc<Mutex<BTreeSet<String>>>,
+    broken: Arc<Mutex<BTreeSet<String>>>,
     broadcasts: Arc<AtomicUsize>,
 }
 
@@ -51,6 +52,14 @@ impl Reg {
 
 impl Settings for Reg {
     fn read(&self, hive: Hive, key: &str, name: &str) -> io::Result<Option<String>> {
+        if self
+            .broken
+            .lock()
+            .unwrap()
+            .contains(&reg_key(hive, key, name))
+        {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "REG_BINARY"));
+        }
         Ok(self.get(hive, key, name))
     }
 
@@ -162,7 +171,9 @@ impl Runner for Fake {
                             }
                             [verb, full] if verb == "install" => {
                                 let name = full.rsplit('/').next().expect("name");
-                                fs::create_dir_all(root.join("apps").join(name).join("current"))?;
+                                let current = root.join("apps").join(name).join("current");
+                                fs::create_dir_all(&current)?;
+                                fs::write(current.join("install.json"), b"{}")?;
                             }
                             _ => {}
                         }
@@ -416,7 +427,12 @@ fn json_merge_creates_or_merges_and_hands_back_what_it_cannot_read() {
         serde_json::from_slice(&fs::read(&settings).expect("merged")).expect("json");
     assert_eq!(merged["theme"], "One Dark");
     assert_eq!(merged["telemetry"]["metrics"], false);
-    assert!(matches!(&out.undo[..], [UndoEntry::File { before: Some(b), .. }] if b == mine));
+    let [saved] = &out.undo[..] else {
+        panic!("{:?}", out.undo);
+    };
+    assert_eq!(u.backup(saved).as_deref(), Some(mine.as_bytes()));
+    let json = serde_json::to_string(&out.undo).expect("json");
+    assert!(!json.contains("One Dark"), "{json}");
 
     let commented = "// Zed settings\n{\n  \"theme\": \"One Dark\"\n}\n";
     fs::write(&settings, commented).expect("commented");
@@ -471,17 +487,17 @@ fn the_profile_block_lands_in_both_profiles_and_keeps_the_user_lines() {
         ),
         Some("RemoteSigned".to_owned())
     );
-    let befores: Vec<Option<String>> = out
+    let befores: Vec<Option<Vec<u8>>> = out
         .undo
         .iter()
         .filter_map(|e| match e {
-            UndoEntry::File { before, .. } => Some(before.clone()),
+            UndoEntry::File { .. } => Some(u.backup(e)),
             _ => None,
         })
         .collect();
     assert_eq!(
         befores,
-        [None, Some("Set-Alias ll Get-ChildItem\r\n".to_owned())]
+        [None, Some(b"Set-Alias ll Get-ChildItem\r\n".to_vec())]
     );
 
     let fastfetch = u.run(&step_of(&plan, "post:fastfetch"));
@@ -591,6 +607,96 @@ fn config_without_user_folders_or_settings_fails_clearly() {
     ));
     assert_eq!(out.status, StepStatus::Failed);
     assert!(!out.tail.is_empty());
+}
+
+#[test]
+fn a_large_file_or_value_is_left_alone_with_the_steps_to_do_by_hand() {
+    let mut u = user("large");
+    let settings = u.roots.appdata.join("Zed").join("settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).expect("dir");
+    let big = format!("{{\"pad\": \"{}\"}}", "x".repeat(256 << 10));
+    fs::write(&settings, &big).expect("big");
+    let out = u.run(&step_of(&plan_for(&["zed"], Themes::default()), "post:zed"));
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(out.undo.is_empty());
+    assert_eq!(fs::read_to_string(&settings).expect("kept"), big);
+    assert!(
+        out.tail.iter().any(|l| l.contains("a mano")),
+        "{:?}",
+        out.tail
+    );
+    assert!(!u.home.join("backups").exists());
+
+    let mut v = user("long-env");
+    let long = "y".repeat(2048);
+    v.reg.set(Hive::Hkcu, ENV, "HYPERBOX_NO_ANALYTICS", &long);
+    let out = v.run(&step_of(
+        &plan_for(&["hyperbox"], Themes::default()),
+        "post:hyperbox",
+    ));
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(out.undo.is_empty());
+    assert_eq!(
+        v.reg.get(Hive::Hkcu, ENV, "HYPERBOX_NO_ANALYTICS"),
+        Some(long)
+    );
+    assert!(
+        out.tail.iter().any(|l| l.contains("a mano")),
+        "{:?}",
+        out.tail
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_config_file_is_never_replaced() {
+    let mut u = user("linked");
+    let settings = u.roots.appdata.join("Zed").join("settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).expect("dir");
+    let real = u.base.join("dotfiles.json");
+    fs::write(&real, "{}").expect("dotfiles");
+    std::os::unix::fs::symlink(&real, &settings).expect("link");
+    let out = u.run(&step_of(&plan_for(&["zed"], Themes::default()), "post:zed"));
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(out.undo.is_empty());
+    assert!(
+        fs::symlink_metadata(&settings)
+            .expect("link")
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read_to_string(&real).expect("kept"), "{}");
+    assert!(
+        out.tail.iter().any(|l| l.contains("a mano")),
+        "{:?}",
+        out.tail
+    );
+}
+
+const POLICY: &str = r"Software\Microsoft\PowerShell\1\ShellIds\Microsoft.PowerShell";
+
+#[test]
+fn the_execution_policy_is_only_loosened_from_restricted_or_undefined() {
+    for (before, after, recorded) in [
+        ("Restricted", "RemoteSigned", true),
+        ("Undefined", "RemoteSigned", true),
+        ("AllSigned", "AllSigned", false),
+        ("Bypass", "Bypass", false),
+    ] {
+        let mut u = user(&format!("policy-{before}"));
+        u.reg.set(Hive::Hkcu, POLICY, "ExecutionPolicy", before);
+        let out = u.run(&step_of(&omp_plan(), "post:oh-my-posh"));
+        assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+        assert_eq!(
+            u.reg.get(Hive::Hkcu, POLICY, "ExecutionPolicy").as_deref(),
+            Some(after)
+        );
+        let policy = out
+            .undo
+            .iter()
+            .any(|e| matches!(e, UndoEntry::Registry { name, .. } if name == "ExecutionPolicy"));
+        assert_eq!(policy, recorded, "{before}");
+    }
 }
 
 fn scoop_step() -> Step {
@@ -734,6 +840,21 @@ fn a_scoop_app_adds_its_bucket_once_and_is_recorded_for_the_user() {
 }
 
 #[test]
+fn a_half_installed_scoop_app_is_installed_again() {
+    let mut u = user("ouch-half");
+    u.with_scoop();
+    u.sys.runner.scoop_works = true;
+    let current = u.scoop_root().join("apps").join("ouch").join("current");
+    fs::create_dir_all(&current).expect("half");
+    let step = step_of(&plan_for(&["ouch"], Themes::default()), "install:ouch");
+    let out = u.run(&step);
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    assert_eq!(u.sys.runner.seen.len(), 1);
+    assert!(current.join("install.json").is_file());
+    assert_eq!(out.undo.len(), 1);
+}
+
+#[test]
 fn a_main_bucket_app_installs_without_adding_a_bucket() {
     let mut u = user("ouch");
     u.with_scoop();
@@ -794,6 +915,18 @@ fn script_installers_are_pinned_and_run_with_file() {
 }
 
 #[test]
+fn a_script_installer_never_runs_elevated() {
+    let mut u = user("hermes-elevated");
+    u.pin_script("hermes", b"hermes installer");
+    if let Some(dirs) = &mut u.sys.user {
+        dirs.elevated = true;
+    }
+    let step = step_of(&plan_for(&["hermes"], Themes::default()), "install:hermes");
+    assert_eq!(u.run(&step).status, StepStatus::Skipped);
+    assert!(u.sys.runner.seen.is_empty());
+}
+
+#[test]
 fn a_script_with_the_wrong_hash_or_exit_code_fails() {
     let mut u = user("hermes-bad");
     u.pin_script("hermes", b"hermes installer");
@@ -845,6 +978,23 @@ fn rustyrar() -> Step {
         &plan_for(&["rustyrar"], Themes::default()),
         "install:rustyrar",
     )
+}
+
+impl User {
+    fn backup(&self, entry: &UndoEntry) -> Option<Vec<u8>> {
+        let UndoEntry::File { before, sha256, .. } = entry else {
+            panic!("{entry:?}");
+        };
+        let (Some(name), Some(hash)) = (before, sha256) else {
+            assert_eq!((before, sha256), (&None, &None));
+            return None;
+        };
+        assert_eq!(*name, backup_name(hash));
+        let bytes =
+            fs::read(self.home.join("backups").join(format!("{hash}.bak"))).expect("backup");
+        assert_eq!(&sha(&bytes), hash);
+        Some(bytes)
+    }
 }
 
 impl User {
@@ -930,6 +1080,55 @@ fn the_catalogue_key_name_wins_and_a_missing_entry_is_reported() {
         "{:?}",
         out.tail
     );
+}
+
+#[test]
+fn without_a_catalogue_key_only_the_exact_name_matches_and_odd_values_are_skipped() {
+    let mut u = user("rustyrar-match");
+    u.pin_github("rustyrar", b"rustyrar setup");
+    if let Some(app) = u.sys.catalog.apps.iter_mut().find(|a| a.id == "rustyrar") {
+        app.check = None;
+    }
+    for (key, display) in [
+        ("A", "RustyRARX"),
+        ("B", "RustyRAR"),
+        ("C", "RustyRAR 0.3.13"),
+    ] {
+        let at = format!(r"{UNINSTALL}\{key}");
+        u.reg.set(Hive::Hkcu, &at, "DisplayName", display);
+        u.reg
+            .set(Hive::Hkcu, &at, "UninstallString", &format!("{key}.exe"));
+    }
+    u.reg
+        .broken
+        .lock()
+        .unwrap()
+        .insert(format!(r"Hkcu\{UNINSTALL}\B\DisplayName").to_ascii_lowercase());
+    let out = u.run(&rustyrar());
+    assert_eq!(out.status, StepStatus::AlreadyDone, "{:?}", out.tail);
+    assert!(u.sys.runner.seen.is_empty());
+
+    let mut v = user("rustyrar-prefix");
+    v.pin_github("rustyrar", b"rustyrar setup");
+    if let Some(app) = v.sys.catalog.apps.iter_mut().find(|a| a.id == "rustyrar") {
+        app.check = None;
+    }
+    v.reg.set(
+        Hive::Hkcu,
+        &format!(r"{UNINSTALL}\A"),
+        "DisplayName",
+        "RustyRARX",
+    );
+    v.reg.set(
+        Hive::Hkcu,
+        &format!(r"{UNINSTALL}\A"),
+        "UninstallString",
+        "A.exe",
+    );
+    v.sys.runner.registers = Some((v.reg.clone(), "C", "RustyRAR 0.3.13"));
+    let out = v.run(&rustyrar());
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    assert!(matches!(&out.undo[..], [UndoEntry::Uninstall { key, .. }] if key == "C"));
 }
 
 #[test]

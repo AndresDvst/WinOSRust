@@ -132,9 +132,7 @@ fn json_merge_keeps_what_it_does_not_touch() {
     );
     assert_eq!(json_merge(Some(&merged), patch), Some(merged.clone()));
 
-    let scalar = json_merge(Some(r#"{"telemetry":true}"#), patch).expect("object");
-    let value: serde_json::Value = serde_json::from_str(&scalar).expect("json");
-    assert_eq!(value["telemetry"]["metrics"], serde_json::json!(false));
+    assert_eq!(json_merge(Some(r#"{"telemetry":true}"#), patch), None);
 
     assert!(json_merge(Some(""), patch).is_some());
     assert!(json_merge(Some("\u{feff}{}"), patch).is_some());
@@ -148,6 +146,19 @@ fn json_merge_keeps_what_it_does_not_touch() {
         assert_eq!(json_merge(Some(unreadable), patch), None, "{unreadable}");
     }
     assert_eq!(json_merge(None, "[1]"), None);
+}
+
+#[test]
+fn json_merge_never_replaces_a_value_of_another_type_with_an_object() {
+    let patch = r#"{"profiles":{"defaults":{"font":{"face":"CaskaydiaMono NF"}}}}"#;
+    let legacy = r#"{"profiles":[{"name":"PowerShell"}]}"#;
+    assert_eq!(json_merge(Some(legacy), patch), None);
+    assert_eq!(json_merge(Some(r#"{"profiles":"x"}"#), patch), None);
+    assert_eq!(
+        json_merge(Some(r#"{"profiles":{"defaults":[]}}"#), patch),
+        None
+    );
+    assert!(json_merge(Some(r#"{"profiles":{"list":[]}}"#), patch).is_some());
 }
 
 fn plan_for(ids: &[&str], themes: Themes) -> Plan {
@@ -198,11 +209,14 @@ const PROFILE_7: &str = r"%DOCUMENTS%\PowerShell\Microsoft.PowerShell_profile.ps
 
 fn policy(actions: &[Action]) -> bool {
     actions.iter().any(|a| {
-        matches!(a, Action::Registry { hive: Hive::Hkcu, key, name, value, .. }
+        matches!(a, Action::Registry { hive: Hive::Hkcu, key, name, value, overwrite, .. }
             if key == r"Software\Microsoft\PowerShell\1\ShellIds\Microsoft.PowerShell"
-                && name == "ExecutionPolicy" && value == "RemoteSigned")
+                && name == "ExecutionPolicy" && value == "RemoteSigned"
+                && overwrite == &["Undefined".to_owned(), "Restricted".to_owned()])
     })
 }
+
+const NOT_ADMIN: &str = "if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {";
 
 #[test]
 fn the_chosen_prompt_and_fastfetch_preset_go_into_both_profiles() {
@@ -223,6 +237,8 @@ fn the_chosen_prompt_and_fastfetch_preset_go_into_both_profiles() {
         [PROFILE_5, PROFILE_7]
     );
     for (_, text) in &omp {
+        assert!(text.starts_with(NOT_ADMIN), "{text}");
+        assert!(text.ends_with("\n}"), "{text}");
         assert!(text.contains("oh-my-posh init pwsh"), "{text}");
         assert!(text.contains("catppuccin_mocha.omp.json"), "{text}");
     }
@@ -230,7 +246,10 @@ fn the_chosen_prompt_and_fastfetch_preset_go_into_both_profiles() {
     assert_eq!(deps, ["install:fastfetch".to_owned()]);
     assert!(policy(actions));
     for (_, text) in blocks(actions) {
-        assert_eq!(text, "fastfetch --config examples/13");
+        assert_eq!(
+            text,
+            format!("{NOT_ADMIN}\nfastfetch --config examples/13\n}}")
+        );
     }
 }
 
@@ -350,4 +369,13 @@ fn per_user_installers_run_in_the_user_process() {
     assert_eq!(process("install:rustyrar"), Process::User);
     assert_eq!(process("install:norbanner"), Process::User);
     assert_eq!(process("install:tinycorder"), Process::Worker);
+    let cat = winosrust_core::catalog::Catalog::embedded();
+    for (id, key) in [("rustyrar", "RustyRAR"), ("norbanner", "Norbanner")] {
+        let app = cat.apps.iter().find(|a| a.id == id).expect(id);
+        assert_eq!(
+            app.check.as_ref().map(|c| c.uninstall.as_str()),
+            Some(key),
+            "{id}"
+        );
+    }
 }

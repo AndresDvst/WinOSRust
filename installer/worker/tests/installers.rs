@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -120,7 +120,7 @@ impl Runner for Fake {
 }
 
 #[derive(Clone, Default)]
-struct Reg(Arc<Mutex<BTreeMap<String, String>>>);
+struct Reg(Arc<Mutex<BTreeMap<String, String>>>, Arc<AtomicBool>);
 
 fn reg_key(hive: Hive, key: &str, name: &str) -> String {
     format!("{hive:?}\\{key}\\{name}").to_ascii_lowercase()
@@ -128,6 +128,9 @@ fn reg_key(hive: Hive, key: &str, name: &str) -> String {
 
 impl Settings for Reg {
     fn read(&self, hive: Hive, key: &str, name: &str) -> io::Result<Option<String>> {
+        if self.1.load(Ordering::Relaxed) {
+            return Err(io::Error::other("registry unavailable"));
+        }
         Ok(self
             .0
             .lock()
@@ -1144,6 +1147,31 @@ fn the_nerd_font_is_installed_for_everyone_and_registered() {
         Some("CascadiaMonoNF.ttf".to_owned())
     );
     assert!(!c.downloads().join("cascadia-mono-nf.zip").exists());
+    let target = c.dirs.fonts.join("CascadiaMonoNF.ttf");
+    assert_eq!(
+        out.undo,
+        vec![
+            UndoEntry::App {
+                run: "r1".into(),
+                step: "install:cascadia-mono-nf".into(),
+                paths: vec![target.to_string_lossy().into_owned()],
+                product: None,
+            },
+            UndoEntry::Registry {
+                run: "r1".into(),
+                step: "install:cascadia-mono-nf".into(),
+                hive: Hive::Hklm,
+                key: FONTS_KEY.into(),
+                name: "Cascadia Mono NF (TrueType)".into(),
+                value_type: RegType::Sz,
+                before: None,
+                after: Some("CascadiaMonoNF.ttf".into()),
+                owner: "cascadia-mono-nf".into(),
+                target: None,
+            },
+        ]
+    );
+    assert!(removable(&c.dirs, &target));
 
     let mut again = case("nerd2", "cascadia-mono-nf", &font_zip(), None);
     fs::create_dir_all(&again.dirs.fonts).expect("fonts");
@@ -1167,7 +1195,7 @@ fn the_nerd_font_is_installed_for_everyone_and_registered() {
     let mut stale = case("nerd3", "cascadia-mono-nf", &font_zip(), None);
     stale.sys.runner.entries = vec!["ttf/CascadiaMonoNF.ttf"];
     fs::create_dir_all(&stale.dirs.fonts).expect("fonts");
-    fs::write(stale.dirs.fonts.join("CascadiaMonoNF.ttf"), b"font").expect("font");
+    fs::write(stale.dirs.fonts.join("CascadiaMonoNF.ttf"), b"extracted").expect("font");
     stale
         .reg
         .write(
@@ -1178,7 +1206,8 @@ fn the_nerd_font_is_installed_for_everyone_and_registered() {
             "Other.ttf",
         )
         .expect("write");
-    assert_eq!(stale.run("cascadia-mono-nf").status, StepStatus::Ok);
+    let out = stale.run("cascadia-mono-nf");
+    assert_eq!(out.status, StepStatus::Ok);
     assert_eq!(
         stale
             .reg
@@ -1186,6 +1215,35 @@ fn the_nerd_font_is_installed_for_everyone_and_registered() {
             .expect("read"),
         Some("CascadiaMonoNF.ttf".to_owned())
     );
+    assert!(matches!(
+        &out.undo[..],
+        [UndoEntry::Registry { before: Some(b), .. }] if b == "Other.ttf"
+    ));
+
+    let mut other = case("nerd4", "cascadia-mono-nf", &font_zip(), None);
+    other.sys.runner.entries = vec!["ttf/CascadiaMonoNF.ttf"];
+    fs::create_dir_all(&other.dirs.fonts).expect("fonts");
+    fs::write(other.dirs.fonts.join("CascadiaMonoNF.ttf"), b"someone else").expect("font");
+    let out = other.run("cascadia-mono-nf");
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(out.undo.is_empty());
+    assert_eq!(
+        fs::read(other.dirs.fonts.join("CascadiaMonoNF.ttf")).expect("kept"),
+        b"someone else"
+    );
+    assert_eq!(
+        other
+            .reg
+            .read(Hive::Hklm, FONTS_KEY, "Cascadia Mono NF (TrueType)")
+            .expect("read"),
+        None
+    );
+
+    let mut blind = case("nerd5", "cascadia-mono-nf", &font_zip(), None);
+    blind.sys.runner.entries = vec!["ttf/CascadiaMonoNF.ttf"];
+    blind.reg.1.store(true, Ordering::Relaxed);
+    assert_eq!(blind.run("cascadia-mono-nf").status, StepStatus::Failed);
+    assert!(blind.ran().is_empty());
 }
 
 #[test]
@@ -1259,6 +1317,8 @@ fn only_our_folders_and_shortcuts_may_be_removed_later() {
         d.apps.join("miro"),
         d.programs.join("Miro.lnk"),
         d.startup.join("Smooth.lnk"),
+        d.fonts.join("CascadiaMonoNF.ttf"),
+        d.fonts.join("Inter.OTF"),
     ] {
         assert!(removable(d, &good), "{good:?}");
     }
@@ -1268,7 +1328,9 @@ fn only_our_folders_and_shortcuts_may_be_removed_later() {
         d.programs.join("Miro.exe"),
         d.programs.clone(),
         d.startup.join("sub").join("x.lnk"),
-        d.fonts.join("CascadiaMonoNF.ttf"),
+        d.fonts.join("x.dll"),
+        d.fonts.join("sub").join("x.ttf"),
+        d.fonts.clone(),
         d.apps.join(".."),
         PathBuf::from("/etc/passwd"),
     ] {

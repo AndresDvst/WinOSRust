@@ -4,18 +4,25 @@ use std::io;
 use winosrust_core::atomic::write_atomic;
 use winosrust_core::catalog::{Action, FileMode, Hive, RegType};
 use winosrust_core::config::{Roots, block, expand, json_merge};
+use winosrust_core::fetch::{Sha256, hex};
 use winosrust_core::plan::Step;
 use winosrust_core::run::StepStatus;
-use winosrust_core::state::{ENV_KEY, UndoEntry};
+use winosrust_core::state::{ENV_KEY, UndoEntry, backup_name};
 
 use crate::exec::Outcome;
-use crate::files::read_optional;
+use crate::files::{read_optional, reparse};
+use crate::installers::folder;
 use crate::process::Runner;
 use crate::system::System;
 
 pub const NO_USER: &str = "No se encontraron tus carpetas de usuario (AppData y Documentos).";
 pub(crate) const NO_SETTINGS: &str = "Este proceso no puede escribir en el registro de Windows.";
-const FILE_CAP: u64 = 4 << 20;
+const FILE_CAP: u64 = 256 << 10;
+const VALUE_CAP: usize = 1024;
+const UNREADABLE_JSON: &str = "no se pudo leer como JSON (quizá tiene comentarios)";
+const NOT_TEXT: &str = "no es texto o tiene marcas de WinOSRust rotas";
+const LINKED: &str = "es un enlace a otro archivo";
+const LARGE: &str = "pesa más de 256 KB";
 
 pub trait Settings {
     fn read(&self, hive: Hive, key: &str, name: &str) -> io::Result<Option<String>>;
@@ -84,14 +91,21 @@ pub(crate) fn hive_name(hive: Hive) -> &'static str {
     }
 }
 
-fn by_hand(path: &str, mode: FileMode, json: &str, text: &str) -> String {
+fn by_hand(path: &str, why: &str, mode: FileMode, json: &str, text: &str) -> String {
     match mode {
-        FileMode::JsonMerge => format!(
-            "No se pudo leer {path} como JSON (quizá tiene comentarios) y no se ha tocado. Hazlo a mano: añade {json}"
-        ),
+        FileMode::JsonMerge => {
+            format!("{path}: {why}, y no se ha tocado. Hazlo a mano: añade {json}")
+        }
         _ => format!(
-            "{path} no es texto o tiene marcas de WinOSRust rotas y no se ha tocado. Hazlo a mano: añade al final estas líneas: {text}"
+            "{path}: {why}, y no se ha tocado. Hazlo a mano: añade al final estas líneas: {text}"
         ),
+    }
+}
+
+fn unreadable(mode: FileMode) -> &'static str {
+    match mode {
+        FileMode::JsonMerge => UNREADABLE_JSON,
+        _ => NOT_TEXT,
     }
 }
 
@@ -129,11 +143,12 @@ impl<R: Runner> System<R> {
                     name,
                     value_type,
                     value,
+                    overwrite,
                 } => self
-                    .set(*hive, key, name, *value_type, value)
+                    .set(*hive, key, name, *value_type, value, overwrite)
                     .map(|b| b.map(|before| entry(*hive, key, name, *value_type, before, value))),
                 Action::Env { name, value } => {
-                    let set = self.set(Hive::Hkcu, ENV_KEY, name, RegType::Sz, value);
+                    let set = self.set(Hive::Hkcu, ENV_KEY, name, RegType::Sz, value, &[]);
                     env |= matches!(set, Ok(Some(_)));
                     set.map(|b| {
                         b.map(|before| entry(Hive::Hkcu, ENV_KEY, name, RegType::Sz, before, value))
@@ -145,13 +160,17 @@ impl<R: Runner> System<R> {
                     json,
                     text,
                 } => self.file(path, *mode, json, text, item).map(|b| {
-                    b.map(|before| UndoEntry::File {
-                        run: run.to_owned(),
-                        step: step.id.clone(),
-                        path: path.clone(),
-                        before,
-                        owner: item.to_owned(),
-                        target: target.clone(),
+                    b.map(|saved| {
+                        let (before, sha256) = saved.unzip();
+                        UndoEntry::File {
+                            run: run.to_owned(),
+                            step: step.id.clone(),
+                            path: path.clone(),
+                            before,
+                            sha256,
+                            owner: item.to_owned(),
+                            target: target.clone(),
+                        }
                     })
                 }),
                 Action::Manual { .. } => Ok(None),
@@ -199,6 +218,7 @@ impl<R: Runner> System<R> {
         name: &str,
         kind: RegType,
         value: &str,
+        overwrite: &[String],
     ) -> Result<Option<Option<String>>, String> {
         let settings = self.settings.as_mut().ok_or(NO_SETTINGS)?;
         let place = format!(r"{}\{key}\{name}", hive_name(hive));
@@ -207,6 +227,16 @@ impl<R: Runner> System<R> {
             .map_err(|err| format!("No se pudo leer {place}: {err}"))?;
         if before.as_deref() == Some(value) {
             return Ok(None);
+        }
+        if let Some(old) = &before {
+            if !overwrite.is_empty() && !overwrite.iter().any(|o| o.eq_ignore_ascii_case(old)) {
+                return Ok(None);
+            }
+            if old.len() > VALUE_CAP {
+                return Err(format!(
+                    "{place} ya tiene un valor largo y no se ha tocado. Hazlo a mano: pon «{value}»."
+                ));
+            }
         }
         settings
             .write(hive, key, name, kind, value)
@@ -221,20 +251,30 @@ impl<R: Runner> System<R> {
         json: &str,
         text: &str,
         item: &str,
-    ) -> Result<Option<Option<String>>, String> {
+    ) -> Result<Option<Option<(String, String)>>, String> {
         let user = self.user.as_ref().ok_or(NO_USER)?;
         let full = expand(path, &user.roots)
             .ok_or_else(|| format!("La ruta {path} no es válida y no se ha tocado."))?;
-        let bytes = read_optional(&full, FILE_CAP)
-            .map_err(|err| format!("No se pudo leer {path}: {err}"))?;
-        if mode == FileMode::CreateIfMissing && bytes.is_some() {
+        let manual = |why: &str| by_hand(path, why, mode, json, text);
+        let meta = fs::symlink_metadata(&full).ok();
+        if mode == FileMode::CreateIfMissing && meta.is_some() {
             return Ok(None);
         }
-        let (current, encoding) = match bytes {
+        if let Some(meta) = &meta {
+            if reparse(meta) {
+                return Err(manual(LINKED));
+            }
+            if meta.len() > FILE_CAP {
+                return Err(manual(LARGE));
+            }
+        }
+        let bytes = read_optional(&full, FILE_CAP)
+            .map_err(|err| format!("No se pudo leer {path}: {err}"))?;
+        let (current, encoding) = match &bytes {
             None => (None, Encoding::Utf8),
-            Some(bytes) => match decode(&bytes) {
+            Some(bytes) => match decode(bytes) {
                 Some((current, encoding)) => (Some(current), encoding),
-                None => return Err(by_hand(path, mode, json, text)),
+                None => return Err(manual(unreadable(mode))),
             },
         };
         let new = match mode {
@@ -242,9 +282,19 @@ impl<R: Runner> System<R> {
             FileMode::Block => block(current.as_deref().unwrap_or_default(), item, text),
             FileMode::JsonMerge => json_merge(current.as_deref(), json),
         }
-        .ok_or_else(|| by_hand(path, mode, json, text))?;
+        .ok_or_else(|| manual(unreadable(mode)))?;
         if current.as_deref() == Some(new.as_str()) {
             return Ok(None);
+        }
+        let saved = match &bytes {
+            Some(bytes) => Some(
+                self.backup(bytes)
+                    .map_err(|err| format!("No se pudo guardar una copia de {path}: {err}"))?,
+            ),
+            None => None,
+        };
+        if fs::symlink_metadata(&full).is_ok_and(|m| reparse(&m)) {
+            return Err(manual(LINKED));
         }
         let written = match full.parent() {
             Some(dir) => fs::create_dir_all(dir),
@@ -252,6 +302,17 @@ impl<R: Runner> System<R> {
         }
         .and_then(|()| write_atomic(&full, &encode(&new, encoding)));
         written.map_err(|err| format!("No se pudo escribir {path}: {err}"))?;
-        Ok(Some(current))
+        Ok(Some(saved))
+    }
+
+    fn backup(&self, bytes: &[u8]) -> io::Result<(String, String)> {
+        let mut sha = Sha256::default();
+        sha.update(bytes);
+        let hash = hex(&sha.finish());
+        let file = folder(&self.work.join("backups"))?.join(format!("{hash}.bak"));
+        if read_optional(&file, FILE_CAP)?.as_deref() != Some(bytes) {
+            write_atomic(&file, bytes)?;
+        }
+        Ok((backup_name(&hash), hash))
     }
 }

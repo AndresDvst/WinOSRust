@@ -126,7 +126,11 @@ impl<R: Runner> System<R> {
             Ok(earlier) => earlier,
             Err(err) => return io_failed("No se pudo leer el registro de intentos", &err),
         };
-        let current = root.join("apps").join(name).join("current");
+        let current = root
+            .join("apps")
+            .join(name)
+            .join("current")
+            .join("install.json");
         let recorded = || Outcome {
             undo: vec![UndoEntry::Scoop {
                 run: run.to_owned(),
@@ -177,8 +181,10 @@ impl<R: Runner> System<R> {
         let Source::Script { url, sha256, args } = source else {
             return Outcome::failed("Esta app no se instala con un script.");
         };
-        if let Err(out) = self.user_dirs() {
-            return out;
+        match self.user_dirs() {
+            Err(out) => return out,
+            Ok(user) if user.elevated => return skipped(ELEVATED_USER),
+            Ok(_) => {}
         }
         let file = match self.user_download(run, &format!("{}.ps1", app.id)) {
             Ok(file) => file,
@@ -203,11 +209,17 @@ impl<R: Runner> System<R> {
             None => settings.subkeys(Hive::Hkcu, UNINSTALL).map_err(failed)?,
         };
         let name = app.name.to_lowercase();
+        let named = |display: String| {
+            let display = display.to_lowercase();
+            display == name || display.starts_with(&format!("{name} "))
+        };
         for key in keys {
             let at = format!(r"{UNINSTALL}\{key}");
             let read = |value: &str| settings.read(Hive::Hkcu, &at, value).map_err(failed);
             if app.check.is_none()
-                && !read("DisplayName")?.is_some_and(|d| d.to_lowercase().starts_with(&name))
+                && !settings
+                    .read(Hive::Hkcu, &at, "DisplayName")
+                    .is_ok_and(|d| d.is_some_and(named))
             {
                 continue;
             }

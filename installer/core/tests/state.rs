@@ -478,6 +478,7 @@ fn a_failed_claim_does_not_make_an_owner() {
         name: "Debugger".into(),
         value_type: RegType::Sz,
         value: "rtaskmgr.exe".into(),
+        overwrite: vec![],
     }];
     let s = sel(&["rtaskmgr-win32"]);
     let p = plan(&cat, &s);
@@ -588,12 +589,22 @@ fn hkcu(step: &str, owner: &str) -> UndoEntry {
     }
 }
 
+fn backed_up(step: &str, path: &str, file: &str, hash: &str) -> UndoEntry {
+    let mut entry = self::file(step, path);
+    if let UndoEntry::File { before, sha256, .. } = &mut entry {
+        *before = Some(file.into());
+        *sha256 = Some(hash.into());
+    }
+    entry
+}
+
 fn file(step: &str, path: &str) -> UndoEntry {
     UndoEntry::File {
         run: "r1".into(),
         step: step.into(),
         path: path.into(),
         before: None,
+        sha256: None,
         owner: "zed".into(),
         target: None,
     }
@@ -628,6 +639,27 @@ fn events_from_user_steps_may_only_touch_the_user_hive() {
                 "post:zed",
                 StepStatus::Ok,
                 vec![file("post:zed", r"C:\Windows\win.ini")],
+            ),
+            "file",
+        ),
+        (
+            ev(
+                "post:zed",
+                StepStatus::Ok,
+                vec![backed_up(
+                    "post:zed",
+                    settings,
+                    r"..\..\Windows\win.ini",
+                    &"a".repeat(64),
+                )],
+            ),
+            "file",
+        ),
+        (
+            ev(
+                "post:zed",
+                StepStatus::Ok,
+                vec![backed_up("post:zed", settings, r"backups\x.bak", "x")],
             ),
             "file",
         ),
@@ -708,6 +740,36 @@ fn events_from_user_steps_may_only_touch_the_user_hive() {
     let allowed = ev("post:zed", StepStatus::Ok, vec![file("post:zed", settings)]);
     apply(&mut state, &mut record, &cat, &p, &[allowed]).expect("catalogue file");
     assert_eq!(record.entries().len(), 1);
+    let hash = "0123456789abcdef".repeat(4);
+    let saved = backed_up("post:zed", settings, &format!(r"backups\{hash}.bak"), &hash);
+    let allowed = ev("post:zed", StepStatus::Ok, vec![saved.clone()]);
+    apply(&mut state, &mut record, &cat, &p, &[allowed]).expect("backed up file");
+    assert_eq!(record.entries().len(), 2);
+    let json = serde_json::to_string(&saved).expect("json");
+    assert!(json.contains(&format!("\"sha256\":\"{hash}\"")), "{json}");
+    let legacy = file("post:zed", settings);
+    let mut renamed = saved.clone();
+    if let UndoEntry::File { before, .. } = &mut renamed {
+        *before = Some(format!(r"backups\{}.bak", "b".repeat(64)));
+    }
+    for bad in [renamed, {
+        let mut e = legacy;
+        if let UndoEntry::File { sha256, .. } = &mut e {
+            *sha256 = Some(hash.clone());
+        }
+        e
+    }] {
+        assert!(
+            apply(
+                &mut state,
+                &mut record,
+                &cat,
+                &p,
+                &[ev("post:zed", StepStatus::Ok, vec![bad])]
+            )
+            .is_err()
+        );
+    }
     let stray = ev("post:zed", StepStatus::Ok, vec![hkcu("post:zed", "zed")]);
     assert_eq!(
         apply(&mut state, &mut record, &cat, &p, &[stray]),
@@ -911,6 +973,7 @@ fn undo_keeps_settings_aimed_at_a_winrust_piece() {
         step: "post:frame-rust".into(),
         path: r"%APPDATA%\frame\settings.json".into(),
         before: None,
+        sha256: None,
         owner: "frame-rust".into(),
         target: None,
     };

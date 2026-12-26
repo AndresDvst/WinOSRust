@@ -278,6 +278,8 @@ pub enum Action {
         #[serde(rename = "type")]
         value_type: RegType,
         value: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        overwrite: Vec<String>,
     },
     Env {
         name: String,

@@ -25,6 +25,7 @@ const SIGNATURE: &str = include_str!("../scripts/signature.ps1");
 const SHORTCUT: &str = include_str!("../scripts/shortcut.ps1");
 const LOG_CAP: u64 = 64 << 20;
 const FONTS_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts";
+const FONTS_UNREADABLE: &str = "No se pudo leer el registro de fuentes";
 const NO_REGISTRY: &str = "Este proceso no puede escribir en el registro de Windows.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,8 +148,12 @@ pub fn removable(dirs: &Dirs, path: &Path) -> bool {
     let link = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
+    let font = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("otf"));
     inside(&dirs.apps, path)
         || (link && (inside(&dirs.programs, path) || inside(&dirs.startup, path)))
+        || (font && inside(&dirs.fonts, path))
 }
 
 fn inside(dir: &Path, path: &Path) -> bool {
@@ -259,9 +264,9 @@ impl<R: Runner> System<R> {
         };
         if let Kind::Font(exe) = &kind {
             match self.font_in_place(&job, exe) {
-                None => return Outcome::failed(NO_REGISTRY),
-                Some(true) => return Outcome::new(job.done()),
-                Some(false) => {}
+                Err(out) => return out,
+                Ok(true) => return Outcome::new(job.done()),
+                Ok(false) => {}
             }
         }
         if let Some(exe) = kind.portable() {
@@ -523,15 +528,17 @@ impl<R: Runner> System<R> {
         out
     }
 
-    fn font_in_place(&self, job: &Job<'_>, exe: &str) -> Option<bool> {
-        let settings = self.settings.as_ref()?;
+    fn font_in_place(&self, job: &Job<'_>, exe: &str) -> Result<bool, Outcome> {
+        let settings = self
+            .settings
+            .as_ref()
+            .ok_or_else(|| Outcome::failed(NO_REGISTRY))?;
         let (file, value) = font_names(job.app, exe);
         let registered = settings
             .read(Hive::Hklm, FONTS_KEY, &value)
-            .ok()
-            .flatten()
+            .map_err(|err| io_failed(FONTS_UNREADABLE, &err))?
             .is_some_and(|v| v.eq_ignore_ascii_case(&file));
-        Some(registered && job.dirs.fonts.join(&file).is_file())
+        Ok(registered && job.dirs.fonts.join(&file).is_file())
     }
 
     fn font(&mut self, job: &Job<'_>, file: &Path, exe: &str) -> Outcome {
@@ -543,35 +550,78 @@ impl<R: Runner> System<R> {
         if let Err(err) = clear(&staging).and_then(|()| folder(&staging)) {
             return io_failed("No se pudo preparar la carpeta de la fuente", &err);
         }
-        let placed = self.unzip(file, &staging, &names).and_then(|()| {
-            let found = staging.join(exe);
-            if !found.is_file() {
-                return Err(Outcome::failed(&format!("El paquete no trae «{exe}».")));
-            }
-            let (name, value) = font_names(job.app, exe);
-            let target = job.dirs.fonts.join(&name);
-            folder(&job.dirs.fonts)
-                .and_then(|_| {
-                    if target.is_file() {
-                        Ok(())
-                    } else {
-                        fs::copy(&found, &target).map(drop)
-                    }
-                })
-                .map_err(|err| io_failed("No se pudo copiar la fuente a Windows\\Fonts", &err))?;
-            let settings = self
-                .settings
-                .as_mut()
-                .ok_or_else(|| Outcome::failed(NO_REGISTRY))?;
-            settings
-                .write(Hive::Hklm, FONTS_KEY, &value, RegType::Sz, &name)
-                .map_err(|err| io_failed("No se pudo registrar la fuente", &err))
-        });
+        let mut undo = Vec::new();
+        let placed = self
+            .unzip(file, &staging, &names)
+            .and_then(|()| self.place_font(job, &staging.join(exe), exe, &mut undo));
         let _ = clear(&staging);
-        match placed {
+        let mut out = match placed {
             Ok(()) => Outcome::new(StepStatus::Ok),
             Err(out) => out,
+        };
+        out.undo = undo;
+        out
+    }
+
+    fn place_font(
+        &mut self,
+        job: &Job<'_>,
+        found: &Path,
+        exe: &str,
+        undo: &mut Vec<UndoEntry>,
+    ) -> Result<(), Outcome> {
+        if !found.is_file() {
+            return Err(Outcome::failed(&format!("El paquete no trae «{exe}».")));
         }
+        let (name, value) = font_names(job.app, exe);
+        let target = job.dirs.fonts.join(&name);
+        let copy_failed =
+            |err: io::Error| io_failed("No se pudo copiar la fuente a Windows\\Fonts", &err);
+        folder(&job.dirs.fonts).map_err(copy_failed)?;
+        if target.is_file() {
+            let same = sha256_file(&target)
+                .and_then(|theirs| sha256_file(found).map(|ours| ours == theirs))
+                .map_err(copy_failed)?;
+            if !same {
+                return Err(Outcome::failed(&format!(
+                    "Ya hay otra fuente «{name}» en Windows\\Fonts: no se ha tocado."
+                )));
+            }
+        } else {
+            let part = job.dirs.fonts.join(format!("{name}.part"));
+            let copied = fs::copy(found, &part).and_then(|_| fs::rename(&part, &target));
+            if let Err(err) = copied {
+                let _ = fs::remove_file(&part);
+                return Err(copy_failed(err));
+            }
+            undo.push(job.undo(vec![text(&target)], None));
+        }
+        let settings = self
+            .settings
+            .as_mut()
+            .ok_or_else(|| Outcome::failed(NO_REGISTRY))?;
+        let before = settings
+            .read(Hive::Hklm, FONTS_KEY, &value)
+            .map_err(|err| io_failed(FONTS_UNREADABLE, &err))?;
+        if before.as_deref() == Some(name.as_str()) {
+            return Ok(());
+        }
+        settings
+            .write(Hive::Hklm, FONTS_KEY, &value, RegType::Sz, &name)
+            .map_err(|err| io_failed("No se pudo registrar la fuente", &err))?;
+        undo.push(UndoEntry::Registry {
+            run: job.run.to_owned(),
+            step: job.step.to_owned(),
+            hive: Hive::Hklm,
+            key: FONTS_KEY.to_owned(),
+            name: value,
+            value_type: RegType::Sz,
+            before,
+            after: Some(name),
+            owner: job.app.id.clone(),
+            target: None,
+        });
+        Ok(())
     }
 
     fn unzip(&mut self, file: &Path, into: &Path, names: &[String]) -> Result<(), Outcome> {

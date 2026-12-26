@@ -95,7 +95,7 @@ fn link_error(path: &Path) -> io::Error {
 }
 
 #[cfg(windows)]
-fn reparse(meta: &fs::Metadata) -> bool {
+pub(crate) fn reparse(meta: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     meta.file_type().is_symlink()
         || meta.file_attributes()
@@ -104,7 +104,7 @@ fn reparse(meta: &fs::Metadata) -> bool {
 }
 
 #[cfg(not(windows))]
-fn reparse(meta: &fs::Metadata) -> bool {
+pub(crate) fn reparse(meta: &fs::Metadata) -> bool {
     meta.file_type().is_symlink()
 }
 

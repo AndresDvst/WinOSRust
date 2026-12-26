@@ -17,6 +17,7 @@ pub const PROFILES: [&str; 2] = [
     r"%DOCUMENTS%\WindowsPowerShell\Microsoft.PowerShell_profile.ps1",
     r"%DOCUMENTS%\PowerShell\Microsoft.PowerShell_profile.ps1",
 ];
+const NOT_ADMIN: &str = "if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {";
 const POLICY_KEY: &str = r"Software\Microsoft\PowerShell\1\ShellIds\Microsoft.PowerShell";
 
 pub fn expand(path: &str, roots: &Roots) -> Option<PathBuf> {
@@ -91,15 +92,17 @@ pub fn block(existing: &str, id: &str, body: &str) -> Option<String> {
     }
 }
 
-fn merge(into: &mut Map<String, Value>, patch: &Map<String, Value>) {
+fn merge(into: &mut Map<String, Value>, patch: &Map<String, Value>) -> Option<()> {
     for (key, value) in patch {
         match (into.get_mut(key), value) {
-            (Some(Value::Object(inner)), Value::Object(more)) => merge(inner, more),
+            (Some(Value::Object(inner)), Value::Object(more)) => merge(inner, more)?,
+            (Some(_), Value::Object(_)) => return None,
             _ => {
                 into.insert(key.clone(), value.clone());
             }
         }
     }
+    Some(())
 }
 
 pub fn json_merge(existing: Option<&str>, patch: &str) -> Option<String> {
@@ -115,7 +118,7 @@ pub fn json_merge(existing: Option<&str>, patch: &str) -> Option<String> {
         _ => Map::new(),
     };
     let before = current.clone();
-    merge(&mut current, &patch);
+    merge(&mut current, &patch)?;
     match existing {
         Some(original) if before == current && !original.trim().is_empty() => {
             Some(original.to_owned())
@@ -133,7 +136,9 @@ fn profile_block(text: String) -> Vec<Action> {
         name: "ExecutionPolicy".to_owned(),
         value_type: RegType::Sz,
         value: "RemoteSigned".to_owned(),
+        overwrite: vec!["Undefined".to_owned(), "Restricted".to_owned()],
     };
+    let text = format!("{NOT_ADMIN}\n{text}\n}}");
     std::iter::once(policy)
         .chain(PROFILES.iter().map(|path| Action::File {
             path: (*path).to_owned(),

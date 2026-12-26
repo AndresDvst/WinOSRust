@@ -163,6 +163,7 @@ fn frame_rust_with_rust_explorer_gets_native_desktop_mode() {
                 name: "NativeDesktop".into(),
                 value_type: RegType::Dword,
                 value: "1".into(),
+                overwrite: vec![],
             }],
         }
     );
@@ -319,6 +320,7 @@ fn reg(hive: Hive, name: &str) -> Action {
         name: name.into(),
         value_type: RegType::Dword,
         value: "1".into(),
+        overwrite: vec![],
     }
 }
 

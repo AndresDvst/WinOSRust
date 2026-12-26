@@ -101,6 +101,7 @@ fn hkcu(name: &str) -> Action {
         name: name.into(),
         value_type: RegType::Dword,
         value: "1".into(),
+        overwrite: vec![],
     }
 }
 

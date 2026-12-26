@@ -47,6 +47,7 @@ rust = true
 savings = "extra"
 flags = ["joven"]
 source = { kind = "github", url = "https://github.com/NobodyNot543/Norbanner/releases/download/v0.2.36/Norbanner_0.2.36_x64-setup.exe", sha256 = "d435ad6687112c51cae1b09b14d6f24d374ae38f16fe822ba03ee6f9847ecec2", format = "exe", args = ["/S"], scope = "user" }
+check = { uninstall = "Norbanner" }
 
 [[app]]
 id = "topbar"
@@ -446,6 +447,7 @@ roles = ["archive"]
 rust = true
 flags = ["sin-firmar", "joven"]
 source = { kind = "github", url = "https://github.com/Sujalx77/Rustyrar/releases/download/v0.3.13/RustyRAR-v0.3.13-windows-x64-setup.exe", sha256 = "b500fa8e9e88d86c724a5a617f95bced307a7cc2bc2bca522223e529c6b98408", format = "exe", args = ["/S"], scope = "user" }
+check = { uninstall = "RustyRAR" }
 
 [[app]]
 id = "paperbat"
