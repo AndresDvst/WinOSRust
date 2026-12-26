@@ -86,8 +86,25 @@ export component StatusIcon inherits Rectangle {
         stroke-dash-array: [2px, 2.2px];
     }
     if status == Status.run: Rectangle {
+        property <float> spin;
+        init => {
+            if !Theme.reduce-motion {
+                self.spin = 1;
+            }
+        }
+        animate spin {
+            duration: 900ms;
+            iteration-count: -1;
+        }
         Icon { commands: Icons.circle; size: root.size; color: root.tint.with-alpha(0.3); }
-        Icon { commands: Icons.run-arc; size: root.size; color: root.tint; }
+        if Theme.reduce-motion: Icon { commands: Icons.run-arc; size: root.size; color: root.tint; }
+        if !Theme.reduce-motion: Icon {
+            commands: Icons.circle;
+            size: root.size;
+            color: root.tint;
+            stroke-dash-array: [10.21px, 30.63px];
+            stroke-dash-offset: 40.84px * parent.spin;
+        }
     }
 }
 

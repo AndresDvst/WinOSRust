@@ -258,6 +258,38 @@ fn install_runs_fake_events_into_the_summary() {
 }
 
 #[test]
+fn the_running_step_moves_unless_motion_is_reduced() {
+    let h = harness();
+    for (reduce_motion, name) in [(false, "s10-motion"), (true, "s10-still")] {
+        let app = h.open_past_splash(Options {
+            reduce_motion,
+            ..quiet()
+        });
+        let wizard = app.global::<Wizard>();
+        wizard.invoke_go_to(ui::PREVIEW);
+        h.render();
+        h.click(921.0, 652.0);
+        assert_eq!(wizard.get_screen(), ui::PROGRESS);
+        for _ in 0..17 {
+            h.advance(ui::TICK);
+        }
+        assert_eq!(wizard.get_current().state, StepState::Started);
+        let (_, before) = h.render();
+        h.advance(ms(120));
+        let (_, after) = h.render();
+        assert_eq!(before != after, !reduce_motion, "{name}");
+        h.advance(ms(240));
+        h.snapshot(name);
+        run_out(&h, &wizard);
+        assert_eq!(wizard.get_screen(), ui::SUMMARY);
+        let (_, before) = h.render();
+        h.advance(ms(120));
+        let (_, after) = h.render();
+        assert!(before == after, "{name} summary");
+    }
+}
+
+#[test]
 fn retry_takes_only_failed_items() {
     let h = harness();
     let app = preview(&h);

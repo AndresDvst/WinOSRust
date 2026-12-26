@@ -1,5 +1,5 @@
 import { Theme, Status } from "../theme.slint";
-import { Wizard } from "../wizard.slint";
+import { Wizard, StepState } from "../wizard.slint";
 import { Icons } from "../components/icons.slint";
 import { Button, ButtonSize } from "../components/button.slint";
 import { Foot } from "../components/foot.slint";
@@ -11,6 +11,8 @@ export component ProgressBar inherits Rectangle {
     in property <int> value;
     in property <int> maximum;
     in property <string> label;
+    in property <bool> busy;
+    property <float> sweep;
     height: 6px;
     border-radius: 3px;
     background: Theme.stroke2;
@@ -20,7 +22,7 @@ export component ProgressBar inherits Rectangle {
     accessible-value: @tr("{} de {}", value, maximum);
     accessible-value-minimum: 0;
     accessible-value-maximum: maximum;
-    Rectangle {
+    fill := Rectangle {
         x: 0;
         width: root.maximum == 0 ? 0px : root.width * root.value / root.maximum;
         border-radius: 3px;
@@ -28,6 +30,26 @@ export component ProgressBar inherits Rectangle {
         animate width {
             duration: Theme.reduce-motion ? 0ms : 250ms;
             easing: ease-out;
+        }
+    }
+    init => {
+        if !Theme.reduce-motion {
+            self.sweep = 1;
+        }
+    }
+    animate sweep {
+        duration: 1600ms;
+        iteration-count: -1;
+        easing: ease-in-out;
+    }
+    if root.busy && !Theme.reduce-motion: Rectangle {
+        x: 0;
+        width: root.value == 0 ? root.width : fill.width;
+        clip: true;
+        Rectangle {
+            x: -self.width + (parent.width + self.width) * root.sweep;
+            width: 120px;
+            background: @linear-gradient(90deg, transparent 0%, (root.value == 0 ? Theme.rust-2 : white).with-alpha(0.55) 50%, transparent 100%);
         }
     }
 }
@@ -56,6 +78,7 @@ export component Progress inherits Rectangle {
                     value: Wizard.done;
                     maximum: root.total;
                     label: @tr("Progreso total");
+                    busy: Wizard.current.state == StepState.started;
                 }
                 if Wizard.current.id != "": Rectangle {
                     border-radius: 10px;
@@ -90,12 +113,28 @@ export component Progress inherits Rectangle {
                             VerticalLayout {
                                 padding: 10px;
                                 spacing: 2px;
-                                for line in Wizard.tail: Text {
-                                    text: line;
-                                    font-family: Theme.mono;
-                                    font-size: 12px;
-                                    color: #eae2dc;
-                                    overflow: elide;
+                                for line[i] in Wizard.tail: HorizontalLayout {
+                                    alignment: start;
+                                    spacing: 2px;
+                                    Text {
+                                        text: line;
+                                        font-family: Theme.mono;
+                                        font-size: 12px;
+                                        color: #eae2dc;
+                                        overflow: elide;
+                                    }
+                                    if i == Wizard.tail.length - 1 && !Theme.reduce-motion: Rectangle {
+                                        property <float> blink;
+                                        init => {
+                                            self.blink = 1;
+                                        }
+                                        animate blink {
+                                            duration: 1000ms;
+                                            iteration-count: -1;
+                                        }
+                                        width: 7px;
+                                        background: self.blink < 0.5 ? #eae2dc : transparent;
+                                    }
                                 }
                             }
                         }
