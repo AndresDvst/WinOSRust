@@ -1,25 +1,36 @@
-param([string]$From)
-
 & {
-    param([string]$From, [string]$Flag)
+    param([string]$Flag)
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
     $RequireSignature = $false
     $Signer = 'CN=SignPath Foundation,*'
     $Release = 'https://github.com/AndresDvst/WinOSRust/releases/latest/download'
-    $Dir = Join-Path ([IO.Path]::GetTempPath()) ('WinOSRust-' + [Guid]::NewGuid().ToString('N'))
+    $Base = [Environment]::GetFolderPath('LocalApplicationData')
+    if (-not $Base) { throw 'Windows no da la carpeta LocalApplicationData de esta cuenta.' }
+    $Dir = Join-Path (Join-Path $Base 'Temp') ('WinOSRust-' + [Guid]::NewGuid().ToString('N'))
     $Exe = Join-Path $Dir 'winosrust.exe'
     $Sums = Join-Path $Dir 'SHA256SUMS'
+    $Lock = Join-Path $Dir '.lock'
+    $Guard = $null
     $Stream = $null
+    $Checked = $false
     try {
         $null = New-Item -ItemType Directory -Path $Dir
-        if ($From) {
-            if ($From -notmatch '^[A-Za-z]:\\' -or -not (Test-Path -LiteralPath $From -PathType Container)) {
-                throw "-From solo acepta una carpeta local: $From"
+        $Guard = [IO.File]::Open($Lock, 'CreateNew', 'ReadWrite', 'None')
+        if ((Get-Item -LiteralPath $Dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$Dir es un enlace: no se usa." }
+        $Checked = $true
+        $Argv = [Environment]::GetCommandLineArgs()
+        $At = [Array]::IndexOf($Argv, '-From')
+        if ($At -ge 0) {
+            $From = $Argv[$At + 1]
+            if ($From -notmatch '^[A-Za-z]:\\' -or [IO.DriveInfo]::new($From.Substring(0, 1)).DriveType -ne 'Fixed' -or -not (Test-Path -LiteralPath $From -PathType Container)) {
+                throw "-From solo acepta una carpeta de un disco local: $From"
             }
             Copy-Item -LiteralPath (Join-Path $From 'winosrust.exe'), (Join-Path $From 'SHA256SUMS') -Destination $Dir
         } else {
-            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            if ([int][Net.ServicePointManager]::SecurityProtocol -ne 0) {
+                [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            }
             Write-Host 'Descargando WinOSRust...'
             Invoke-WebRequest -UseBasicParsing -Uri "$Release/winosrust.exe" -OutFile $Exe
             Invoke-WebRequest -UseBasicParsing -Uri "$Release/SHA256SUMS" -OutFile $Sums
@@ -32,15 +43,19 @@ param([string]$From)
         $Signature = Get-AuthenticodeSignature -LiteralPath $Exe
         if ($Signature.Status -eq 'NotSigned' -and -not $RequireSignature) {
             Write-Warning 'winosrust.exe no va firmado: solo se ha comprobado su SHA-256.'
-        } elseif ($Signature.Status -ne 'Valid' -or $Signature.SignerCertificate.Subject -notlike $Signer) {
+        } elseif ($Signature.Status -ne 'Valid' -or $Signature.SignerCertificate.Subject -notlike $Signer -or (Get-Item -LiteralPath $Exe).VersionInfo.ProductName -ne 'WinOSRust') {
             throw "La firma de winosrust.exe no vale: $($Signature.Status) $($Signature.SignerCertificate.Subject)"
         }
-        $Process = Start-Process -FilePath $Exe -ArgumentList $Flag -PassThru
+        $Process = Start-Process -FilePath $Exe -ArgumentList $Flag -WorkingDirectory ([Environment]::SystemDirectory) -PassThru
         $null = $Process.Handle
         $Process.WaitForExit()
         if ($Process.ExitCode -ne 0) { Write-Warning "WinOSRust ha salido con el error $($Process.ExitCode)." }
     } finally {
         if ($Stream) { $Stream.Dispose() }
-        Remove-Item -LiteralPath $Dir -Recurse -Force -ErrorAction SilentlyContinue
+        if ($Guard) { $Guard.Dispose() }
+        if ($Checked) {
+            foreach ($File in $Exe, $Sums, $Lock) { Remove-Item -LiteralPath $File -Force -ErrorAction SilentlyContinue }
+            try { [IO.Directory]::Delete($Dir) } catch { Write-Warning "No se pudo borrar $Dir" }
+        }
     }
-} $From '--once'
+} '--once'
