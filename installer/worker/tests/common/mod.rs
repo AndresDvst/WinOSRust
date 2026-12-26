@@ -4,12 +4,13 @@ use std::time::Duration;
 
 use winosrust_core::plan::Step;
 use winosrust_core::run::StepStatus;
-use winosrust_worker::exec::{Executor, Outcome};
+use winosrust_worker::exec::{Attempt, Executor, Outcome};
 
 #[derive(Debug, Default)]
 pub struct Fake {
     outcomes: BTreeMap<String, VecDeque<Outcome>>,
     crash: BTreeSet<String>,
+    early: BTreeSet<String>,
     slow: BTreeMap<String, Duration>,
     calls: Vec<String>,
     resumed: Vec<String>,
@@ -33,6 +34,11 @@ impl Fake {
         self
     }
 
+    pub fn crash_early_on(mut self, step: &str) -> Fake {
+        self.early.insert(step.to_owned());
+        self
+    }
+
     pub fn slow(mut self, step: &str, wait: Duration) -> Fake {
         self.slow.insert(step.to_owned(), wait);
         self
@@ -48,11 +54,15 @@ impl Fake {
 }
 
 impl Executor for Fake {
-    fn run(&mut self, _run: &str, step: &Step, resumed: bool) -> Outcome {
+    fn run(&mut self, _run: &str, step: &Step, attempt: &Attempt) -> Outcome {
         self.calls.push(step.id.clone());
-        if resumed {
+        if self.early.remove(&step.id) {
+            panic!("simulated crash before {} started installing", step.id);
+        }
+        if attempt.earlier().expect("attempt marker") {
             self.resumed.push(step.id.clone());
         }
+        attempt.mark().expect("attempt marker");
         if self.crash.remove(&step.id) {
             panic!("simulated crash in {}", step.id);
         }

@@ -1,6 +1,9 @@
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
-use winosrust_worker::files::{machine_run, new_run_id, run_id, user_run};
+use winosrust_worker::files::{
+    ERROR, ERROR_CAP, LINE, machine_run, new_run_id, note_error, run_id, user_run,
+};
 
 #[test]
 fn the_run_id_is_the_folder_of_the_selection() {
@@ -30,4 +33,23 @@ fn new_run_ids_are_valid_and_differ() {
             .join("selection.json");
         assert_eq!(run_id(&path).ok(), Some(id));
     }
+}
+
+#[test]
+fn error_lines_are_clean_short_and_the_file_stops_growing() {
+    let machine = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("note-error");
+    let _ = fs::remove_dir_all(&machine);
+    fs::create_dir_all(&machine).expect("machine");
+    note_error(&machine, None, "bad\u{1b}[31m\r\nline\u{7}\ttab").expect("note");
+    note_error(&machine, None, &"é".repeat(LINE * 2)).expect("long");
+    let text = fs::read_to_string(machine.join(ERROR)).expect("error.txt");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "bad [31m  line  tab");
+    assert_eq!(lines[1].chars().count(), LINE);
+    for _ in 0..1000 {
+        note_error(&machine, None, &"x".repeat(LINE)).expect("fill");
+    }
+    let size = fs::metadata(machine.join(ERROR)).expect("size").len();
+    assert!(size <= ERROR_CAP, "{size}");
+    assert!(size > ERROR_CAP - 2 * LINE as u64, "{size}");
 }

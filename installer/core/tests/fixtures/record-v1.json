@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "entries": [
-    { "run": "r1", "step": "tweaks", "kind": "tweaks", "ids": ["WPFTweaksTele"], "winutil": "26.12.13" },
-    { "run": "r1", "step": "tweaks", "kind": "tweaks", "ids": ["WPFTweaksWidget"], "winutil": "26.12.13", "undoable": false },
-    { "run": "r2", "step": "winrust:rtaskmgr-win32", "kind": "winrust", "component": "rtaskmgr-win32" },
-    { "run": "r2", "step": "claim-hklm:rtaskmgr-win32", "kind": "registry", "hive": "HKLM", "key": "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\taskmgr.exe", "name": "Debugger", "type": "sz", "before": null, "after": "rtaskmgr.exe", "owner": "rtaskmgr-win32" },
-    { "run": "r2", "step": "claim:rtaskmgr-win32", "kind": "file", "path": "%APPDATA%\\WinRust\\shortcuts.txt", "before": "undo\\shortcuts.txt", "owner": "rtaskmgr-win32" },
-    { "run": "r1", "step": "assoc", "kind": "assoc", "before": "assoc-before.xml" },
-    { "run": "r1", "step": "appx-remove", "kind": "appx", "names": ["Microsoft.BingNews"], "undoable": false }
+    { "from": "worker", "run": "r1", "step": "tweaks", "kind": "tweaks", "ids": ["WPFTweaksTele"], "winutil": "26.12.13" },
+    { "from": "worker", "run": "r1", "step": "tweaks", "kind": "tweaks", "ids": ["WPFTweaksWidget"], "winutil": "26.12.13", "undoable": false },
+    { "from": "worker", "run": "r2", "step": "winrust:rtaskmgr-win32", "kind": "winrust", "component": "rtaskmgr-win32" },
+    { "from": "worker", "run": "r2", "step": "claim-hklm:rtaskmgr-win32", "kind": "registry", "hive": "HKLM", "key": "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\taskmgr.exe", "name": "Debugger", "type": "sz", "before": null, "after": "rtaskmgr.exe", "owner": "rtaskmgr-win32" },
+    { "from": "worker", "run": "r2", "step": "claim:rtaskmgr-win32", "kind": "file", "path": "%APPDATA%\\WinRust\\shortcuts.txt", "before": "undo\\shortcuts.txt", "owner": "rtaskmgr-win32" },
+    { "from": "worker", "run": "r1", "step": "assoc", "kind": "assoc", "before": "assoc-before.xml" },
+    { "from": "worker", "run": "r1", "step": "appx-remove", "kind": "appx", "names": ["Microsoft.BingNews"], "undoable": false }
   ]
 }

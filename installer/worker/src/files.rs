@@ -20,6 +20,9 @@ pub const APPLIED: &str = "applied";
 pub const RETRIED: &str = "retried";
 pub const SELECTION_CAP: u64 = 1 << 20;
 pub const FILE_CAP: u64 = 16 << 20;
+pub const ATTEMPTS: &str = "attempts";
+pub const ERROR_CAP: u64 = 256 << 10;
+pub const LINE: usize = crate::process::LINE;
 
 pub fn state_path(machine: &Path) -> PathBuf {
     machine.join(STATE)
@@ -177,6 +180,14 @@ pub fn read_optional(path: &Path, cap: u64) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
+pub fn append_plain(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    match plain(path) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+        _ => {}
+    }
+    open_plain(path, OpenOptions::new().append(true).create(true))?.write_all(bytes)
+}
+
 pub fn note_error(machine: &Path, run: Option<&str>, text: &str) -> io::Result<()> {
     let dir = run
         .map(|run| machine_run(machine, run))
@@ -184,12 +195,21 @@ pub fn note_error(machine: &Path, run: Option<&str>, text: &str) -> io::Result<(
         .unwrap_or_else(|| machine.to_path_buf());
     plain(&dir)?;
     let path = dir.join(ERROR);
-    match plain(&path) {
-        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
-        _ => {}
+    let mut line: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(LINE)
+        .collect();
+    line.push('\n');
+    let size = match fs::symlink_metadata(&path) {
+        Ok(meta) => meta.len(),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => 0,
+        Err(err) => return Err(err),
+    };
+    if size + line.len() as u64 > ERROR_CAP {
+        return Ok(());
     }
-    let mut file = open_plain(&path, OpenOptions::new().append(true).create(true))?;
-    file.write_all(format!("{}\n", text.replace(['\r', '\n'], " ")).as_bytes())
+    append_plain(&path, line.as_bytes())
 }
 
 pub fn new_run_id() -> String {

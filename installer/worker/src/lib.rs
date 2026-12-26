@@ -40,7 +40,15 @@ impl fmt::Display for WorkerError {
             WorkerError::BadRun(path) => write!(f, "{path:?} is not inside a run folder"),
             WorkerError::Io(err) => write!(f, "{err}"),
             WorkerError::State(err) => write!(f, "{err}"),
-            WorkerError::Rules(errors) => write!(f, "the selection breaks {} rules", errors.len()),
+            WorkerError::Rules(errors) => {
+                let list: Vec<String> = errors.iter().map(ToString::to_string).collect();
+                write!(
+                    f,
+                    "the selection breaks {} rules: {}",
+                    errors.len(),
+                    list.join("; ")
+                )
+            }
             WorkerError::Incomplete => write!(f, "the selection still has open questions"),
             WorkerError::Log(err) => write!(f, "{err}"),
             WorkerError::Plan(err) => write!(f, "plan.json: {err}"),
@@ -51,7 +59,7 @@ impl fmt::Display for WorkerError {
             ),
             WorkerError::Superseded(run) => write!(
                 f,
-                "the newer run {run} has not finished, so this older run cannot resume"
+                "La instalación más reciente ({run}) no ha terminado. Termina o deshaz la instalación más reciente antes de reanudar esta."
             ),
             WorkerError::Boot(err) => write!(f, "could not read the boot id: {err}"),
         }

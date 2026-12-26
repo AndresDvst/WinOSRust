@@ -279,6 +279,8 @@ fn schema_one_files_with_the_newer_fields_load() {
     let bytes = state.to_bytes().expect("bytes");
     assert_eq!(State::from_bytes(&bytes), Ok(state));
     let record = UndoRecord::from_bytes(RECORD_V1_FIELDS.as_bytes()).expect("record");
+    let from: Vec<Process> = record.recorded().iter().map(|r| r.from).collect();
+    assert_eq!(from, [Process::Worker, Process::User, Process::User]);
     assert!(matches!(
         &record.entries()[1],
         UndoEntry::Registry { owner, target: Some(t), .. } if owner == "frame-rust" && t == "rust-explorer"

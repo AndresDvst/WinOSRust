@@ -1,5 +1,8 @@
 use std::collections::VecDeque;
+use std::fs;
 use std::io;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use winosrust_core::args::{Cmd, SystemRoot, WinPath};
@@ -7,7 +10,7 @@ use winosrust_core::catalog::Catalog;
 use winosrust_core::plan::{Process, Step, StepAction};
 use winosrust_core::run::StepStatus;
 use winosrust_core::winget_codes::codes;
-use winosrust_worker::exec::Executor;
+use winosrust_worker::exec::{Attempt, Executor};
 use winosrust_worker::process::{CmdResult, Runner};
 use winosrust_worker::system::{System, pick_winget, winget_in};
 
@@ -54,6 +57,19 @@ fn system(results: Vec<io::Result<CmdResult>>) -> System<Script> {
     )
 }
 
+fn fresh() -> Attempt {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("attempts");
+    fs::create_dir_all(&dir).expect("attempts dir");
+    let file = dir.join(format!(
+        "{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = fs::remove_file(&file);
+    Attempt::new(file, "install:argus")
+}
+
 fn install(id: &str) -> Step {
     Step {
         id: format!("install:{id}"),
@@ -75,7 +91,7 @@ fn verbs(s: &System<Script>) -> Vec<String> {
 #[test]
 fn an_app_winget_already_lists_is_left_alone() {
     let mut s = system(vec![Ok(done(0)), Ok(done(0))]);
-    let out = s.run("r1", &install("argus"), false);
+    let out = s.run("r1", &install("argus"), &fresh());
     assert_eq!(out.status, StepStatus::AlreadyDone);
     assert_eq!(verbs(&s), ["source update", "list --id"]);
     assert!(s.runner.seen.iter().all(|(c, _)| c.program == WINGET));
@@ -94,7 +110,7 @@ fn winget_exit_codes_become_step_statuses() {
         (hash, StepStatus::Failed),
     ] {
         let mut s = system(vec![Ok(done(0)), Ok(done(missing)), Ok(done(code))]);
-        let out = s.run("r1", &install("argus"), false);
+        let out = s.run("r1", &install("argus"), &fresh());
         assert_eq!(out.status, status, "{code:#x}");
         assert_eq!(out.code, Some(i64::from(code)));
         assert_eq!(verbs(&s), ["source update", "list --id", "install --id"]);
@@ -118,8 +134,14 @@ fn sources_are_refreshed_once_and_installs_get_a_long_timeout() {
         Ok(done(missing)),
         Ok(done(0)),
     ]);
-    assert_eq!(s.run("r1", &install("argus"), false).status, StepStatus::Ok);
-    assert_eq!(s.run("r1", &install("glint"), false).status, StepStatus::Ok);
+    assert_eq!(
+        s.run("r1", &install("argus"), &fresh()).status,
+        StepStatus::Ok
+    );
+    assert_eq!(
+        s.run("r1", &install("glint"), &fresh()).status,
+        StepStatus::Ok
+    );
     assert_eq!(
         verbs(&s),
         [
@@ -148,7 +170,7 @@ fn timeouts_and_launch_errors_fail_the_step_with_a_reason() {
         timed_out: true,
     };
     let mut s = system(vec![Ok(done(0)), Ok(done(missing)), Ok(slow)]);
-    let out = s.run("r1", &install("argus"), false);
+    let out = s.run("r1", &install("argus"), &fresh());
     assert_eq!((out.status, out.code), (StepStatus::Failed, None));
     assert!(
         out.tail.last().is_some_and(|l| l.contains("tiempo")),
@@ -160,7 +182,7 @@ fn timeouts_and_launch_errors_fail_the_step_with_a_reason() {
         Ok(done(missing)),
         Err(io::Error::other("no such file")),
     ]);
-    let out = s.run("r1", &install("argus"), false);
+    let out = s.run("r1", &install("argus"), &fresh());
     assert_eq!(out.status, StepStatus::Failed);
     assert!(
         out.tail.iter().any(|l| l.contains("no such file")),
@@ -193,7 +215,7 @@ fn steps_this_version_cannot_run_yet_fail_clearly() {
             deps: vec![],
         },
     ] {
-        let out = s.run("r1", &step, false);
+        let out = s.run("r1", &step, &fresh());
         assert_eq!(out.status, StepStatus::Failed, "{}", step.id);
         assert!(!out.tail.is_empty());
     }
@@ -204,7 +226,7 @@ fn steps_this_version_cannot_run_yet_fail_clearly() {
         SystemRoot::new(r"C:\Windows").expect("root"),
         Script::default(),
     );
-    let out = none.run("r1", &install("argus"), false);
+    let out = none.run("r1", &install("argus"), &fresh());
     assert_eq!(out.status, StepStatus::Failed);
     assert!(out.tail[0].contains("winget"));
 }
@@ -287,7 +309,7 @@ fn winget_never_upgrades_and_an_installed_app_is_already_done() {
             Ok(done(code_of(symbol))),
         ]);
         assert_eq!(
-            s.run("r1", &install("argus"), false).status,
+            s.run("r1", &install("argus"), &fresh()).status,
             StepStatus::AlreadyDone,
             "{symbol}"
         );
@@ -303,11 +325,37 @@ fn winget_never_upgrades_and_an_installed_app_is_already_done() {
 
 #[test]
 fn an_install_cut_short_is_not_counted_as_preexisting() {
+    let earlier = fresh();
+    earlier.mark().expect("mark");
     let mut s = system(vec![Ok(done(0)), Ok(done(0))]);
-    let out = s.run("r1", &install("argus"), true);
-    assert_eq!(out.status, StepStatus::Ok);
+    assert_eq!(
+        s.run("r1", &install("argus"), &earlier).status,
+        StepStatus::Ok
+    );
     let missing = code_of("APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND");
     let already = code_of("APPINSTALLER_CLI_ERROR_PACKAGE_ALREADY_INSTALLED");
     let mut s = system(vec![Ok(done(0)), Ok(done(missing)), Ok(done(already))]);
-    assert_eq!(s.run("r1", &install("argus"), true).status, StepStatus::Ok);
+    assert_eq!(
+        s.run("r1", &install("argus"), &earlier).status,
+        StepStatus::Ok
+    );
+}
+
+#[test]
+fn the_marker_is_written_only_once_list_says_the_app_is_absent() {
+    let found = fresh();
+    let mut s = system(vec![Ok(done(0)), Ok(done(0))]);
+    assert_eq!(
+        s.run("r1", &install("argus"), &found).status,
+        StepStatus::AlreadyDone
+    );
+    assert!(!found.earlier().expect("read"));
+    let missing = code_of("APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND");
+    let absent = fresh();
+    let mut s = system(vec![Ok(done(0)), Ok(done(missing)), Ok(done(0))]);
+    assert_eq!(
+        s.run("r1", &install("argus"), &absent).status,
+        StepStatus::Ok
+    );
+    assert!(absent.earlier().expect("read"));
 }

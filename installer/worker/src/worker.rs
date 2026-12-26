@@ -1,9 +1,7 @@
-use std::collections::hash_map::DefaultHasher;
 use std::fs;
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use winosrust_core::atomic::write_atomic;
@@ -14,11 +12,12 @@ use winosrust_core::run::{Event, Log, Next, StepStatus, append_line, next_action
 use winosrust_core::state::{Mode, State, UndoRecord, apply_event};
 
 use crate::WorkerError;
-use crate::exec::{Executor, Outcome};
+use crate::exec::{Attempt, Executor, Outcome};
 use crate::files::{
-    APPLIED, FILE_CAP, PLAN, READY, RETRIED, SELECTION, SELECTION_CAP, USER_EVENTS, WORKER_EVENTS,
-    ensure_dir, event, finished, lock_path, machine_run, note_error, now, plain, read_capped,
-    read_events, read_optional, record_path, state_path, user_run, user_selection, valid_run,
+    APPLIED, ATTEMPTS, FILE_CAP, PLAN, READY, RETRIED, SELECTION, SELECTION_CAP, USER_EVENTS,
+    WORKER_EVENTS, ensure_dir, event, finished, lock_path, machine_run, note_error, now, plain,
+    read_capped, read_events, read_optional, record_path, state_path, user_run, user_selection,
+    valid_run,
 };
 use crate::lock::Lock;
 
@@ -101,11 +100,20 @@ fn other_runs(cfg: &Config, me: &str) -> Result<Vec<Other>, WorkerError> {
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if name == me || !valid_run(&name) || plain(&entry.path()).is_err() {
+        if name == me || !valid_run(&name) {
             continue;
         }
-        if let Ok(Some((plan, seq))) = read_plan(&entry.path()) {
-            found.push(Other { name, seq, plan });
+        let read = plain(&entry.path())
+            .map_err(WorkerError::from)
+            .and_then(|()| read_plan(&entry.path()));
+        match read {
+            Ok(Some((plan, seq))) => found.push(Other { name, seq, plan }),
+            Ok(None) => {}
+            Err(err) => {
+                return Err(WorkerError::Plan(format!(
+                    "the run {name} cannot be read, so the worker stops ({err})"
+                )));
+            }
         }
     }
     Ok(found)
@@ -215,6 +223,7 @@ impl Run<'_> {
         if self.newest {
             state.selection = self.selection.clone();
         }
+        let kept = (!self.newest).then(|| (state.owners.clone(), state.assoc.clone()));
         let fresh = [
             (
                 Process::Worker,
@@ -241,6 +250,10 @@ impl Run<'_> {
                     refused.push(format!("Se ignoró un evento de «{}»: {err}", e.step));
                 }
             }
+        }
+        if let Some((owners, assoc)) = kept {
+            state.owners.extend(owners);
+            state.assoc.extend(assoc);
         }
         for text in &refused {
             note_error(self.cfg.machine, Some(&self.id), text)?;
@@ -276,15 +289,15 @@ impl Run<'_> {
         if wanted.retry.is_empty() {
             return Ok(());
         }
-        let mut hasher = DefaultHasher::new();
-        wanted.to_bytes()?.hash(&mut hasher);
-        fs::metadata(self.cfg.selection)?
+        let modified = fs::metadata(self.cfg.selection)?
             .modified()
             .ok()
-            .hash(&mut hasher);
-        let key = hasher.finish().to_string();
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        let mut key = format!("{modified}\n").into_bytes();
+        key.extend(wanted.to_bytes()?);
         let marker = self.dir.join(RETRIED);
-        if read_optional(&marker, 64)?.as_deref() == Some(key.as_bytes()) {
+        if read_optional(&marker, SELECTION_CAP + 64)?.as_deref() == Some(key.as_slice()) {
             return Ok(());
         }
         let user = read_events(&self.user_events)?;
@@ -299,7 +312,7 @@ impl Run<'_> {
         ) {
             self.append(&e)?;
         }
-        write_atomic(&marker, key.as_bytes())?;
+        write_atomic(&marker, &key)?;
         Ok(())
     }
 
@@ -379,7 +392,6 @@ fn execute(cfg: &Config, exec: &mut dyn Executor) -> Result<Report, WorkerError>
                 let Some(step) = run.plan.steps.iter().find(|s| s.id == step_id).cloned() else {
                     return Err(WorkerError::Plan(format!("{step_id} is not in the plan")));
                 };
-                let resumed = log.status(&step.id) == Some(StepStatus::Started);
                 run.append(&event(
                     &step.id,
                     cfg.boot,
@@ -387,7 +399,8 @@ fn execute(cfg: &Config, exec: &mut dyn Executor) -> Result<Report, WorkerError>
                     0,
                 ))?;
                 let start = Instant::now();
-                let outcome = exec.run(&run.id, &step, resumed);
+                let attempt = Attempt::new(run.dir.join(ATTEMPTS), &step.id);
+                let outcome = exec.run(&run.id, &step, &attempt);
                 let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
                 run.append(&event(&step.id, cfg.boot, outcome, ms))?;
                 continue;

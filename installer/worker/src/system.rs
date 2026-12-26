@@ -8,7 +8,7 @@ use winosrust_core::plan::{Step, StepAction};
 use winosrust_core::run::StepStatus;
 use winosrust_core::winget_codes::{WingetClass, classify};
 
-use crate::exec::{Executor, Outcome};
+use crate::exec::{Attempt, Executor, Outcome};
 use crate::process::{CmdResult, Runner};
 
 pub const TAIL: usize = 3;
@@ -110,8 +110,14 @@ impl<R: Runner> System<R> {
         }
     }
 
-    fn winget(&mut self, src: &Source, resumed: bool) -> Outcome {
-        let done = if resumed {
+    fn winget(&mut self, src: &Source, attempt: &Attempt) -> Outcome {
+        let earlier = match attempt.earlier() {
+            Ok(earlier) => earlier,
+            Err(err) => {
+                return Outcome::failed(&format!("No se pudo leer el registro de intentos: {err}"));
+            }
+        };
+        let done = if earlier {
             StepStatus::Ok
         } else {
             StepStatus::AlreadyDone
@@ -139,6 +145,11 @@ impl<R: Runner> System<R> {
                 tail: found.tail,
                 ..Outcome::new(done)
             };
+        }
+        if let Err(err) = attempt.mark() {
+            return Outcome::failed(&format!(
+                "No se pudo apuntar el intento de instalación: {err}"
+            ));
         }
         let result = match self.runner.run(&install, INSTALL_TIMEOUT) {
             Err(err) => return launch_failed(&install, &err),
@@ -175,7 +186,7 @@ impl<R: Runner> System<R> {
 }
 
 impl<R: Runner> Executor for System<R> {
-    fn run(&mut self, _run: &str, step: &Step, resumed: bool) -> Outcome {
+    fn run(&mut self, _run: &str, step: &Step, attempt: &Attempt) -> Outcome {
         let StepAction::Install(id) = &step.action else {
             return Outcome::failed("Este paso llega en una versión posterior de WinOSRust.");
         };
@@ -189,7 +200,7 @@ impl<R: Runner> Executor for System<R> {
             return Outcome::failed(&format!("La app «{id}» no está en el catálogo."));
         };
         match source {
-            Source::Winget { .. } | Source::Msstore { .. } => self.winget(&source, resumed),
+            Source::Winget { .. } | Source::Msstore { .. } => self.winget(&source, attempt),
             _ => Outcome::failed(
                 "Este tipo de instalación llega en una versión posterior de WinOSRust.",
             ),

@@ -188,13 +188,8 @@ pub struct UndoRecord {
     entries: Vec<Recorded>,
 }
 
-fn worker() -> Process {
-    Process::Worker
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Recorded {
-    #[serde(default = "worker")]
     pub from: Process,
     #[serde(flatten)]
     pub entry: UndoEntry,

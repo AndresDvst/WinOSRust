@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "entries": [
-    { "run": "r1", "step": "winrust:rust-explorer", "kind": "winrust", "component": "rust-explorer" },
-    { "run": "r1", "step": "post:frame-rust", "kind": "registry", "hive": "HKCU", "key": "Software\\rs-shell", "name": "NativeDesktop", "type": "dword", "before": null, "after": "1", "owner": "frame-rust", "target": "rust-explorer" },
-    { "run": "r1", "step": "post:frame-rust", "kind": "file", "path": "%APPDATA%\\frame\\settings.json", "before": null, "owner": "frame-rust", "target": null }
+    { "from": "worker", "run": "r1", "step": "winrust:rust-explorer", "kind": "winrust", "component": "rust-explorer" },
+    { "from": "user", "run": "r1", "step": "post:frame-rust", "kind": "registry", "hive": "HKCU", "key": "Software\\rs-shell", "name": "NativeDesktop", "type": "dword", "before": null, "after": "1", "owner": "frame-rust", "target": "rust-explorer" },
+    { "from": "user", "run": "r1", "step": "post:frame-rust", "kind": "file", "path": "%APPDATA%\\frame\\settings.json", "before": null, "owner": "frame-rust", "target": null }
   ]
 }

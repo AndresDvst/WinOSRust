@@ -145,6 +145,7 @@ const RECORD: &str = r#"
 schema = 1
 
 [[entries]]
+from = "worker"
 run = "r1"
 step = "tweaks"
 kind = "tweaks"
@@ -152,12 +153,14 @@ ids = ["WPFTweaksTele"]
 winutil = "26.12.13"
 
 [[entries]]
+from = "worker"
 run = "r1"
 step = "winrust:rust-search"
 kind = "winrust"
 component = "rust-search"
 
 [[entries]]
+from = "worker"
 run = "r1"
 step = "claim-hklm:rtaskmgr-win32"
 kind = "registry"
@@ -169,12 +172,14 @@ after = "rtaskmgr.exe"
 owner = "rtaskmgr-win32"
 
 [[entries]]
+from = "worker"
 run = "r1"
 step = "assoc"
 kind = "assoc"
 before = "assoc-before.xml"
 
 [[entries]]
+from = "worker"
 run = "r1"
 step = "appx-remove"
 kind = "appx"
@@ -981,6 +986,7 @@ fn undo_entries_remember_the_process_that_made_them() {
     for bad in [
         text.replacen("\"from\": \"user\"", "\"from\": \"user\", \"bogus\": 1", 1),
         text.replacen("\"from\": \"user\"", "\"from\": \"admin\"", 1),
+        text.replacen("\"from\": \"user\",", "", 1),
     ] {
         assert!(UndoRecord::from_bytes(bad.as_bytes()).is_err(), "{bad}");
     }
