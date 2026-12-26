@@ -147,7 +147,7 @@ export component Resume inherits Rectangle {
                             color: Theme.text;
                             wrap: word-wrap;
                         }
-                        if root.failed: Text {
+                        if root.failed && Wizard.note == "": Text {
                             text: @tr("No se encontró el plan de esta instalación. Lo que ya se hizo se queda como está; abre el registro para ver hasta dónde llegó.");
                             font-size: 15px;
                             color: Theme.text2;

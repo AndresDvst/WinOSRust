@@ -18,8 +18,8 @@ use winosrust_core::state::{State, UndoEntry, UndoRecord};
 use winosrust_worker::WorkerError;
 use winosrust_worker::exec::Outcome;
 use winosrust_worker::files::{
-    ERROR, PLAN, USER_EVENTS, WORKER_EVENTS, machine_run, read_events, record_path, state_path,
-    user_run,
+    DETACHED, ERROR, PLAN, USER_EVENTS, WORKER_EVENTS, machine_run, read_events, record_path,
+    state_path, user_run,
 };
 use winosrust_worker::gui::{self, Peer, UserConfig, UserExit};
 use winosrust_worker::lock::Lock;
@@ -456,6 +456,26 @@ fn another_run_keeps_the_pending_reboot_of_an_unfinished_run() {
     let pending = state(&d).pending.expect("r1 is still pending");
     assert_eq!((pending.run.as_str(), pending.boot.as_str()), ("r1", "b1"));
     assert!(pending.reboot);
+}
+
+#[test]
+fn a_detached_gui_lets_the_worker_finish_its_steps_and_exit() {
+    let d = dirs("detached");
+    let s = selection(&APPS);
+    let path = gui::write_selection(&d.user, "r1", &s).expect("selection");
+    fs::write(user_run(&d.user, "r1").join(DETACHED), b"1").expect("marker");
+    let start = Instant::now();
+    let (report, worker) = worker_side(&d, &path, "b1", Fake::new());
+    assert_eq!(report.expect("worker").exit, Exit::UserGone);
+    assert!(start.elapsed() < IDLE / 4, "{:?}", start.elapsed());
+    assert!(worker.calls().contains(&"install:argus".to_string()));
+    assert!(state(&d).installed.contains_key("argus"));
+}
+
+#[test]
+fn a_busy_lock_is_reported_in_spanish() {
+    assert_eq!(WorkerError::Locked.to_string(), winosrust_worker::LOCKED);
+    assert!(winosrust_worker::LOCKED.contains("segundo plano"));
 }
 
 #[test]

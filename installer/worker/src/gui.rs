@@ -134,9 +134,6 @@ pub fn run(
     let run = run_name(cfg);
     let mut missing: Vec<Event> = Vec::new();
     let record = |e: Event, on_event: &mut dyn FnMut(&Event)| -> Result<(), WorkerError> {
-        if (cfg.stop)() {
-            return Ok(());
-        }
         append_line(&file, &e)?;
         on_event(&e);
         Ok(())
@@ -157,13 +154,13 @@ pub fn run(
                 let Some(step) = cfg.plan.steps.iter().find(|s| s.id == id) else {
                     return Err(WorkerError::Plan(format!("{id} is not in the plan")));
                 };
+                if (cfg.stop)() {
+                    continue;
+                }
                 record(
                     event(&id, cfg.boot, Outcome::new(StepStatus::Started), 0),
                     on_event,
                 )?;
-                if (cfg.stop)() {
-                    continue;
-                }
                 let start = Instant::now();
                 let attempt = Attempt::new(cfg.run_dir.join(ATTEMPTS), &id);
                 let outcome = exec.run(&run, step, &attempt);
@@ -175,6 +172,9 @@ pub fn run(
                     tail: vec![format!("No se hizo porque falló «{because}».")],
                     ..Outcome::new(StepStatus::Skipped)
                 };
+                if (cfg.stop)() {
+                    continue;
+                }
                 record(event(&step, cfg.boot, outcome, 0), on_event)?;
             }
             Next::Done => return Ok(UserExit::Done),

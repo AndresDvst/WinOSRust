@@ -14,10 +14,10 @@ use winosrust_core::state::{Mode, Pending, State, UndoRecord, apply_event};
 use crate::WorkerError;
 use crate::exec::{Attempt, Executor, Outcome};
 use crate::files::{
-    APPLIED, ATTEMPTS, FILE_CAP, PLAN, READY, RETRIED, SELECTION, SELECTION_CAP, USER_EVENTS,
-    WORKER_EVENTS, ensure_dir, event, finished, lock_path, machine_run, note_error, now, plain,
-    read_capped, read_events, read_optional, record_path, state_path, user_run, user_selection,
-    valid_run,
+    APPLIED, ATTEMPTS, DETACHED, FILE_CAP, PLAN, READY, RETRIED, SELECTION, SELECTION_CAP,
+    USER_EVENTS, WORKER_EVENTS, ensure_dir, event, finished, lock_path, machine_run, note_error,
+    now, plain, read_capped, read_events, read_optional, record_path, state_path, user_run,
+    user_selection, valid_run,
 };
 use crate::lock::Lock;
 
@@ -189,6 +189,7 @@ struct Run<'a> {
     applied: (usize, usize),
     user_events: PathBuf,
     worker_events: PathBuf,
+    detached: PathBuf,
 }
 
 type Current = ((State, UndoRecord), Option<(usize, usize)>);
@@ -388,6 +389,7 @@ fn execute(cfg: &Config, exec: &mut dyn Executor) -> Result<Report, WorkerError>
         current,
         applied: applied.unwrap_or_default(),
         user_events: user_run(cfg.user_root, &id).join(USER_EVENTS),
+        detached: user_run(cfg.user_root, &id).join(DETACHED),
         worker_events: dir.join(WORKER_EVENTS),
         dir,
         id,
@@ -410,7 +412,7 @@ fn execute(cfg: &Config, exec: &mut dyn Executor) -> Result<Report, WorkerError>
             rejected += run.persist(&user, &worker)?;
         }
         let log = Log::from_files(&run.plan, &user, &worker);
-        let idle = quiet.elapsed() >= cfg.idle;
+        let idle = quiet.elapsed() >= cfg.idle || read_optional(&run.detached, 64)?.is_some();
         let exit = match next_action(&run.plan, &log, Process::Worker, cfg.boot) {
             Next::Run(step_id) => {
                 let Some(step) = run.plan.steps.iter().find(|s| s.id == step_id).cloned() else {

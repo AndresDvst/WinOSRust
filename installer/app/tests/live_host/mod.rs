@@ -84,7 +84,7 @@ pub struct TestHost {
     pub boot: Mutex<String>,
     pub denied: AtomicBool,
     pub untrusted: AtomicBool,
-    pub hang: bool,
+    pub hang: AtomicBool,
     pub quiet: Duration,
     pub workers: Mutex<VecDeque<Fake>>,
     pub user: Mutex<Option<Fake>>,
@@ -107,7 +107,7 @@ impl TestHost {
             boot: Mutex::new("b1".into()),
             denied: AtomicBool::new(false),
             untrusted: AtomicBool::new(false),
-            hang: false,
+            hang: AtomicBool::new(false),
             quiet: Duration::from_secs(20),
             workers: Mutex::new(workers.into()),
             user: Mutex::new(None),
@@ -181,7 +181,7 @@ impl Host for TestHost {
         if self.denied.load(Ordering::SeqCst) {
             return Launched::Denied;
         }
-        if self.hang {
+        if self.hang.load(Ordering::SeqCst) {
             return Launched::Running(Box::new(|| true));
         }
         let mut fake = self

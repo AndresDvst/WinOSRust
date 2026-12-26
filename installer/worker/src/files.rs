@@ -18,6 +18,7 @@ pub const READY: &str = "ready";
 pub const ERROR: &str = "error.txt";
 pub const APPLIED: &str = "applied";
 pub const RETRIED: &str = "retried";
+pub const DETACHED: &str = "detached";
 pub const SELECTION_CAP: u64 = 1 << 20;
 pub const FILE_CAP: u64 = 16 << 20;
 pub const ATTEMPTS: &str = "attempts";

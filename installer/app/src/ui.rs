@@ -72,7 +72,6 @@ struct Run {
     executor: Option<Executor>,
     host: Option<Arc<dyn Host>>,
     live: Option<Live>,
-    taken: bool,
     ticker: Timer,
     clock: Timer,
 }
@@ -119,11 +118,11 @@ pub fn build_with(
 
     let choices = Rc::new(RefCell::new(Choices::new(&app)));
     wire(&app, &choices);
-    let taken = matches!(host.as_deref().map(live::claim), Some(live::Claim::Taken));
-    if taken {
-        note(&app, live::TAKEN);
+    let claimed = host.as_deref().map_or(Ok(()), live::check_claim);
+    if let Err(text) = &claimed {
+        note(&app, text);
     }
-    let pending = !taken
+    let pending = claimed.is_ok()
         && host.as_ref().is_some_and(|h| {
             let picks = choices.borrow();
             live::resumable(&**h, &|sel| picks.resolve(sel)).is_some()
@@ -131,7 +130,6 @@ pub fn build_with(
     let explicit = options.resume || options.startup;
     let run: Shared = Rc::new(RefCell::new(Run {
         host,
-        taken,
         ..Run::default()
     }));
     wire_run(&app, &choices, &run, &appx);

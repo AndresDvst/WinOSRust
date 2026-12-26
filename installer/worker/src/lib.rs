@@ -33,10 +33,12 @@ pub enum WorkerError {
     Boot(io::Error),
 }
 
+pub const LOCKED: &str = "La instalación anterior sigue en marcha en segundo plano. Espera a que termine y vuelve a intentarlo.";
+
 impl fmt::Display for WorkerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            WorkerError::Locked => write!(f, "another worker is already running"),
+            WorkerError::Locked => write!(f, "{LOCKED}"),
             WorkerError::BadRun(path) => write!(f, "{path:?} is not inside a run folder"),
             WorkerError::Io(err) => write!(f, "{err}"),
             WorkerError::State(err) => write!(f, "{err}"),

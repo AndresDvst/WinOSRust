@@ -5,6 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread;
 
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Model};
@@ -15,14 +16,14 @@ use winosrust_core::rules::Selection;
 use winosrust_core::state::{Pending, State};
 use winosrust_worker::exec::Outcome;
 use winosrust_worker::files::{
-    SELECTION, USER_EVENTS, WORKER_EVENTS, machine_run, state_path, user_run,
+    DETACHED, SELECTION, USER_EVENTS, WORKER_EVENTS, machine_run, state_path, user_run,
 };
 use winosrust_worker::worker;
 
 use common::*;
 use live_host::*;
 
-const START_OVER: (f32, f32) = (539.0, 421.0);
+const START_OVER: (f32, f32) = (539.0, 391.0);
 
 #[test]
 fn install_runs_the_real_worker_and_user_loops_into_the_summary() {
@@ -438,7 +439,7 @@ fn closing_mid_run_asks_first_and_the_install_goes_on() {
 fn a_worker_that_does_not_respond_is_given_up() {
     let h = harness();
     let host = Arc::new(TestHost {
-        hang: true,
+        hang: AtomicBool::new(true),
         quiet: ms(300),
         ..TestHost::new("hang", vec![])
     });
@@ -455,10 +456,15 @@ fn a_worker_that_does_not_respond_is_given_up() {
     let written = user_events(&host, &host.runs()[0]);
     assert!(!written.contains("skipped"), "{written}");
     assert!(!written.contains("\"step\":\"summary\""), "{written}");
+    assert!(
+        user_run(&host.user_root(), &host.runs()[0])
+            .join(DETACHED)
+            .is_file()
+    );
 }
 
 #[test]
-fn cancel_wait_detaches_and_writes_nothing_more() {
+fn cancel_wait_detaches_and_only_keeps_the_running_step() {
     let h = harness();
     let gate = Gate::new();
     let host = Arc::new(TestHost {
@@ -504,9 +510,118 @@ fn cancel_wait_detaches_and_writes_nothing_more() {
         "{}",
         wizard.get_note()
     );
+    assert!(user_run(&host.user_root(), &run).join(DETACHED).is_file());
     gate.open();
-    live::wait_all();
+    wait_for("the running step was not kept", || {
+        user_events(&host, &run).len() > before.len()
+    });
+    thread::sleep(ms(500));
+    let after = user_events(&host, &run);
+    let added = after.strip_prefix(before.as_str()).expect("only appended");
+    assert_eq!(added.lines().count(), 1, "{added}");
+    assert!(
+        added.contains("\"step\":\"post:hyperbox\"") && added.contains("\"status\":\"ok\""),
+        "{added}"
+    );
+}
+
+#[test]
+fn retry_while_the_previous_worker_still_runs_writes_nothing() {
+    let h = harness();
+    let slow = Fake::new().slow("install:git", ms(4000));
+    let host = Arc::new(TestHost::new("retry-busy", vec![slow]));
+    let app = install(&h, &host);
+    let wizard = app.global::<Wizard>();
+    let run = host.runs()[0].clone();
+    let machine = machine_run(&host.machine(), &run);
+    wait_for("git never started", || {
+        fs::read_to_string(machine.join(WORKER_EVENTS))
+            .is_ok_and(|t| t.contains("\"step\":\"install:git\""))
+    });
+    wizard.invoke_cancel_wait();
+    assert_eq!(wizard.get_screen(), ui::SUMMARY);
+    let before = user_events(&host, &run);
+    wait_for("retry was never accepted", || {
+        wizard.invoke_retry("git".into());
+        wizard.get_screen() == ui::PROGRESS
+    });
+    finish(&h, &wizard);
+    assert_eq!(host.launched(), 2);
     assert_eq!(user_events(&host, &run), before);
+    assert!(
+        notes(&wizard)
+            .iter()
+            .any(|n| n.contains("La instalación anterior sigue en marcha en segundo plano")),
+        "{:?}",
+        notes(&wizard)
+    );
+    assert!(
+        notes(&wizard).iter().all(|n| !n.contains("another worker")),
+        "{:?}",
+        notes(&wizard)
+    );
+}
+
+#[test]
+fn a_retry_clears_the_detached_marker_before_it_launches() {
+    let h = harness();
+    let host = Arc::new(TestHost {
+        hang: AtomicBool::new(true),
+        ..TestHost::new("reattach", vec![])
+    });
+    let app = install(&h, &host);
+    let wizard = app.global::<Wizard>();
+    wizard.invoke_cancel_wait();
+    assert_eq!(wizard.get_screen(), ui::SUMMARY);
+    let run = host.runs()[0].clone();
+    let marker = user_run(&host.user_root(), &run).join(DETACHED);
+    assert!(marker.is_file());
+    host.hang.store(false, Ordering::SeqCst);
+    wait_for("retry was never accepted", || {
+        wizard.invoke_retry("git".into());
+        wizard.get_screen() == ui::PROGRESS
+    });
+    finish(&h, &wizard);
+    assert_eq!(wizard.get_fail_count(), 0, "{:?}", notes(&wizard));
+    assert!(!marker.exists());
+}
+
+#[test]
+fn the_window_lock_is_checked_again_on_install() {
+    let h = harness();
+    let host = Arc::new(TestHost::new("lock-again", vec![]));
+    fs::create_dir_all(host.user_root()).expect("user root");
+    let held = fs::File::create(host.user_root().join("gui.lock")).expect("lock file");
+    held.try_lock().expect("hold the lock");
+    let app = open(&h, &host, quiet());
+    let wizard = app.global::<Wizard>();
+    assert!(wizard.get_note().contains("ya está abierto"));
+    drop(held);
+    wizard.invoke_go_to(ui::PREVIEW);
+    wizard.invoke_install();
+    assert_eq!(wizard.get_screen(), ui::PROGRESS, "{}", wizard.get_note());
+    finish(&h, &wizard);
+    assert_eq!(wizard.get_fail_count(), 0);
+}
+
+#[test]
+fn a_window_lock_that_cannot_be_checked_is_shown() {
+    let h = harness();
+    let host = Arc::new(TestHost::new("lock-broken", vec![]));
+    fs::create_dir_all(host.user_root().join("gui.lock")).expect("a folder in the way");
+    let app = open(&h, &host, quiet());
+    let wizard = app.global::<Wizard>();
+    assert!(
+        wizard.get_note().contains("No se pudo comprobar"),
+        "{}",
+        wizard.get_note()
+    );
+    assert!(drawn(&h, &wizard));
+    wizard.invoke_go_to(ui::PREVIEW);
+    wizard.invoke_install();
+    assert_eq!(wizard.get_screen(), ui::PREVIEW);
+    assert!(wizard.get_note().contains("No se pudo comprobar"));
+    assert_eq!(host.launched(), 0);
 }
 
 #[test]
@@ -530,7 +645,7 @@ fn a_crashed_session_ends_on_the_summary() {
 fn read_errors_show_in_the_notes() {
     let h = harness();
     let host = Arc::new(TestHost {
-        hang: true,
+        hang: AtomicBool::new(true),
         quiet: ms(300),
         ..TestHost::new("unreadable", vec![])
     });

@@ -12,7 +12,7 @@ use winosrust_worker::gui::{self, UserConfig, UserExit};
 
 use super::{Run, SUMMARY, Shared, note, show, start_ticking, strings};
 use crate::choices::Choices;
-use crate::live::{self, CRASHED, Host, Job, MISMATCH, Msg, TAKEN, UNTRUSTED};
+use crate::live::{self, CRASHED, Host, Job, MISMATCH, Msg, UNTRUSTED};
 use crate::progress::Board;
 use crate::{AppWindow, Wizard};
 
@@ -121,6 +121,7 @@ fn begin(app: &AppWindow, shared: &Shared, ready: Option<Option<String>>) -> Res
         if live.busy.load(Ordering::SeqCst) {
             return Err(BUSY.into());
         }
+        live::attach(&*live.host, &live.run)?;
         let (tx, rx) = mpsc::channel();
         live.inbox = Some(rx);
         live.memory.clear();
@@ -161,10 +162,8 @@ pub fn install(
 ) -> Result<(), String> {
     let (host, plan, selection) = {
         let run = shared.borrow();
-        if run.taken {
-            return Err(TAKEN.into());
-        }
         let host = run.host.clone().ok_or(live::ABSENT)?;
+        live::check_claim(&*host)?;
         let plan = run.plan.clone().ok_or("No hay plan que instalar.")?;
         let selection = run
             .selection
@@ -226,10 +225,8 @@ pub fn resume(
     choices: &Rc<RefCell<Choices>>,
     shared: &Shared,
 ) -> Result<(), String> {
-    if shared.borrow().taken {
-        return Err(TAKEN.into());
-    }
     let host = shared.borrow().host.clone().ok_or(live::ABSENT)?;
+    live::check_claim(&*host)?;
     let id = live::pending_run(&*host)?;
     let plan = live::worker_plan(&*host, &id)?;
     let selection = live::selection(&*host, &id)?;
@@ -318,7 +315,11 @@ fn conclude(app: &AppWindow, run: &mut Run, result: Result<UserExit, String>) {
         live.note(text);
     }
     let mut lines = live.notes.clone();
-    lines.extend(live::notes(&*live.host, &live.run, live.mark));
+    for line in live::notes(&*live.host, &live.run, live.mark) {
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
     let wizard = app.global::<Wizard>();
     wizard.set_worker_notes(strings(&lines));
     wizard.set_can_cancel(false);
@@ -335,6 +336,9 @@ pub fn cancel(app: &AppWindow, shared: &Shared) {
         return;
     };
     live.cancel.store(true, Ordering::SeqCst);
+    if let Err(text) = live::detach(&*live.host, &live.run) {
+        live.note(text);
+    }
     live.reload();
     live.note(DETACHED.into());
     conclude(app, run, Ok(UserExit::Done));

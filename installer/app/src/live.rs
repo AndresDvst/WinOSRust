@@ -15,9 +15,9 @@ use winosrust_core::state::{Pending, State};
 use winosrust_worker::WorkerError;
 use winosrust_worker::exec::Executor;
 use winosrust_worker::files::{
-    ERROR, ERROR_CAP, FILE_CAP, LINE, SELECTION, SELECTION_CAP, USER_EVENTS, WORKER_EVENTS,
-    finished, machine_run, read_capped, read_events, read_optional, state_path, user_run,
-    valid_run,
+    DETACHED, ERROR, ERROR_CAP, FILE_CAP, LINE, SELECTION, SELECTION_CAP, USER_EVENTS,
+    WORKER_EVENTS, finished, machine_run, read_capped, read_events, read_optional, state_path,
+    user_run, valid_run,
 };
 use winosrust_worker::gui::{self, Peer, UserConfig, UserExit};
 use winosrust_worker::worker::load_plan;
@@ -30,6 +30,8 @@ pub const UNTRUSTED: &str =
 pub const MISMATCH: &str = "El plan del proceso de administrador no coincide con tu selección, así que esta ventana no ejecuta ningún paso.";
 pub const LOCK: &str = "gui.lock";
 pub const TAKEN: &str = "WinOSRust ya está abierto en otra ventana o sigue instalando en segundo plano. Espera a que termine antes de empezar otra instalación.";
+pub const NOT_READY: &str = "El proceso de administrador no llegó a estar listo para reintentar, así que esta ventana no ejecuta ningún paso.";
+pub const UNCHECKED: &str = "No se pudo comprobar si WinOSRust ya está abierto";
 pub const CRASHED: &str = "La instalación se detuvo por un fallo interno. Revisa el registro.";
 
 pub enum Launched {
@@ -92,7 +94,14 @@ pub fn spawn(job: Job, tx: Sender<Msg>, wake: Box<dyn Fn() + Send>) -> Arc<Atomi
     let guard = Busy(busy.clone());
     let handle = thread::spawn(move || {
         let guard = guard;
-        let exit = session(&job, &tx, &*wake);
+        let mut exit = session(&job, &tx, &*wake);
+        if !matches!(exit, Ok(UserExit::Done | UserExit::NeedReboot))
+            && let Err(err) = detach(&*job.host, &job.run)
+        {
+            exit = Err(exit
+                .err()
+                .map_or(err.clone(), |text| format!("{text} {err}")));
+        }
         drop(guard);
         let _ = tx.send(Msg::Exit(exit));
         wake();
@@ -186,7 +195,7 @@ fn session(job: &Job, tx: &Sender<Msg>, wake: &dyn Fn()) -> Result<UserExit, Str
         })
         .is_none()
     {
-        note("El proceso de administrador se cerró antes de estar listo para reintentar.".into());
+        return Err(NOT_READY.into());
     }
     let plan = match wait(job, &alive, |dir| load_plan(dir).ok()) {
         Some(plan) if !same_user_steps(&plan, &job.expected) => return Err(MISMATCH.into()),
@@ -377,6 +386,28 @@ pub fn export(host: &dyn Host, run: &str) -> Result<PathBuf, String> {
         .join(format!("WinOSRust-registro-{run}.txt"));
     write_atomic(&target, &text).map_err(|err| err.to_string())?;
     Ok(target)
+}
+
+pub fn detach(host: &dyn Host, run: &str) -> Result<(), String> {
+    write_atomic(&user_run(&host.user_root(), run).join(DETACHED), b"1")
+        .map_err(|err| format!("No se pudo avisar al proceso de administrador: {err}"))
+}
+
+pub fn attach(host: &dyn Host, run: &str) -> Result<(), String> {
+    match fs::remove_file(user_run(&host.user_root(), run).join(DETACHED)) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("No se pudo preparar el reintento: {err}"))
+        }
+        _ => Ok(()),
+    }
+}
+
+pub fn check_claim(host: &dyn Host) -> Result<(), String> {
+    match claim(host) {
+        Claim::Held => Ok(()),
+        Claim::Taken => Err(TAKEN.into()),
+        Claim::Failed(err) => Err(format!("{UNCHECKED}: {err}.")),
+    }
 }
 
 pub enum Claim {
