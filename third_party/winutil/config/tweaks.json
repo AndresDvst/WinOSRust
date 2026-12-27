@@ -1199,8 +1199,17 @@
       "
       # A temp folder always holds files something has open, including this run's own, and
       # the job layer counts a logged error as a failed step
-      Remove-Item -Path \"$Env:Temp\\*\" -Recurse -Force -ErrorAction SilentlyContinue
-      Remove-Item -Path \"$Env:SystemRoot\\Temp\\*\" -Recurse -Force -ErrorAction SilentlyContinue
+      foreach ($dir in \"$Env:Temp\", \"$Env:SystemRoot\\Temp\") {
+        Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue | ForEach-Object {
+          try {
+            if ($_.PSIsContainer) {
+              [IO.Directory]::Delete($_.FullName, $true)
+            } else {
+              Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+            }
+          } catch {}
+        }
+      }
       "
     ],
     "link": "https://winutil.christitus.com/code-reference/tweaks/essential-tweaks/deletetempfiles"

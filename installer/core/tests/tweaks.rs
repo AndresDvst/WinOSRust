@@ -166,6 +166,27 @@ fn deleting_temp_files_runs_last() {
 }
 
 #[test]
+fn deleting_temp_files_survives_files_that_vanish_or_are_in_use() {
+    let (_, defs) = real();
+    let script = defs["WPFTweaksDeleteTempFiles"]["InvokeScript"][0]
+        .as_str()
+        .expect("script");
+    assert!(!script.contains("-Recurse"), "{script}");
+    let open = script.find("try {").expect("try");
+    let close = script.find("} catch {}").expect("catch");
+    let body = &script[open..close];
+    assert!(
+        body.contains("[IO.Directory]::Delete($_.FullName, $true)"),
+        "{script}"
+    );
+    assert!(
+        body.contains("Remove-Item -LiteralPath $_.FullName -Force"),
+        "{script}"
+    );
+    assert_eq!(script.matches("Remove-Item").count(), 1, "{script}");
+}
+
+#[test]
 fn remove_edge_is_in_no_level() {
     let levels = TweakLevels::embedded();
     let extremo = ids(&levels, TweakLevel::Extremo);
@@ -793,7 +814,7 @@ fn version_matches_the_hash_of_the_vendored_files() {
     assert_eq!(found, listed);
     assert_eq!(
         sha256(WINUTIL_TWEAKS.as_bytes()),
-        "38d40532c2b8cc3c820a94bb9e02a8f503da84086523ed1a232a25b7d1b3eaf8"
+        "db202bcae012cccc862f55e85e4fa4f3bc2ad0dab22196666192d5adfe3259eb"
     );
     for (name, text) in WINUTIL_FUNCTIONS {
         let on_disk = fs::read(dir.join("functions/private").join(name)).expect(name);
