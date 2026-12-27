@@ -225,6 +225,12 @@ fn associations_go_to_one_step() {
     assert_eq!(assoc.phase, 8);
     assert_eq!(assoc.action, StepAction::Assoc(expected));
     assert_eq!(assoc.deps, strings(&["install:brave", "install:paperbat"]));
+    assert_eq!(
+        p.manual,
+        strings(&[
+            "Por ahora se cambian a mano en Configuración › Aplicaciones › Aplicaciones predeterminadas: enlaces → Brave, .html → Brave, .pdf → Paperbat."
+        ])
+    );
 }
 
 #[test]

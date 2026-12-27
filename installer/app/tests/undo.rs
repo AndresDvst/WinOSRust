@@ -86,7 +86,7 @@ fn the_undo_mode_opens_the_dialog_with_what_will_and_will_not_be_undone() {
     assert!(lines.iter().any(|l| l.contains("WPFTweaksDarkMode")));
     let cannot = texts(wizard.get_undo_cannot());
     assert_eq!(cannot.len(), 1, "{cannot:?}");
-    assert!(cannot[0].contains("Microsoft.BingNews") && cannot[0].contains("Store"));
+    assert!(cannot[0].contains("quitadas: Noticias") && cannot[0].contains("Store"));
     assert!(host.reverted.lock().expect("reverted").is_empty());
     assert_eq!(host.undo_launches.load(Ordering::SeqCst), 0);
 }

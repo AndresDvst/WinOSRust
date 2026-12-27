@@ -168,9 +168,21 @@ fn a_failed_app_fails_the_step_and_keeps_only_the_removed() {
     assert_eq!(
         out.tail,
         [
-            "Quitadas: Noticias.",
-            "No estaban: Calculadora.",
-            "No se pudo quitar Clipchamp (Acceso denegado.).",
+            "Quitadas: Noticias. No estaban: Calculadora. No se pudo quitar Clipchamp (Acceso denegado.)."
+        ]
+    );
+}
+
+#[test]
+fn an_app_left_in_the_image_still_counts_as_removed() {
+    let text = format!("partial {NEWS} Acceso denegado.\r\n");
+    let (out, _, _) = go(shell(0, &text), &[NEWS]);
+    assert_eq!(out.status, StepStatus::Failed);
+    assert_eq!(out.undo, undo(&[NEWS]));
+    assert_eq!(
+        out.tail,
+        [
+            "Quitadas: Noticias. No se pudo quitar Noticias (se quitó para las cuentas actuales, pero no de la imagen: Acceso denegado.)."
         ]
     );
 }

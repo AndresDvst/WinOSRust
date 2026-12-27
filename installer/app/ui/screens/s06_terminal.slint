@@ -324,7 +324,7 @@ export component Terminal inherits Rectangle {
             }
         }
         Foot {
-            note: Wizard.terminals-picked > 1 ? @tr("Has elegido {} terminales: luego te preguntamos cuál abre con el atajo.", Wizard.terminals-picked) : @tr("La terminal elegida abre con Ctrl+Alt+T.");
+            note: Wizard.terminals-picked > 1 ? (Wizard.claims-applied ? @tr("Has elegido {} terminales: luego te preguntamos cuál abre con el atajo.", Wizard.terminals-picked) : @tr("Has elegido {} terminales: luego te preguntamos cuál prefieres.", Wizard.terminals-picked)) : (Wizard.claims-applied ? @tr("La terminal elegida abre con Ctrl+Alt+T.") : "");
             Button {
                 text: @tr("Atrás");
                 clicked => {

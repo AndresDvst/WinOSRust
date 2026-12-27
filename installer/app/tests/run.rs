@@ -7,9 +7,9 @@ use winosrust_app::choices::Choices;
 use winosrust_app::progress::Board;
 use winosrust_app::sys::fake::{self, Executor};
 use winosrust_app::{AppWindow, StepState, Wizard};
-use winosrust_core::plan::Plan;
+use winosrust_core::plan::{Plan, Process, Step, StepAction};
 use winosrust_core::rules::TweakLevel;
-use winosrust_core::run::{Log, StepStatus};
+use winosrust_core::run::{Event, Log, StepStatus};
 use winosrust_core::tweaks::{TweakLevels, Undo};
 
 use common::*;
@@ -118,6 +118,44 @@ fn a_skipped_step_names_the_kind_and_name_of_what_it_waited_for() {
         .expect("restore row");
     assert_eq!(restore.state, StepState::Failed);
     assert_eq!(restore.detail, "El paso terminó con el código 1.");
+}
+
+#[test]
+fn an_appx_row_shows_what_the_worker_found_in_every_state() {
+    let h = harness();
+    let app = h.open(quiet());
+    let choices = Choices::new(&app);
+    let plan = Plan {
+        steps: vec![Step {
+            id: "appx-remove".into(),
+            phase: 2,
+            process: Process::Worker,
+            action: StepAction::AppxRemove(vec!["Microsoft.BingNews".into()]),
+            deps: vec![],
+        }],
+        ..Plan::default()
+    };
+    let board = Board::new(&plan, choices.step_rows(&plan));
+    for (status, last) in [
+        (StepStatus::AlreadyDone, "No estaban: Noticias."),
+        (StepStatus::Ok, "Quitadas: Noticias."),
+        (StepStatus::Failed, "No se pudo quitar Noticias (x)."),
+    ] {
+        let event = Event {
+            t: 0,
+            boot: String::new(),
+            step: "appx-remove".into(),
+            status,
+            code: None,
+            ms: 0,
+            tail: vec!["PowerShell".into(), last.into()],
+            undo: Vec::new(),
+        };
+        board.show(&app, &[], &[event], "");
+        let row = board.model().row_data(0).expect("appx row");
+        assert_eq!(row.kind, "appx");
+        assert_eq!(row.detail, last, "{status:?}");
+    }
 }
 
 #[test]

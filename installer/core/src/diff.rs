@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::catalog::{Action, App, Catalog, Source};
 use crate::plan::{
-    Plan, Process, Step, StepAction, Warning, config_steps, in_order, is_assoc, release_note, step,
+    Plan, Process, Step, StepAction, Warning, assoc_note, config_steps, in_order, is_assoc,
+    release_note, step,
 };
 use crate::rules::{Env, ItemId, Question, Resolution, RuleError, Selection, TweakLevel, resolve};
 use crate::state::{SourceKind, State};
@@ -226,6 +227,11 @@ pub fn diff(
         .filter(|m| texts.contains(m))
         .cloned()
         .collect();
+    if !assoc.is_empty() {
+        manual.push(assoc_note(&full.assoc, |id| {
+            app(id).map(|a| a.name.as_str())
+        }));
+    }
     let mut notes: BTreeMap<(&str, Option<&str>), Vec<String>> = BTreeMap::new();
     for o in owners.iter().filter(|o| !is_assoc(&o.key)) {
         if let Some(from) = o.from.as_deref().filter(|f| losers.contains(f)) {

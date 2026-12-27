@@ -3,6 +3,7 @@ use std::path::Path;
 use std::thread;
 use std::time::SystemTime;
 
+use winosrust_core::appx;
 use winosrust_core::catalog::Hive;
 use winosrust_core::state::UndoEntry;
 use winosrust_core::undo::{UndoPlan, UndoResult};
@@ -48,6 +49,7 @@ pub fn describe(entry: &UndoEntry) -> String {
         UndoEntry::Assoc { .. } => "Las asociaciones de archivos de antes".to_owned(),
         UndoEntry::SelfInstall { exe, .. } => format!("WinOSRust instalado en {exe}"),
         UndoEntry::Appx { names, .. } => {
+            let names: Vec<&str> = names.iter().map(|n| appx::display(n)).collect();
             format!("Apps preinstaladas quitadas: {}", names.join(", "))
         }
         UndoEntry::App { step, .. } | UndoEntry::Uninstall { step, .. } => {

@@ -9,32 +9,34 @@ import { Page, Content } from "../components/page.slint";
 
 global Ask {
     public pure function text(role: string) -> string {
-        if role == "explorer" {
-            return @tr("¿Cuál abre con Win+E y al abrir carpetas?");
-        }
-        if role == "task-manager" {
-            return @tr("¿Cuál abre con Ctrl+Mayús+Esc?");
-        }
-        if role == "terminal" {
-            return @tr("¿Cuál abre con Ctrl+Alt+T?");
-        }
-        if role == "search" {
-            return @tr("¿Cuál se queda Win+S y Alt+Espacio?");
+        if Wizard.claims-applied {
+            if role == "explorer" {
+                return @tr("¿Cuál abre con Win+E y al abrir carpetas?");
+            }
+            if role == "task-manager" {
+                return @tr("¿Cuál abre con Ctrl+Mayús+Esc?");
+            }
+            if role == "terminal" {
+                return @tr("¿Cuál abre con Ctrl+Alt+T?");
+            }
+            if role == "search" {
+                return @tr("¿Cuál se queda Win+S y Alt+Espacio?");
+            }
+            if role == "clipboard" {
+                return @tr("¿Cuál se queda Win+V?");
+            }
+            if role == "screenshot" {
+                return @tr("¿Cuál se queda ImpPant?");
+            }
+            if role == "recorder" {
+                return @tr("¿Cuál se queda los atajos de grabar?");
+            }
+            if role == "music" {
+                return @tr("¿Cuál se queda las teclas multimedia?");
+            }
         }
         if role == "browser" {
             return @tr("¿Cuál abre los enlaces y los .html?");
-        }
-        if role == "clipboard" {
-            return @tr("¿Cuál se queda Win+V?");
-        }
-        if role == "screenshot" {
-            return @tr("¿Cuál se queda ImpPant?");
-        }
-        if role == "recorder" {
-            return @tr("¿Cuál se queda los atajos de grabar?");
-        }
-        if role == "music" {
-            return @tr("¿Cuál se queda las teclas multimedia?");
         }
         if role == "wallpaper" {
             return @tr("¿Cuál pone el fondo del escritorio?");
@@ -57,7 +59,7 @@ export component Questions inherits Rectangle {
         step: 8;
         icon: Icons.help;
         title: @tr("¿Cuál va primero?");
-        subtitle: @tr("Has elegido varias apps para lo mismo. La primera se queda el atajo; las demás, en «Abrir con».");
+        subtitle: Wizard.claims-applied ? @tr("Has elegido varias apps para lo mismo. La primera se queda el atajo; las demás, en «Abrir con».") : @tr("Has elegido varias apps para lo mismo. Elige cuál prefieres; las demás siguen en «Abrir con».");
         about => {
             Wizard.about();
         }
@@ -103,7 +105,7 @@ export component Questions inherits Rectangle {
                                 Wizard.answer-step(question.role, delta);
                             }
                         }
-                        if question.role == "terminal": DefLine {
+                        if question.role == "terminal" && Wizard.claims-applied: DefLine {
                             windows: false;
                             text: @tr("La «terminal predeterminada» de Windows solo admite Windows Terminal o la consola; el atajo sí puede ser de otra.");
                         }

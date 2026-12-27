@@ -174,7 +174,12 @@ fn moving_the_explorer_releases_the_old_owner_and_claims_the_new_one() {
         .find(|s| s.id == "assoc")
         .expect("assoc");
     assert_eq!(assoc.deps, Vec::<String>::new());
-    assert!(c.plan.manual.is_empty(), "{:?}", c.plan.manual);
+    assert_eq!(
+        c.plan.manual,
+        [
+            "Por ahora se cambian a mano en Configuración › Aplicaciones › Aplicaciones predeterminadas: carpetas → RustyFiles."
+        ]
+    );
 }
 
 #[test]
@@ -186,7 +191,10 @@ fn an_old_owner_without_release_actions_gets_a_note() {
     assert_eq!(step_ids(&c), ["assoc", "summary"]);
     assert_eq!(
         c.plan.manual,
-        vec!["Desactiva el atajo Win+E en Glint: ahora lo usa RustyFiles.".to_string()]
+        [
+            "Por ahora se cambian a mano en Configuración › Aplicaciones › Aplicaciones predeterminadas: carpetas → RustyFiles.",
+            "Desactiva el atajo Win+E en Glint: ahora lo usa RustyFiles.",
+        ]
     );
 }
 

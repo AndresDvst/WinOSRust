@@ -137,6 +137,9 @@ impl RuleError {
             RuleError::Conflict { a, b } => {
                 format!("{} no se puede con {}.", name(cat, a), name(cat, b))
             }
+            RuleError::BadAppx(appx) if is_package_name(appx) => {
+                format!("«{appx}» no está en la lista de apps que se pueden quitar.")
+            }
             RuleError::BadAppx(appx) => format!("«{appx}» no es un nombre de paquete válido."),
             RuleError::UnknownTheme { id, .. } => format!("No se reconoce el tema «{id}»."),
         }

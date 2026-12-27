@@ -112,7 +112,7 @@ export global Steps {
     }
 
     public pure function detail(row: StepRow) -> string {
-        if row.state == StepState.already-done {
+        if row.state == StepState.already-done && row.kind != "appx" {
             return @tr("Ya estaba instalado.");
         }
         if row.state == StepState.skipped && row.because != "" {

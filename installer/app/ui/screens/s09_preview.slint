@@ -121,10 +121,9 @@ component MapCard inherits Rectangle {
 }
 
 component Maps inherits VerticalLayout {
-    property <bool> claims-applied: false;
     spacing: 10px;
     alignment: start;
-    if root.claims-applied: MapCard {
+    if Wizard.claims-applied: MapCard {
         key: "hotkeys";
         title: @tr("Atajos");
         MapTable {
@@ -307,7 +306,7 @@ export component Preview inherits Rectangle {
                             if Wizard.removed-appx != "": WarnLine {
                                 status: Status.warn;
                                 word: @tr("Apps");
-                                text: @tr("Se quitan {}. Se pueden volver a instalar desde la Microsoft Store.", Wizard.removed-appx);
+                                text: @tr("Se quitan {} para todas las cuentas de este PC. Se pueden volver a instalar desde la Microsoft Store.", Wizard.removed-appx);
                                 top-line: Wizard.warnings.length > 0;
                             }
                             if Wizard.reboot-ahead: WarnLine {

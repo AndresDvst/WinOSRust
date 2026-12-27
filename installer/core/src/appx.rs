@@ -35,6 +35,7 @@ pub fn display(package: &str) -> &str {
 pub fn parse_removed(text: &str, names: &[String]) -> Removed {
     let mut ok = Vec::new();
     let mut missing = Vec::new();
+    let mut partial: Vec<(&str, String)> = Vec::new();
     let mut failed: Vec<(&str, String)> = Vec::new();
     for line in text.lines() {
         let mut words = line.trim_start_matches('\u{feff}').trim().splitn(3, ' ');
@@ -43,6 +44,7 @@ pub fn parse_removed(text: &str, names: &[String]) -> Removed {
         match word {
             Some("ok") => ok.push(name),
             Some("missing") => missing.push(name),
+            Some("partial") => partial.push((name, cap(rest, WHY_CAP))),
             Some("failed") => failed.push((name, cap(rest, WHY_CAP))),
             _ => {}
         }
@@ -55,7 +57,16 @@ pub fn parse_removed(text: &str, names: &[String]) -> Removed {
         {
             continue;
         }
-        match failed.iter().find(|(n, _)| n == name) {
+        let failure = failed.iter().find(|(n, _)| n == name);
+        if let (None, Some((_, why))) = (failure, partial.iter().find(|(n, _)| n == name)) {
+            result.removed.push(name.clone());
+            result.failed.push((
+                name.clone(),
+                format!("se quitó para las cuentas actuales, pero no de la imagen: {why}"),
+            ));
+            continue;
+        }
+        match failure {
             Some((_, why)) => result.failed.push((name.clone(), why.clone())),
             None if ok.contains(&name.as_str()) => result.removed.push(name.clone()),
             None if missing.contains(&name.as_str()) => result.missing.push(name.clone()),

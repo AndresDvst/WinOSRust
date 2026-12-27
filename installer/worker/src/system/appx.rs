@@ -24,7 +24,7 @@ fn shown(names: &[String]) -> String {
     names.join(", ")
 }
 
-fn lines(done: &Removed) -> Vec<String> {
+fn line(done: &Removed) -> Option<String> {
     let mut tail = Vec::new();
     if !done.removed.is_empty() {
         tail.push(format!("Quitadas: {}.", shown(&done.removed)));
@@ -43,7 +43,7 @@ fn lines(done: &Removed) -> Vec<String> {
             .collect();
         tail.push(format!("No se pudo quitar {}.", list.join(", ")));
     }
-    tail
+    (!tail.is_empty()).then(|| tail.join(" "))
 }
 
 impl<R: Runner> System<R> {
@@ -127,7 +127,7 @@ impl<R: Runner> System<R> {
                 .tail
                 .push("El script no dejó resultado de las apps de Windows.".to_owned());
         }
-        outcome.tail.extend(lines(&done));
+        outcome.tail.extend(line(&done));
         if !done.removed.is_empty() {
             outcome.undo.push(UndoEntry::Appx {
                 run: run.to_owned(),

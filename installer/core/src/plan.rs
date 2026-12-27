@@ -126,6 +126,26 @@ pub(crate) fn release_note(keys: &[String], loser: &str, owner: &str) -> String 
     )
 }
 
+pub fn assoc_note<'a>(list: &[(String, ItemId)], name: impl Fn(&str) -> Option<&'a str>) -> String {
+    let mut pairs: Vec<String> = Vec::new();
+    for (kind, id) in list {
+        let kind = match kind.as_str() {
+            "http" | "https" => "enlaces",
+            "magnet" => "enlaces magnet",
+            "folders" => "carpetas",
+            other => other,
+        };
+        let pair = format!("{kind} → {}", name(id).unwrap_or(id));
+        if !pairs.contains(&pair) {
+            pairs.push(pair);
+        }
+    }
+    format!(
+        "Por ahora se cambian a mano en Configuración › Aplicaciones › Aplicaciones predeterminadas: {}.",
+        pairs.join(", ")
+    )
+}
+
 pub(crate) fn in_order(mut pending: Vec<Step>) -> Vec<Step> {
     pending.sort_by_key(|s| s.phase);
     let mut out = Vec::with_capacity(pending.len());
@@ -406,6 +426,9 @@ pub(crate) fn build(sel: &Selection, selected: &[&App], owners: &[RoleOwner<'_>]
         }
     }
     if !assoc.is_empty() {
+        manual.push(assoc_note(&assoc, |id| {
+            by_id.get(id).copied().map(|a| a.name.as_str())
+        }));
         steps.push(step(
             "assoc",
             8,

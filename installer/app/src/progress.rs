@@ -69,12 +69,15 @@ impl Board {
             let status = log.status(&step.id);
             let event = last.get(step.id.as_str()).filter(|_| status.is_some());
             row.state = state(status);
-            let drivers = matches!(step.action, StepAction::Drivers(_) | StepAction::DriversAll);
+            let own = matches!(
+                step.action,
+                StepAction::Drivers(_) | StepAction::DriversAll | StepAction::AppxRemove(_)
+            );
             row.detail = match (status, event) {
                 (Some(StepStatus::Failed | StepStatus::Skipped), Some(e)) => {
                     e.tail.last().map(String::as_str).unwrap_or_default().into()
                 }
-                (Some(_), Some(e)) if drivers => {
+                (Some(_), Some(e)) if own => {
                     e.tail.last().map(String::as_str).unwrap_or_default().into()
                 }
                 _ => SharedString::new(),

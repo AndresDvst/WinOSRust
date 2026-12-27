@@ -597,6 +597,10 @@ fn rule_errors_read_well_for_the_gui() {
         RuleError::BadAppx("Microsoft.*".into()).text(&cat),
         "«Microsoft.*» no es un nombre de paquete válido."
     );
+    assert_eq!(
+        RuleError::BadAppx("Microsoft.WindowsStore".into()).text(&cat),
+        "«Microsoft.WindowsStore» no está en la lista de apps que se pueden quitar."
+    );
     let err: &dyn std::error::Error = &conflict;
     assert_eq!(err.to_string(), "smooth conflicts with topbar");
 }

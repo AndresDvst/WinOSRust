@@ -9,7 +9,7 @@ use winosrust_core::args::{
 };
 use winosrust_core::atomic::write_atomic;
 use winosrust_core::catalog::{Catalog, Scope, Source};
-use winosrust_core::plan::{Step, StepAction};
+use winosrust_core::plan::{Step, StepAction, assoc_note};
 use winosrust_core::rules::TweakLevel;
 use winosrust_core::run::StepStatus;
 use winosrust_core::state::UndoEntry;
@@ -109,28 +109,15 @@ pub(crate) fn timed_out(result: CmdResult, limit: Duration) -> Outcome {
 }
 
 fn assoc_by_hand(catalog: &Catalog, list: &[(String, String)]) -> Outcome {
-    let mut pairs: Vec<String> = Vec::new();
-    for (kind, id) in list {
-        let kind = if matches!(kind.as_str(), "http" | "https") {
-            "enlaces"
-        } else {
-            kind
-        };
-        let app = catalog
+    let note = assoc_note(list, |id| {
+        catalog
             .apps
             .iter()
-            .find(|a| &a.id == id)
-            .map_or(id.as_str(), |a| a.name.as_str());
-        let pair = format!("{kind} → {app}");
-        if !pairs.contains(&pair) {
-            pairs.push(pair);
-        }
-    }
+            .find(|a| a.id == id)
+            .map(|a| a.name.as_str())
+    });
     Outcome {
-        tail: vec![format!(
-            "Por ahora se cambian a mano en Configuración › Aplicaciones › Aplicaciones predeterminadas: {}.",
-            pairs.join(", ")
-        )],
+        tail: vec![note],
         ..Outcome::new(StepStatus::Skipped)
     }
 }
