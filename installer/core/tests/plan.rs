@@ -191,6 +191,26 @@ fn posts_split_into_steps_and_manual_tasks() {
 }
 
 #[test]
+fn interface_pieces_explain_how_to_open_them_without_new_steps() {
+    let cat = Catalog::embedded();
+    let ids = ["smooth", "rtaskmgr-win32", "wintools"];
+    let p = plan(&cat, &sel(&ids));
+    assert_eq!(
+        p.manual,
+        strings(&[
+            "Smooth: arranca solo al iniciar sesión. Para verlo ya, cierra sesión y vuelve a entrar, o ábrelo desde Inicio.",
+            "rtaskmgr: ábrelo desde Inicio.",
+            "wintools: sus herramientas se abren desde Inicio; no sustituyen a las de Windows.",
+        ])
+    );
+    assert!(
+        p.steps.iter().all(|s| !s.id.starts_with("post:")),
+        "{:?}",
+        p.steps
+    );
+}
+
+#[test]
 fn associations_go_to_one_step() {
     let cat = Catalog::embedded();
     let p = plan(&cat, &sel(&["paperbat", "brave"]));
@@ -284,7 +304,10 @@ fn losers_without_release_actions_get_a_manual_note() {
     let p = answered(&cat, &["argus", "rtaskmgr-win32"], "task-manager", "argus");
     assert_eq!(
         p.manual,
-        strings(&["Desactiva el atajo Ctrl+Mayús+Esc en rtaskmgr-win32: ahora lo usa Argus."])
+        strings(&[
+            "rtaskmgr: ábrelo desde Inicio.",
+            "Desactiva el atajo Ctrl+Mayús+Esc en rtaskmgr-win32: ahora lo usa Argus.",
+        ])
     );
 }
 

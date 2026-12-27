@@ -115,7 +115,7 @@ export global Steps {
         if row.state == StepState.already-done {
             return @tr("Ya estaba instalado.");
         }
-        if row.state == StepState.skipped {
+        if row.state == StepState.skipped && row.because != "" {
             return @tr("Se saltó: depende de {}.", Steps.named(row.because-kind, row.because));
         }
         return row.detail;

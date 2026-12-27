@@ -121,9 +121,10 @@ component MapCard inherits Rectangle {
 }
 
 component Maps inherits VerticalLayout {
+    property <bool> claims-applied: false;
     spacing: 10px;
     alignment: start;
-    MapCard {
+    if root.claims-applied: MapCard {
         key: "hotkeys";
         title: @tr("Atajos");
         MapTable {
@@ -147,7 +148,7 @@ component Maps inherits VerticalLayout {
             padding-right: 8px;
             DefLine {
                 windows: false;
-                text: @tr("Se aplican en el próximo inicio de sesión. Si alguno no entra, queda como tarea a mano.");
+                text: @tr("Por ahora se cambian a mano; el resumen dice cómo.");
             }
         }
     }

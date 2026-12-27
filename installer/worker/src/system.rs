@@ -108,6 +108,33 @@ pub(crate) fn timed_out(result: CmdResult, limit: Duration) -> Outcome {
     }
 }
 
+fn assoc_by_hand(catalog: &Catalog, list: &[(String, String)]) -> Outcome {
+    let mut pairs: Vec<String> = Vec::new();
+    for (kind, id) in list {
+        let kind = if matches!(kind.as_str(), "http" | "https") {
+            "enlaces"
+        } else {
+            kind
+        };
+        let app = catalog
+            .apps
+            .iter()
+            .find(|a| &a.id == id)
+            .map_or(id.as_str(), |a| a.name.as_str());
+        let pair = format!("{kind} → {app}");
+        if !pairs.contains(&pair) {
+            pairs.push(pair);
+        }
+    }
+    Outcome {
+        tail: vec![format!(
+            "Por ahora se cambian a mano en Configuración › Aplicaciones › Aplicaciones predeterminadas: {}.",
+            pairs.join(", ")
+        )],
+        ..Outcome::new(StepStatus::Skipped)
+    }
+}
+
 pub(crate) fn text_path(path: &Path) -> io::Result<String> {
     path.to_str().map(str::to_owned).ok_or_else(|| {
         io::Error::new(
@@ -570,6 +597,7 @@ impl<R: Runner> Executor for System<R> {
             StepAction::Scoop => return self.scoop_setup(run),
             StepAction::Config { item, actions } => return self.config(run, step, item, actions),
             StepAction::Summary => return Outcome::new(StepStatus::Ok),
+            StepAction::Assoc(list) => return assoc_by_hand(&self.catalog, list),
             StepAction::Install(id) => id,
             StepAction::Drivers(ids) => return self.drivers(run, Some(ids)),
             StepAction::DriversAll => return self.drivers(run, None),

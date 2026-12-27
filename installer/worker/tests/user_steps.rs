@@ -989,16 +989,35 @@ fn a_script_with_the_wrong_hash_or_exit_code_fails() {
 
 #[test]
 fn unknown_steps_still_fail_clearly() {
-    let mut u = user("assoc");
+    let mut u = user("uninstall");
     let out = u.run(&Step {
-        id: "assoc".into(),
+        id: "uninstall".into(),
         phase: 8,
         process: Process::Worker,
-        action: StepAction::Assoc(vec![]),
+        action: StepAction::Uninstall("brave".into()),
         deps: vec![],
     });
     assert_eq!(out.status, StepStatus::Failed);
     assert!(!out.tail.is_empty());
+}
+
+#[test]
+fn associations_are_left_to_the_user_with_the_settings_path() {
+    let mut u = user("assoc");
+    let step = step_of(
+        &plan_for(&["paperbat", "brave"], Themes::default()),
+        "assoc",
+    );
+    let out = u.run(&step);
+    assert_eq!(out.status, StepStatus::Skipped);
+    assert_eq!(
+        out.tail,
+        [
+            "Por ahora se cambian a mano en Configuración › Aplicaciones › Aplicaciones predeterminadas: enlaces → Brave, .html → Brave, .pdf → Paperbat."
+        ]
+    );
+    assert!(out.undo.is_empty());
+    assert!(u.sys.runner.seen.is_empty());
 }
 
 fn rustyrar() -> Step {

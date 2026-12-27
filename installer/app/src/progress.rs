@@ -71,7 +71,7 @@ impl Board {
             row.state = state(status);
             let drivers = matches!(step.action, StepAction::Drivers(_) | StepAction::DriversAll);
             row.detail = match (status, event) {
-                (Some(StepStatus::Failed), Some(e)) => {
+                (Some(StepStatus::Failed | StepStatus::Skipped), Some(e)) => {
                     e.tail.last().map(String::as_str).unwrap_or_default().into()
                 }
                 (Some(_), Some(e)) if drivers => {
