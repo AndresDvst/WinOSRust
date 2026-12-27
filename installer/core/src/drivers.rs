@@ -117,6 +117,7 @@ pub struct Installed {
     pub reboot: bool,
     pub titles: Vec<(String, String)>,
     pub skipped_firmware: bool,
+    pub manual: Vec<(String, String)>,
 }
 
 pub fn update_id(text: &str) -> Option<String> {
@@ -206,9 +207,9 @@ pub fn parse_search(code: Option<i32>, bytes: &[u8], tail: &[String]) -> Search 
             },
             problem: u.problem,
             manual: match u.manual.trim() {
-                "input" => "input".to_owned(),
+                "" => String::new(),
                 "eula" => "eula".to_owned(),
-                _ => String::new(),
+                _ => "input".to_owned(),
             },
         });
     }
@@ -228,6 +229,7 @@ pub fn parse_install(text: &str, chosen: Option<&[String]>) -> Installed {
     let mut found = Vec::new();
     let mut ok = Vec::new();
     let mut failed: Vec<(String, String)> = Vec::new();
+    let mut manual: Vec<(String, String)> = Vec::new();
     let mut titles: Vec<(String, String)> = Vec::new();
     let mut reboot = false;
     let mut skipped_firmware = false;
@@ -241,6 +243,7 @@ pub fn parse_install(text: &str, chosen: Option<&[String]>) -> Installed {
             (Some("found"), Some(id)) => found.push(id),
             (Some("ok"), Some(id)) => ok.push(id),
             (Some("failed"), Some(id)) => failed.push((id, rest.to_owned())),
+            (Some("manual"), Some(id)) => manual.push((id, rest.to_owned())),
             (Some("title"), Some(id)) if !rest.is_empty() => {
                 titles.push((id, cap(rest, TITLE_CAP)))
             }
@@ -256,8 +259,10 @@ pub fn parse_install(text: &str, chosen: Option<&[String]>) -> Installed {
         ..Installed::default()
     };
     for id in &target {
+        let by_hand = manual.iter().find(|(m, _)| m == id);
         match failed.iter().find(|(f, _)| f == id) {
             Some(hit) => result.failed.push(hit.clone()),
+            None if by_hand.is_some() => result.manual.extend(by_hand.cloned()),
             None if ok.contains(id) => result.ok.push(id.clone()),
             None => result.failed.push((id.clone(), String::new())),
         }
@@ -460,6 +465,7 @@ pub fn entries(found: Option<&[DriverUpdate]>, pnp: &[PnpDevice]) -> Vec<Entry> 
                 group: device.map_or(Group::Other, |d| group(&d.class)),
                 name: device.map_or_else(|| card_name(u), device_name),
                 detail: match by_hand {
+                    Some(text) if firmware => format!("{FIRMWARE} {text}"),
                     Some(text) => text.to_owned(),
                     None if firmware => FIRMWARE.to_owned(),
                     None => card_detail(u),

@@ -311,6 +311,22 @@ fn installing_everything_sends_no_ids_and_names_what_went_in() {
 }
 
 #[test]
+fn installing_everything_lists_drivers_to_install_by_hand_without_failing() {
+    let text = format!(
+        "found {NV}\r\ntitle {NV} TP-LINK - Android Bootloader Interface\r\nfound {RT}\r\ntitle {RT} MediaTek - Ports\r\nmanual {NV} input\r\nmanual {RT} eula\r\n"
+    );
+    let (mut s, dir) = system(shell(0, &text));
+    let out = s.run("r1", &all(), &attempt(&dir));
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    assert_eq!(
+        out.tail,
+        [
+            "Sin instalar, instálalos a mano: TP-LINK - Android Bootloader Interface (necesita que lo instales a mano desde Windows Update), MediaTek - Ports (hay que aceptar su licencia)."
+        ]
+    );
+}
+
+#[test]
 fn drivers_windows_update_no_longer_offers_end_ok_with_a_clear_note() {
     let (mut s, dir) = system(shell(0, &format!("found {RT}\r\n")));
     let out = s.run("r1", &drivers(&[NV, GONE]), &attempt(&dir));

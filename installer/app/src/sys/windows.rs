@@ -179,6 +179,7 @@ impl Host for WindowsHost {
             self.user_root.clone(),
         );
         system.settings = Some(Box::new(WinSettings));
+        system.machine = Some(self.machine.clone());
         system.user = user_roots().ok().map(|roots| UserDirs {
             roots,
             elevated: elevated().unwrap_or(true),

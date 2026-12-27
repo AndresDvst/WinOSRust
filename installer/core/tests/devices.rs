@@ -211,7 +211,7 @@ fn updates_windows_installs_only_by_hand_are_shown_but_cannot_be_ticked() {
         panic!("search")
     };
     let manual: Vec<&str> = list.iter().map(|u| u.manual.as_str()).collect();
-    assert_eq!(manual, ["input", "eula", ""]);
+    assert_eq!(manual, ["input", "eula", "input"]);
     let got = entries(Some(&list), &[]);
     let shown: Vec<(&str, bool, &str)> = got
         .iter()
@@ -222,9 +222,26 @@ fn updates_windows_installs_only_by_hand_are_shown_but_cannot_be_ticked() {
         [
             (NV, true, BY_HAND),
             (RT, true, LICENSE),
-            (FW, false, "Nuevo: 1.0")
+            (FW, true, BY_HAND)
         ]
     );
+    let firmware = DriverUpdate {
+        class: "Firmware".into(),
+        manual: "eula".into(),
+        ..list[2].clone()
+    };
+    let got = entries(Some(&[firmware]), &[]);
+    assert!(got[0].firmware && got[0].info);
+    assert_eq!(got[0].detail, format!("{FIRMWARE} {LICENSE}"));
+    let Search::Found(plain) = parse_search(
+        Some(0),
+        format!("[{{\"id\":\"{FW}\",\"title\":\"Intel - System - 1.0\",\"manual\":\" \"}}]")
+            .as_bytes(),
+        &[],
+    ) else {
+        panic!("search")
+    };
+    assert_eq!(plain[0].manual, "");
 }
 
 #[test]

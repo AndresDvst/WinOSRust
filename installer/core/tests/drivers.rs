@@ -137,6 +137,7 @@ fn the_install_result_lists_what_went_in_and_asks_for_a_reboot() {
             reboot: true,
             titles: vec![],
             skipped_firmware: false,
+            manual: vec![],
         }
     );
     let text = format!(
@@ -151,6 +152,7 @@ fn the_install_result_lists_what_went_in_and_asks_for_a_reboot() {
             reboot: false,
             titles: vec![(NV.to_owned(), "NVIDIA - Display - 32.0.15.6094".to_owned())],
             skipped_firmware: false,
+            manual: vec![],
         }
     );
     assert_eq!(
@@ -179,6 +181,11 @@ fn installing_everything_takes_every_driver_found() {
     assert_eq!(done.ok, vec![NV.to_owned()]);
     assert_eq!(done.failed, vec![(RT.to_owned(), "eula".to_owned())]);
     assert!(done.missing.is_empty());
+    let text = format!("found {NV}\r\nfound {RT}\r\nok {NV}\r\nmanual {RT} input\r\n");
+    let done = parse_install(&text, None);
+    assert_eq!(done.ok, vec![NV.to_owned()]);
+    assert!(done.failed.is_empty());
+    assert_eq!(done.manual, vec![(RT.to_owned(), "input".to_owned())]);
     assert_eq!(parse_install("", None), Installed::default());
     let long = format!(
         "found {NV}\r\ntitle {NV} {}\r\nok {NV}\r\n",
@@ -228,6 +235,18 @@ fn the_search_marks_what_windows_update_cannot_install_quietly() {
     );
     assert_eq!(why_failed("eula"), "hay que aceptar su licencia");
     assert_eq!(why_failed("0x80240022"), "0x80240022");
+}
+
+#[test]
+fn installing_everything_leaves_what_needs_a_person_as_manual_not_failed() {
+    let branch = INSTALL_SCRIPT
+        .split("Write-Result (\"title $id \"")
+        .nth(1)
+        .and_then(|rest| rest.split("[void]$chosen.Add($u)").next())
+        .expect("manual branch");
+    assert!(branch.contains("$word = if ($all) { 'manual' } else { 'failed' }"));
+    assert!(branch.contains("Write-Result \"$word $id eula\""));
+    assert!(branch.contains("Write-Result \"$word $id input\""));
 }
 
 #[test]

@@ -36,6 +36,7 @@ pub const TWEAKS_JOB: &str = "tweaks-job.json";
 pub const TWEAKS_RESULT: &str = "tweaks-result.txt";
 pub const WINUTIL_USED: &str = "winutil-used.json";
 const RESULT_CAP: u64 = 64 << 10;
+const SCOPE_RETRY: &str = "Winget no deja instalarlo solo para tu usuario desde administrador; se reintentó para todo el equipo.";
 
 pub const FAMILY: &str = "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe";
 const PACKAGE: &str = "Microsoft.DesktopAppInstaller_";
@@ -86,6 +87,7 @@ pub struct System<R: Runner> {
     pub dirs: Option<Dirs>,
     pub user: Option<UserDirs>,
     pub settings: Option<Box<dyn Settings + Send>>,
+    pub machine: Option<PathBuf>,
     refreshed: bool,
 }
 
@@ -167,16 +169,20 @@ fn keep_for_undo(undo_dir: &Path, winutil: &str, parts: [(Pass, &Value); 2]) -> 
     write_atomic(&file, &serde_json::to_vec_pretty(&used).map_err(bad)?)
 }
 
-pub(crate) fn read_result(path: &Path, ids: &[String]) -> io::Result<(Vec<String>, Vec<String>)> {
+type Ran = (Vec<String>, Vec<String>, Vec<String>);
+
+pub(crate) fn read_result(path: &Path, ids: &[String]) -> io::Result<Ran> {
     let bytes = read_optional(path, RESULT_CAP)?.unwrap_or_default();
     let mut started = Vec::new();
     let mut ok = Vec::new();
     let mut failed = Vec::new();
+    let mut no_defender = Vec::new();
     for line in String::from_utf8_lossy(&bytes).lines() {
         let (into, id) = match line.trim().split_once(' ') {
             Some(("start", id)) => (&mut started, id),
             Some(("ok", id)) => (&mut ok, id),
             Some(("failed", id)) => (&mut failed, id),
+            Some(("nodefender", id)) => (&mut no_defender, id),
             _ => continue,
         };
         if ids.iter().any(|i| i == id) && !into.iter().any(|i: &String| i == id) {
@@ -184,7 +190,15 @@ pub(crate) fn read_result(path: &Path, ids: &[String]) -> io::Result<(Vec<String
         }
     }
     ok.retain(|id| started.contains(id) && !failed.contains(id));
-    Ok((started, ok))
+    Ok((started, ok, no_defender))
+}
+
+fn saved_for_user(machine: Option<&Path>, winutil: &str, ids: &[String]) -> bool {
+    let used = machine
+        .and_then(|m| read_optional(&m.join("undo").join(WINUTIL_USED), FILE_CAP).ok()?)
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    ids.is_empty()
+        || used.is_some_and(|used| ids.iter().all(|id| used[winutil]["user"].get(id).is_some()))
 }
 
 impl<R: Runner> System<R> {
@@ -205,6 +219,7 @@ impl<R: Runner> System<R> {
             dirs: None,
             user: None,
             settings: None,
+            machine: None,
             refreshed: false,
         }
     }
@@ -289,6 +304,11 @@ impl<R: Runner> System<R> {
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect();
+        if pass == Pass::User && !saved_for_user(self.machine.as_deref(), &levels.winutil, &ids) {
+            return Outcome::failed(
+                "No se aplicaron los ajustes de tu usuario: la parte de administrador no guardó cómo deshacerlos.",
+            );
+        }
         let run_dir = machine_run(&self.work, run);
         let prepared = self.scripts(run).and_then(|dir| {
             let job_file = dir.join(TWEAKS_JOB);
@@ -321,10 +341,11 @@ impl<R: Runner> System<R> {
         };
         let cmd = powershell(&self.root, &script, &args);
         let result = self.runner.run(&cmd, INSTALL_TIMEOUT);
-        let (started, ok, unread) = match read_result(&result_file, &ids) {
-            Ok((started, ok)) => (started, ok, None),
+        let (started, ok, no_defender, unread) = match read_result(&result_file, &ids) {
+            Ok((started, ok, no_defender)) => (started, ok, no_defender, None),
             Err(err) => (
                 ids.clone(),
+                Vec::new(),
                 Vec::new(),
                 Some(format!(
                     "No se pudo leer el resultado de los ajustes: {err}. Se guardan todos para poder deshacerlos."
@@ -373,6 +394,18 @@ impl<R: Runner> System<R> {
             .map(|t| t.name.as_str())
             .collect();
         outcome.tail.extend(unread);
+        outcome.tail.extend(
+            levels
+                .level(level)
+                .into_iter()
+                .filter(|t| no_defender.contains(&t.id))
+                .map(|t| {
+                    format!(
+                        "Defender no está en este PC: se saltó su parte de «{}».",
+                        t.name
+                    )
+                }),
+        );
         if !missed.is_empty() {
             outcome.status = StepStatus::Failed;
             outcome.tail.push(format!(
@@ -458,11 +491,24 @@ impl<R: Runner> System<R> {
         if let Some(machine) = winget_install_machine(&winget, src)
             && result.code.is_some_and(user_scope_refused)
         {
+            let mut tail = std::mem::take(&mut result.tail);
+            tail.push(SCOPE_RETRY.to_owned());
             result = match self.runner.run(&machine, INSTALL_TIMEOUT) {
-                Err(err) => return launch_failed(&machine, &err),
-                Ok(result) if result.timed_out => return timed_out(result, INSTALL_TIMEOUT),
-                Ok(result) => result,
+                Err(err) => {
+                    tail.extend(launch_failed(&machine, &err).tail);
+                    return Outcome {
+                        tail,
+                        ..Outcome::new(StepStatus::Failed)
+                    };
+                }
+                Ok(retry) => CmdResult {
+                    tail: [tail, retry.tail].concat(),
+                    ..retry
+                },
             };
+            if result.timed_out {
+                return timed_out(result, INSTALL_TIMEOUT);
+            }
         }
         let Some(code) = result.code else {
             return Outcome {

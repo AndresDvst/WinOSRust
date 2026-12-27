@@ -31,6 +31,7 @@ struct Shell {
     fail: Vec<String>,
     stop_after: Option<usize>,
     result_dir: bool,
+    no_defender: Vec<String>,
     seen: Vec<Cmd>,
 }
 
@@ -56,6 +57,9 @@ impl Runner for Shell {
                 .enumerate()
             {
                 lines.push_str(&format!("start {id}\r\n"));
+                if self.no_defender.iter().any(|f| f == id) {
+                    lines.push_str(&format!("nodefender {id}\r\nnodefender {id}\r\n"));
+                }
                 if self.stop_after.is_some_and(|stop| n >= stop) {
                     break;
                 }
@@ -206,13 +210,56 @@ fn a_missing_defender_cmdlet_is_a_warning_and_not_a_failed_tweak() {
         .nth(1)
         .and_then(|rest| rest.split("\n$sync").next())
         .expect("the script answers commands that are not found");
-    assert!(hook.contains("$Name -like '*-Mp*'"));
+    assert!(hook.contains("$Name -match '^(Get|Set|Add|Remove|Update|Start)-Mp[A-Z]'"));
+    assert!(hook.contains("-not (Get-Service -Name 'WinDefend' -ErrorAction SilentlyContinue)"));
+    assert!(hook.contains("\"nodefender $global:WinOSRustTweak\""));
     assert!(hook.contains("$Lookup.CommandScriptBlock"));
     assert!(hook.contains("Write-WinUtilLog -Level 'WARN'"));
     assert!(!hook.contains("'ERROR'"));
     let loop_at = TWEAKS_SCRIPT.find("foreach ($id in $ids)").expect("loop");
     let hook_at = TWEAKS_SCRIPT.find("CommandNotFoundAction").expect("hook");
     assert!(hook_at < loop_at);
+    assert!(TWEAKS_SCRIPT[loop_at..].contains("$global:WinOSRustTweak = $id"));
+}
+
+#[test]
+fn a_tweak_whose_defender_part_was_skipped_says_so_in_the_tail() {
+    let levels = TweakLevels::embedded();
+    let machine = pass_ids(TweakLevel::Medio, Pass::Machine);
+    let name = |id: &str| {
+        levels
+            .level(TweakLevel::Medio)
+            .into_iter()
+            .find(|t| t.id == id)
+            .map(|t| t.name.clone())
+            .expect("name")
+    };
+    let note = format!(
+        "Defender no está en este PC: se saltó su parte de «{}».",
+        name(&machine[0])
+    );
+    let (mut s, dir) = system(Shell {
+        code: Some(0),
+        no_defender: vec![machine[0].clone()],
+        ..Shell::default()
+    });
+    let out = run(&mut s, &dir, &tweaks(TweakLevel::Medio));
+    assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
+    assert_eq!(out.tail, ["done".to_owned(), note.clone()]);
+
+    let (mut s, dir) = system(Shell {
+        code: Some(1),
+        no_defender: vec![machine[0].clone()],
+        fail: vec![machine[1].clone()],
+        ..Shell::default()
+    });
+    let out = run(&mut s, &dir, &tweaks(TweakLevel::Medio));
+    assert_eq!(out.status, StepStatus::Failed);
+    assert_eq!(out.tail.iter().filter(|l| **l == note).count(), 1);
+    assert_eq!(
+        out.tail.last(),
+        Some(&format!("No se aplicaron: {}.", name(&machine[1])))
+    );
 }
 
 #[test]
@@ -292,8 +339,11 @@ fn the_elevated_pass_runs_only_its_part_with_the_resolved_winget() {
 
 #[test]
 fn the_user_pass_runs_from_the_user_folder_and_keeps_no_machine_files() {
+    let (mut admin, machine_dir) = system(ok_shell());
+    run(&mut admin, &machine_dir, &tweaks(TweakLevel::Medio));
     let dir = folder();
     let mut s = system_in(ok_shell(), dir.clone());
+    s.machine = Some(machine_dir);
     let out = run(&mut s, &dir, &user_tweaks(TweakLevel::Medio));
     assert_eq!(out.status, StepStatus::Ok, "{:?}", out.tail);
     let cmd = &s.runner.seen[0];
@@ -337,6 +387,7 @@ fn applied_tweaks_leave_undo_entries_and_the_definitions_of_both_passes() {
 
     let user_dir = folder();
     let mut gui = system_in(ok_shell(), user_dir.clone());
+    gui.machine = Some(dir.clone());
     let user_out = run(&mut gui, &user_dir, &user_tweaks(TweakLevel::Medio));
 
     let medio = Selection {
@@ -496,4 +547,34 @@ fn an_unreadable_result_still_leaves_every_id_for_undo() {
         "{:?}",
         out.tail
     );
+}
+
+#[test]
+fn the_user_pass_applies_nothing_when_the_admin_pass_did_not_keep_its_undo() {
+    let saved_only_machine = r#"{"26.12.13": {"machine": {}}}"#;
+    for used in [None, Some("{not json"), Some(saved_only_machine)] {
+        let machine_dir = machine();
+        if let Some(text) = used {
+            fs::write(machine_dir.join("undo").join(WINUTIL_USED), text).expect("used");
+        }
+        let dir = folder();
+        let mut s = system_in(ok_shell(), dir.clone());
+        s.machine = Some(machine_dir);
+        let out = run(&mut s, &dir, &user_tweaks(TweakLevel::Medio));
+        assert_eq!(out.status, StepStatus::Failed, "{used:?}");
+        assert!(s.runner.seen.is_empty(), "{used:?}");
+        assert!(out.undo.is_empty(), "{used:?}");
+        assert!(!scripts(&dir).join(TWEAKS_JOB).exists(), "{used:?}");
+        assert_eq!(
+            out.tail,
+            [
+                "No se aplicaron los ajustes de tu usuario: la parte de administrador no guardó cómo deshacerlos."
+            ]
+        );
+    }
+    let dir = folder();
+    let mut s = system_in(ok_shell(), dir.clone());
+    let out = run(&mut s, &dir, &user_tweaks(TweakLevel::Medio));
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(s.runner.seen.is_empty());
 }

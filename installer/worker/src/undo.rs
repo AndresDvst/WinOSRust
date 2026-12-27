@@ -205,7 +205,7 @@ impl<R: Runner, S: Settings> Undoer<R, S> {
         let (script, args, result_file) = prepared
             .map_err(|err| io_text("No se pudo preparar el deshacer de los ajustes", &err))?;
         let ran = self.command(&powershell(&self.root, &script, &args));
-        let (_, ok) = read_result(&result_file, ids)
+        let (_, ok, _) = read_result(&result_file, ids)
             .map_err(|err| io_text("No se pudo leer el resultado de WinUtil", &err))?;
         let missed: Vec<&String> = ids.iter().filter(|id| !ok.contains(id)).collect();
         match (ran, missed.is_empty()) {

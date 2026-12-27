@@ -36,9 +36,12 @@ function Restart-WinOSRustExplorer {
     }
 }
 
+$global:WinOSRustResult = $Result
+$global:WinOSRustTweak = ''
 $ExecutionContext.InvokeCommand.CommandNotFoundAction = {
     param($Name, $Lookup)
-    if ($Name -like '*-Mp*') {
+    if ($Name -match '^(Get|Set|Add|Remove|Update|Start)-Mp[A-Z]' -and -not (Get-Service -Name 'WinDefend' -ErrorAction SilentlyContinue)) {
+        Add-Content -LiteralPath $global:WinOSRustResult -Value "nodefender $global:WinOSRustTweak" -Encoding Ascii -ErrorAction SilentlyContinue
         $Lookup.CommandScriptBlock = {
             Write-WinUtilLog -Level 'WARN' -Component 'Script' -Message 'Microsoft Defender is not on this PC; its part of the tweak does not apply.'
         }
@@ -59,6 +62,7 @@ if ($Undo) {
 $failed = 0
 foreach ($id in $ids) {
     Add-Content -LiteralPath $Result -Value "start $id" -Encoding Ascii -ErrorAction Stop
+    $global:WinOSRustTweak = $id
     $before = [int]$global:WinUtilJobErrorCount
     $ok = $true
     try {

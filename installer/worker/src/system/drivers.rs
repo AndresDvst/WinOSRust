@@ -161,7 +161,11 @@ impl<R: Runner> System<R> {
                 done.missing.len()
             ));
         }
-        if chosen.is_none() && done.ok.is_empty() && done.failed.is_empty() {
+        if chosen.is_none()
+            && done.ok.is_empty()
+            && done.failed.is_empty()
+            && done.manual.is_empty()
+        {
             outcome.tail.push(if done.skipped_firmware {
                 "Windows Update no ofrece ningún driver nuevo (el firmware no se instala aquí)."
                     .to_owned()
@@ -170,6 +174,17 @@ impl<R: Runner> System<R> {
             });
         }
         outcome.tail.extend(installed_line(&done));
+        if !done.manual.is_empty() {
+            let list: Vec<String> = done
+                .manual
+                .iter()
+                .map(|(id, why)| format!("{} ({})", title(&done, id), why_failed(why)))
+                .collect();
+            outcome.tail.push(format!(
+                "Sin instalar, instálalos a mano: {}.",
+                list.join(", ")
+            ));
+        }
         if !done.failed.is_empty() {
             let list: Vec<String> = done
                 .failed

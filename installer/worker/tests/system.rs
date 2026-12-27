@@ -160,6 +160,20 @@ fn a_user_scope_refusal_from_the_admin_side_retries_once_for_the_whole_machine()
     let out = s.run("r1", &install("argus"), &fresh());
     assert_eq!(out.status, StepStatus::Failed);
     assert_eq!(scopes(&s), [false, true]);
+    let note = "Winget no deja instalarlo solo para tu usuario desde administrador; se reintentó para todo el equipo.";
+    let exit = format!("exit {refused}");
+    assert_eq!(out.tail[..3], [exit.as_str(), note, exit.as_str()]);
+
+    let mut s = system(vec![
+        Ok(done(0)),
+        Ok(done(missing)),
+        Ok(done(refused)),
+        Err(io::Error::other("no such file")),
+    ]);
+    let out = s.run("r1", &install("argus"), &fresh());
+    assert_eq!(out.status, StepStatus::Failed);
+    assert_eq!(out.tail[..2], [exit.as_str(), note]);
+    assert!(out.tail[2].contains("no such file"), "{:?}", out.tail);
 
     let hash = code_of("APPINSTALLER_CLI_ERROR_INSTALLER_HASH_MISMATCH");
     let mut s = system(vec![Ok(done(0)), Ok(done(missing)), Ok(done(hash))]);

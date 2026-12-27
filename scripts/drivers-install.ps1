@@ -31,10 +31,11 @@ foreach ($u in $found.Updates) {
     if (-not ($all -or $ids -contains $id)) {
         continue
     }
+    $word = if ($all) { 'manual' } else { 'failed' }
     if (-not $u.EulaAccepted) {
-        Write-Result "failed $id eula"
+        Write-Result "$word $id eula"
     } elseif ($u.InstallationBehavior.CanRequestUserInput) {
-        Write-Result "failed $id input"
+        Write-Result "$word $id input"
     } else {
         [void]$chosen.Add($u)
     }
