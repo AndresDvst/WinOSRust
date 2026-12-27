@@ -156,7 +156,7 @@ fn shown(c: &char) -> bool {
         )
 }
 
-fn cap(text: &str, max: usize) -> String {
+pub(crate) fn cap(text: &str, max: usize) -> String {
     let text: String = text.chars().filter(shown).collect();
     text.trim().chars().take(max).collect()
 }

@@ -515,12 +515,12 @@ fn only_new_appx_names_are_removed() {
     let mut before = sel(&[], &[]);
     before.appx_remove = BTreeSet::from(["Microsoft.BingNews".to_string()]);
     let mut after = before.clone();
-    after.appx_remove.insert("Microsoft.ZuneMusic".to_string());
+    after.appx_remove.insert("Clipchamp.Clipchamp".to_string());
     let c = changes(&cat, &applied(&cat, &before), &after);
     assert_eq!(step_ids(&c), ["restore", "appx-remove", "summary"]);
     assert_eq!(
         c.plan.steps[1].action,
-        StepAction::AppxRemove(vec!["Microsoft.ZuneMusic".to_string()])
+        StepAction::AppxRemove(vec!["Clipchamp.Clipchamp".to_string()])
     );
 }
 

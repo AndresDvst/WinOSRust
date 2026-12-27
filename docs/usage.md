@@ -23,7 +23,7 @@ irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/run.ps1 | i
 
 ### Deshacer
 
-Para deshacer los ajustes, las piezas de WinRust, las asociaciones y las apps que WinOSRust instaló por su cuenta (las de winget, las de la Microsoft Store y el punto de restauración se quedan). El exe abre «Deshacer» con la lista de lo que se revierte y de lo que no se puede deshacer, y no toca nada hasta que confirmas. Primero revierte lo de tu cuenta sin permisos de administrador y después pide permiso para lo del equipo; lo de tu cuenta nunca se ejecuta como administrador. Lo que hizo otra cuenta de Windows solo se deshace desde esa cuenta. Lee solo el registro de deshacer de `%ProgramData%\WinOSRust\undo`, no el catálogo. Comando todavía no disponible, llegará con la primera versión firmada:
+Para deshacer los ajustes, las piezas de WinRust, las asociaciones y las apps que WinOSRust instaló por su cuenta (las de winget, las de la Microsoft Store y el punto de restauración se quedan). El exe abre «Deshacer» con la lista de lo que se revierte y de lo que no se puede deshacer, y no toca nada hasta que confirmas. Las apps de Windows que WinOSRust quitó no vuelven con Deshacer: reinstálalas desde la Microsoft Store. Primero revierte lo de tu cuenta sin permisos de administrador y después pide permiso para lo del equipo; lo de tu cuenta nunca se ejecuta como administrador. Lo que hizo otra cuenta de Windows solo se deshace desde esa cuenta. Lee solo el registro de deshacer de `%ProgramData%\WinOSRust\undo`, no el catálogo. Comando todavía no disponible, llegará con la primera versión firmada:
 
 ```powershell
 irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/revert.ps1 | iex
@@ -79,7 +79,7 @@ irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/run.ps1 | i
 
 ### Undo
 
-WinOSRust can revert the tweaks, the WinRust components, the file associations and the apps it installed on its own (the apps from winget or the Microsoft Store and the restore point stay). The exe opens «Deshacer» (Undo) with the list of what will be reverted and what cannot be undone, and it changes nothing until you confirm. It first reverts your account's changes without administrator rights, then asks for permission for the machine-wide ones; your account's part never runs as administrator. What another Windows account did can only be undone from that account. It reads only the undo record in `%ProgramData%\WinOSRust\undo`, not the catalog. Not available yet, it comes with the first signed release:
+WinOSRust can revert the tweaks, the WinRust components, the file associations and the apps it installed on its own (the apps from winget or the Microsoft Store and the restore point stay). The exe opens «Deshacer» (Undo) with the list of what will be reverted and what cannot be undone, and it changes nothing until you confirm. The built-in Windows apps WinOSRust removed do not come back with Undo: reinstall them from the Microsoft Store. It first reverts your account's changes without administrator rights, then asks for permission for the machine-wide ones; your account's part never runs as administrator. What another Windows account did can only be undone from that account. It reads only the undo record in `%ProgramData%\WinOSRust\undo`, not the catalog. Not available yet, it comes with the first signed release:
 
 ```powershell
 irm https://github.com/AndresDvst/WinOSRust/releases/latest/download/revert.ps1 | iex

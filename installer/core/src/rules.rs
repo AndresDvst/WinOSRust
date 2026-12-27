@@ -3,6 +3,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::appx;
 use crate::catalog::{App, Catalog, Hardware, Role, RoleMode, Source, Status};
 use crate::plan::{self, Plan, RoleOwner};
 
@@ -399,7 +400,7 @@ fn evaluate<'c>(cat: &'c Catalog, sel: &Selection, env: &'c Env) -> Eval<'c> {
         .chain(
             sel.appx_remove
                 .iter()
-                .filter(|n| !is_package_name(n))
+                .filter(|n| !is_package_name(n) || !appx::removable(n))
                 .map(|n| RuleError::BadAppx(n.clone())),
         )
         .chain(unknown_themes(cat, &sel.themes))

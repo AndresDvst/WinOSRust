@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use slint::{ModelRc, SharedString, VecModel};
+use winosrust_core::appx::REMOVABLE;
 use winosrust_core::catalog::Hardware;
 use winosrust_core::drivers::DriverUpdate;
 use winosrust_core::hw::{Device, PnpDevice, devices as devices_from, vendors_of};
@@ -130,22 +131,14 @@ pub fn levels() -> Vec<Level> {
 }
 
 pub fn appx() -> Vec<Appx> {
-    [
-        ("Noticias", "Microsoft.BingNews"),
-        ("Clima", "Microsoft.BingWeather"),
-        ("Solitario", "Microsoft.MicrosoftSolitaireCollection"),
-        ("Clipchamp", "Clipchamp.Clipchamp"),
-        ("Copilot", "Microsoft.Copilot"),
-        ("Calculadora", "Microsoft.WindowsCalculator"),
-        ("Notas rápidas", "Microsoft.MicrosoftStickyNotes"),
-    ]
-    .into_iter()
-    .map(|(name, package)| Appx {
-        name: name.into(),
-        package: package.into(),
-        checked: false,
-    })
-    .collect()
+    REMOVABLE
+        .iter()
+        .map(|(name, package)| Appx {
+            name: (*name).into(),
+            package: (*package).into(),
+            checked: false,
+        })
+        .collect()
 }
 
 pub fn devices() -> Vec<Device> {

@@ -1,3 +1,4 @@
+pub mod appx;
 pub mod args;
 pub mod assoc;
 pub mod atomic;

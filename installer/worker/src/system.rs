@@ -26,6 +26,7 @@ use crate::install::{Install, self_install};
 use crate::installers::Dirs;
 use crate::process::{CmdResult, Runner};
 
+pub mod appx;
 pub mod drivers;
 
 pub const TAIL: usize = 3;
@@ -572,6 +573,7 @@ impl<R: Runner> Executor for System<R> {
             StepAction::Install(id) => id,
             StepAction::Drivers(ids) => return self.drivers(run, Some(ids)),
             StepAction::DriversAll => return self.drivers(run, None),
+            StepAction::AppxRemove(names) => return self.appx(run, &step.id, names),
             _ => {
                 return Outcome::failed("Este paso llega en una versión posterior de WinOSRust.");
             }

@@ -549,8 +549,27 @@ fn appx_removals_must_be_plain_package_names() {
         );
     }
     let mut s = sel(&[]);
-    s.appx_remove = BTreeSet::from(["Microsoft.Bing_News-1".to_string()]);
+    s.appx_remove = BTreeSet::from(["Microsoft.BingNews".to_string()]);
     assert!(plan(&cat, &s).steps.iter().any(|s| s.id == "appx-remove"));
+}
+
+#[test]
+fn appx_removals_must_be_on_the_list() {
+    let cat = Catalog::embedded();
+    for bad in [
+        "Microsoft.WindowsStore",
+        "Microsoft.DesktopAppInstaller",
+        "Microsoft.Bing_News-1",
+        "microsoft.bingnews",
+    ] {
+        let mut s = sel(&[]);
+        s.appx_remove = BTreeSet::from([bad.to_string()]);
+        assert_eq!(
+            errors(&cat, &s),
+            vec![RuleError::BadAppx(bad.into())],
+            "{bad:?}"
+        );
+    }
 }
 
 #[test]
