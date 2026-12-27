@@ -193,12 +193,19 @@ pub(crate) fn read_result(path: &Path, ids: &[String]) -> io::Result<Ran> {
     Ok((started, ok, no_defender))
 }
 
-fn saved_for_user(machine: Option<&Path>, winutil: &str, ids: &[String]) -> bool {
+fn saved_for_user(machine: Option<&Path>, run: &str, winutil: &str, ids: &[String]) -> bool {
+    let ran = machine.is_some_and(|m| {
+        machine_run(m, run)
+            .join(SCRIPTS)
+            .join(TWEAKS_RESULT)
+            .is_file()
+    });
     let used = machine
         .and_then(|m| read_optional(&m.join("undo").join(WINUTIL_USED), FILE_CAP).ok()?)
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
     ids.is_empty()
-        || used.is_some_and(|used| ids.iter().all(|id| used[winutil]["user"].get(id).is_some()))
+        || ran
+            && used.is_some_and(|used| ids.iter().all(|id| used[winutil]["user"].get(id).is_some()))
 }
 
 impl<R: Runner> System<R> {
@@ -304,7 +311,9 @@ impl<R: Runner> System<R> {
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect();
-        if pass == Pass::User && !saved_for_user(self.machine.as_deref(), &levels.winutil, &ids) {
+        if pass == Pass::User
+            && !saved_for_user(self.machine.as_deref(), run, &levels.winutil, &ids)
+        {
             return Outcome::failed(
                 "No se aplicaron los ajustes de tu usuario: la parte de administrador no guardó cómo deshacerlos.",
             );

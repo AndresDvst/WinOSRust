@@ -578,3 +578,30 @@ fn the_user_pass_applies_nothing_when_the_admin_pass_did_not_keep_its_undo() {
     assert_eq!(out.status, StepStatus::Failed);
     assert!(s.runner.seen.is_empty());
 }
+
+#[test]
+fn the_user_pass_applies_nothing_when_only_an_earlier_run_kept_the_undo() {
+    let (mut admin, machine_dir) = system(ok_shell());
+    let earlier = machine_dir.join("runs").join("r0");
+    fs::create_dir_all(&earlier).expect("r0");
+    let attempt = Attempt::new(earlier.join("attempts"), "tweaks");
+    let first = admin.run("r0", &tweaks(TweakLevel::Medio), &attempt);
+    assert_eq!(first.status, StepStatus::Ok, "{:?}", first.tail);
+    assert!(machine_dir.join("undo").join(WINUTIL_USED).is_file());
+    assert!(!scripts(&machine_dir).join(TWEAKS_RESULT).exists());
+
+    let dir = folder();
+    let mut s = system_in(ok_shell(), dir.clone());
+    s.machine = Some(machine_dir);
+    let out = run(&mut s, &dir, &user_tweaks(TweakLevel::Medio));
+    assert_eq!(out.status, StepStatus::Failed);
+    assert!(s.runner.seen.is_empty());
+    assert!(out.undo.is_empty());
+    assert!(!scripts(&dir).join(TWEAKS_JOB).exists());
+    assert_eq!(
+        out.tail,
+        [
+            "No se aplicaron los ajustes de tu usuario: la parte de administrador no guardó cómo deshacerlos."
+        ]
+    );
+}
