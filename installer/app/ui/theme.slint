@@ -5,6 +5,7 @@ export enum Status { ok, warn, fail, skip, reboot, run, pend }
 export global Theme {
     in-out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
     in-out property <bool> reduce-motion: false;
+    in-out property <int> frame;
 
     out property <string> font: "Segoe UI Variable Text";
     out property <string> display: "Segoe UI Variable Display";

@@ -45,6 +45,14 @@ component Detected inherits Rectangle {
 }
 
 export component Drivers inherits Rectangle {
+    Timer {
+        interval: 100ms;
+        running: Wizard.driver-scan == DriverScan.searching && !Theme.reduce-motion;
+        triggered => {
+            Theme.frame += 1;
+        }
+    }
+
     Page {
         step: 4;
         icon: Icons.chip;

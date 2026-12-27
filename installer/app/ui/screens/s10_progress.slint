@@ -12,7 +12,7 @@ export component ProgressBar inherits Rectangle {
     in property <int> maximum;
     in property <string> label;
     in property <bool> busy;
-    property <float> sweep;
+    property <float> sweep: mod(Theme.frame, 16) / 15;
     height: 6px;
     border-radius: 3px;
     background: Theme.stroke2;
@@ -32,16 +32,6 @@ export component ProgressBar inherits Rectangle {
             easing: ease-out;
         }
     }
-    init => {
-        if !Theme.reduce-motion {
-            self.sweep = 1;
-        }
-    }
-    animate sweep {
-        duration: 1600ms;
-        iteration-count: -1;
-        easing: ease-in-out;
-    }
     if root.busy && !Theme.reduce-motion: Rectangle {
         x: 0;
         width: root.value == 0 ? root.width : fill.width;
@@ -57,6 +47,14 @@ export component ProgressBar inherits Rectangle {
 export component Progress inherits Rectangle {
     property <int> total: Wizard.steps.length;
     property <int> phase: Wizard.current.phase;
+
+    Timer {
+        interval: 100ms;
+        running: Wizard.current.state == StepState.started && !Theme.reduce-motion;
+        triggered => {
+            Theme.frame += 1;
+        }
+    }
 
     Page {
         step: 10;
@@ -124,16 +122,8 @@ export component Progress inherits Rectangle {
                                         overflow: elide;
                                     }
                                     if i == Wizard.tail.length - 1 && !Theme.reduce-motion: Rectangle {
-                                        property <float> blink;
-                                        init => {
-                                            self.blink = 1;
-                                        }
-                                        animate blink {
-                                            duration: 1000ms;
-                                            iteration-count: -1;
-                                        }
                                         width: 7px;
-                                        background: self.blink < 0.5 ? #eae2dc : transparent;
+                                        background: mod(Theme.frame, 10) < 5 ? #eae2dc : transparent;
                                     }
                                 }
                             }
