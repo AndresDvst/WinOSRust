@@ -416,8 +416,6 @@ fn the_readme_explains_the_signpath_setup_in_both_languages() {
     }
     for page in [README, README_EN] {
         assert!(page.contains("\n## Code signing policy\n"));
-        assert!(page.contains(
-            "Free code signing provided by SignPath.io, certificate by SignPath Foundation"
-        ));
+        assert!(!page.contains("Free code signing provided by SignPath.io"));
     }
 }
